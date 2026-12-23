@@ -1,6 +1,6 @@
 # mkm-chip
 
-A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. It also has an asynchronous FIFO that carries bytes from a fast system clock to the transmitter's clock, and a formal check of that FIFO. Written to learn digital design and to be able to explain every line.
+A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. It also has an asynchronous FIFO that carries bytes from a fast system clock to the transmitter's clock, and a check of that FIFO's safety properties with a formal solver. Written to learn digital design and to be able to explain every line.
 
 **Everything here ran in simulation (Icarus Verilog), in yosys and in a formal solver (z3). Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
 
@@ -29,7 +29,7 @@ Both are checked in simulation only.
 | `tools/fifo_synth.py` | yosys cell and flip-flop counts, fails on latches |
 | `tools/plot_fifo.py` | draws the figure below from a simulation |
 | `formal/async_fifo_props.vh` | the formal properties of the FIFO, the clock and wire model, and the helper facts for induction |
-| `tools/fifo_formal.py` | runs them with yosys, yosys-smtbmc and z3, on the design and on 7 planted bugs |
+| `tools/fifo_formal.py` | runs them with yosys, yosys-smtbmc and z3, on the design and on 9 planted bugs |
 | `tools/plot_formal.py` | draws the counterexample figure from `formal/binary-pointers-trace.json` |
 | `Makefile` | `make sim`, `make synth`, `make mutation`, `make wave`, `make fifo`, `make plot` |
 
@@ -50,7 +50,7 @@ make plot           # redraws docs/img/async-fifo.svg
 make fifo           # fifo-sim, fifo-synth and fifo-mutation
 
 make formal         # needs z3 too: bounded search, covers and induction on the FIFO
-make formal-bugs    # 7 planted bugs: which ones give a counterexample
+make formal-bugs    # 9 planted bugs: which ones give a counterexample
 make formal-trace   # finds the counterexample of the figure again
 make formal-plot    # redraws docs/img/fifo-counterexample.svg
 ```
@@ -87,7 +87,9 @@ See [EXPLAIN.md](EXPLAIN.md#the-async-fifo) for how it works.
 
 ![A counterexample for binary pointers](docs/img/fifo-counterexample.svg)
 
-A simulation tries some cases. Here a solver looks at every case the model allows: any order of the two clock edges, any requests, any data, and any arrival time of each pointer bit up to the next tick of the clock that sends it. The properties are in [formal/async_fifo_props.vh](formal/async_fifo_props.vh):
+What is checked are safety properties of the Verilog model, not a chip. A simulation tries some cases. Here a solver looks at every case the model allows: any order of the two clock edges, any requests, any data, and any arrival time of each pointer bit up to the next tick of the clock that sends it. The properties are in [formal/async_fifo_props.vh](formal/async_fifo_props.vh):
+
+The reference counts words from the ports only (request and flag), not from signals inside the design.
 
 - a write is never accepted when the FIFO holds its full depth, a read never when it holds nothing
 - the number of stored words stays between 0 and the depth
@@ -95,15 +97,15 @@ A simulation tries some cases. Here a solver looks at every case the model allow
 - each Gray pointer changes at most one bit per step
 - a full or empty flag that is no longer true is gone after three clock edges, once the other pointer has arrived
 
-One run on 22 Dec 2026 with yosys 0.52 and z3 5.5.0. A step is one moment in which the clocks may move.
+The numbers are from the CI run of 23 Dec 2026 with yosys 0.33 and z3 5.5.0. With yosys 0.52 some steps are counted one earlier. The figure was made with yosys 0.52. A step is one moment in which the clocks may move.
 
 | What | Result | Command |
 |---|---|---|
 | Bounded search, depth 4 | no property broken in the first 18 steps. This says nothing about step 19 | `make formal` |
 | Induction, depth 4 and depth 16 | base case (12 steps) and induction step (k = 4) both pass. So the properties hold for any number of steps, for these two sizes, 8 bit words and the assumptions below | `make formal` |
-| Covers, depth 4 | full at step 11, empty again after full at step 18, both pointers wrapped at step 32 | `make formal` |
+| Covers, depth 4 | full at step 12, empty again after full at step 19, both pointers wrapped at step 33 | `make formal` |
 
-Assumptions: both resets are held for two edges of each clock and never used again. All bits of a pointer arrive before its own clock ticks again. A flip-flop always gives a clean 0 or 1.
+Assumptions: both resets are held for two edges of each clock and never used again. All bits of a pointer arrive before its own clock ticks again. The stored data has no wire delay: a word can be read correctly as soon as it is written. A flip-flop always gives a clean 0 or 1.
 
 Planted bugs, `make formal-bugs`, depth 4. The one-bit rule is off, so a bug must show in what the FIFO does:
 
@@ -114,9 +116,9 @@ Planted bugs, `make formal-bugs`, depth 4. The one-bit rule is off, so a bug mus
 | full flag one write late | write into a full FIFO, step 13 | the same, step 13 |
 | empty flag one read late | read from an empty FIFO, step 14 | the same, step 14 |
 | empty test ignores the top bit | empty flag stuck, step 26 (search started there) | the same, step 26 |
-| full one word early | full flag stuck, step 17 | the same, step 17 |
+| full one word early | full flag stuck, step 18 | the same, step 18 |
+| every A5 byte is dropped | empty flag stuck, step 13 | write accepted with a full count of words, step 13 |
+| a read is sometimes ignored | wrong word, step 14 | the same, step 14 |
 | one flip-flop synchronizer | not caught | not caught |
 
-CI runs both commands with yosys 0.33 and the same z3. The outcomes are the same. There the covers and the "one word early" bug are reached one step later.
-
-With the one-bit rule on, binary pointers are caught at step 7 even when all bits arrive at once. The one flip-flop synchronizer passes induction as well, so no longer search would find it. Metastability is not in the model. That bug needs a design rule or a clock domain crossing tool.
+With the one-bit rule on, binary pointers are caught at step 8 even when all bits arrive at once. The one flip-flop synchronizer passes induction as well, so no longer search would find it. Metastability is not in the model. That bug needs a design rule or a clock domain crossing tool.

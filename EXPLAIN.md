@@ -121,6 +121,8 @@ It matters that a bit can stay late over several edges of the reading clock. If 
 
 Checking every word would need a second FIFO as a reference. Instead the solver picks one write. The properties remember its number and its value, and check that the read with the same number gives that value. The pick is free, so what holds for this word holds for each word.
 
+The reference looks at the ports only. A word counts as written when `winc` is 1 and `wfull` is 0, and as read when `rinc` is 1 and `rempty` is 0. An earlier version used the design's own `do_write` and `do_read`. Then a design that quietly dropped a word also dropped it from the reference, and nothing was reported. Two planted bugs now guard against that.
+
 ### Bounded search and induction
 
 **Bounded search** starts at the reset and looks at the first 18 steps. A bug that needs 19 steps is not seen.
@@ -144,6 +146,7 @@ An empty test that ignores the top pointer bit never gives a wrong word. It hide
 ### What it cannot see
 
 - **Metastability.** Every flip-flop in the model gives a clean 0 or 1 at once. With one synchronizer flip-flop the FIFO still passes, also with induction. The second one is there for a physical reason that this model leaves out.
+- **Late data.** Only the pointer bits can be late in this model. The stored words cross to the read side with no wire delay. On a chip that path needs a timing constraint too.
 - **Wires slower than one clock period**, a reset of one side only, or a reset in the middle of the work. The assumptions exclude them.
 - **Other sizes.** Induction ran for depth 4 and 16 with 8 bit words.
 - **The netlist and the chip.** This is about the Verilog source.
