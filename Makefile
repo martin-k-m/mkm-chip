@@ -76,3 +76,21 @@ fifo-mutation:
 
 plot:
 	python3 tools/plot_fifo.py
+
+# ---- formal check of the FIFO (yosys, yosys-smtbmc, z3) ----------------------
+#   make formal         properties of the FIFO: bounded search, covers, induction
+#   make formal-bugs    planted bugs: which ones give a counterexample
+#   make formal-trace   find the counterexample for the figure again
+#   make formal-plot    draw docs/img/fifo-counterexample.svg from the saved trace
+.PHONY: formal formal-bugs formal-trace formal-plot
+formal:
+	python3 tools/fifo_formal.py design
+
+formal-bugs:
+	python3 tools/fifo_formal.py bugs
+
+formal-trace:
+	python3 tools/fifo_formal.py trace
+
+formal-plot:
+	python3 tools/plot_formal.py

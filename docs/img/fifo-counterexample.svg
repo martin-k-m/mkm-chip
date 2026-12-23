@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1022" height="662" viewBox="0 0 1022 662" font-family="Helvetica, Arial, sans-serif">
+<rect width="1022" height="662" fill="#ffffff"/>
+<text x="20.0" y="30.0" font-size="18" text-anchor="start" font-weight="bold" fill="#1f2328">Planted bug: binary pointers. The solver found a read from an empty FIFO</text>
+<text x="20.0" y="52.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">Counterexample from yosys-smtbmc and z3, depth 4, 16 steps after the start. A model, not a measurement on a chip.</text>
+<line x1="558" y1="92" x2="558" y2="540" stroke="#8c959f" stroke-dasharray="4 4"/>
+<circle cx="558" cy="82" r="10" fill="#257de0"/>
+<text x="558.0" y="86.5" font-size="12" text-anchor="middle" font-weight="bold" fill="#ffffff">1</text>
+<line x1="602" y1="92" x2="602" y2="540" stroke="#8c959f" stroke-dasharray="4 4"/>
+<circle cx="602" cy="82" r="10" fill="#257de0"/>
+<text x="602.0" y="86.5" font-size="12" text-anchor="middle" font-weight="bold" fill="#ffffff">2</text>
+<line x1="690" y1="92" x2="690" y2="540" stroke="#8c959f" stroke-dasharray="4 4"/>
+<circle cx="690" cy="82" r="10" fill="#257de0"/>
+<text x="690.0" y="86.5" font-size="12" text-anchor="middle" font-weight="bold" fill="#ffffff">3</text>
+<line x1="954" y1="92" x2="954" y2="540" stroke="#8c959f" stroke-dasharray="4 4"/>
+<circle cx="954" cy="82" r="10" fill="#cf222e"/>
+<text x="954.0" y="86.5" font-size="12" text-anchor="middle" font-weight="bold" fill="#ffffff">4</text>
+<text x="20.0" y="124.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">write clock</text>
+<line x1="20" y1="141" x2="998" y2="141" stroke="#d0d7de"/>
+<polyline points="250,132 294,132 294,106 338,106 338,132 382,132 382,106 426,106 426,132 470,132 470,106 514,106 514,132 558,132 558,106 602,106 602,132 646,132 646,132 690,132 690,132 734,132 734,132 778,132 778,106 822,106 822,106 866,106 866,132 910,132 910,106 954,106 954,106 998,106" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="20.0" y="168.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">write pointer (binary)</text>
+<line x1="20" y1="185" x2="998" y2="185" stroke="#d0d7de"/>
+<path d="M250,163 L254,150 L466,150 L470,163 L466,176 L254,176 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="360.0" y="167.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">000</text>
+<path d="M470,163 L474,150 L554,150 L558,163 L554,176 L474,176 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="514.0" y="167.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">001</text>
+<path d="M558,163 L562,150 L994,150 L998,163 L994,176 L562,176 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="778.0" y="167.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">010</text>
+<text x="20.0" y="212.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">wires to the read side</text>
+<line x1="20" y1="229" x2="998" y2="229" stroke="#d0d7de"/>
+<path d="M250,207 L254,194 L466,194 L470,207 L466,220 L254,220 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="360.0" y="211.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">000</text>
+<path d="M470,207 L474,194 L554,194 L558,207 L554,220 L474,220 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="514.0" y="211.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">001</text>
+<path d="M558,207 L562,194 L730,194 L734,207 L730,220 L562,220 Z" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+<text x="646.0" y="211.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="bold" fill="#cf222e">000</text>
+<path d="M734,207 L738,194 L994,194 L998,207 L994,220 L738,220 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="866.0" y="211.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">010</text>
+<text x="20.0" y="256.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">read clock</text>
+<line x1="20" y1="273" x2="998" y2="273" stroke="#d0d7de"/>
+<polyline points="250,264 294,264 294,238 338,238 338,264 382,264 382,238 426,238 426,238 470,238 470,264 514,264 514,238 558,238 558,264 602,264 602,238 646,238 646,264 690,264 690,238 734,238 734,264 778,264 778,238 822,238 822,264 866,264 866,238 910,238 910,264 954,264 954,238 998,238" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="20.0" y="300.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">after flip-flop 1</text>
+<line x1="20" y1="317" x2="998" y2="317" stroke="#d0d7de"/>
+<path d="M250,295 L254,282 L510,282 L514,295 L510,308 L254,308 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="382.0" y="299.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">000</text>
+<path d="M514,295 L518,282 L598,282 L602,295 L598,308 L518,308 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="558.0" y="299.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">001</text>
+<path d="M602,295 L606,282 L774,282 L778,295 L774,308 L606,308 Z" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+<text x="690.0" y="299.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="bold" fill="#cf222e">000</text>
+<path d="M778,295 L782,282 L994,282 L998,295 L994,308 L782,308 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="888.0" y="299.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">010</text>
+<text x="20.0" y="344.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">after flip-flop 2</text>
+<line x1="20" y1="361" x2="998" y2="361" stroke="#d0d7de"/>
+<path d="M250,339 L254,326 L598,326 L602,339 L598,352 L254,352 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="426.0" y="343.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">000</text>
+<path d="M602,339 L606,326 L686,326 L690,339 L686,352 L606,352 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="646.0" y="343.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">001</text>
+<path d="M690,339 L694,326 L862,326 L866,339 L862,352 L694,352 Z" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+<text x="778.0" y="343.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="bold" fill="#cf222e">000</text>
+<path d="M866,339 L870,326 L994,326 L998,339 L994,352 L870,352 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="932.0" y="343.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">010</text>
+<text x="20.0" y="388.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">empty flag</text>
+<line x1="20" y1="405" x2="998" y2="405" stroke="#d0d7de"/>
+<polyline points="250,396 294,396 294,370 338,370 338,370 382,370 382,370 426,370 426,370 470,370 470,370 514,370 514,370 558,370 558,370 602,370 602,370 646,370 646,370 690,370 690,396 734,396 734,396 778,396 778,396 822,396 822,396 866,396 866,396 910,396 910,396 954,396 954,396 998,396" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="20.0" y="432.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">read request</text>
+<line x1="20" y1="449" x2="998" y2="449" stroke="#d0d7de"/>
+<polyline points="250,440 294,440 294,440 338,440 338,440 382,440 382,414 426,414 426,414 470,414 470,414 514,414 514,440 558,440 558,440 602,440 602,440 646,440 646,440 690,440 690,440 734,440 734,414 778,414 778,414 822,414 822,414 866,414 866,440 910,440 910,414 954,414 954,440 998,440" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="20.0" y="476.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">words written so far</text>
+<line x1="20" y1="493" x2="998" y2="493" stroke="#d0d7de"/>
+<path d="M250,471 L254,458 L466,458 L470,471 L466,484 L254,484 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="360.0" y="475.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">0</text>
+<path d="M470,471 L474,458 L554,458 L558,471 L554,484 L474,484 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="514.0" y="475.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">1</text>
+<path d="M558,471 L562,458 L994,458 L998,471 L994,484 L562,484 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="778.0" y="475.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">2</text>
+<text x="20.0" y="520.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">words read so far</text>
+<line x1="20" y1="537" x2="998" y2="537" stroke="#d0d7de"/>
+<path d="M250,515 L254,502 L774,502 L778,515 L774,528 L254,528 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="514.0" y="519.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">0</text>
+<path d="M778,515 L782,502 L862,502 L866,515 L862,528 L782,528 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="822.0" y="519.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">1</text>
+<path d="M866,515 L870,502 L950,502 L954,515 L950,528 L870,528 Z" fill="#ffffff" stroke="#257de0" stroke-width="1.5"/>
+<text x="910.0" y="519.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="normal" fill="#1f2328">2</text>
+<path d="M954,515 L958,502 L994,502 L998,515 L994,528 L958,528 Z" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+<text x="976.0" y="519.5" font-size="13" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-weight="bold" fill="#cf222e">3</text>
+<text x="20.0" y="566.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">1  the pointer goes 001 to 010. Two bits change, and one of them is late: the wires show 000 (red).</text>
+<text x="20.0" y="588.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">2  a read clock edge takes 000 into flip-flop 1.    3  the next edge moves it into flip-flop 2.</text>
+<text x="20.0" y="610.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">    The read side compares its own pointer with 000. They differ, so the empty flag stays low.</text>
+<text x="20.0" y="632.0" font-size="13" text-anchor="start" font-weight="normal" fill="#1f2328">4  the reader takes word number 3, but only 2 were written. With Gray code one bit changes, so there is no mixed value.</text>
+</svg>

@@ -18,3 +18,14 @@ jobs:
       - run: make fifo-mutation
       - name: The figure matches the simulation
         run: make plot && git diff --exit-code docs/img
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install yosys and z3
+        run: sudo apt-get update && sudo apt-get install -y yosys z3
+      - run: make formal
+      - run: make formal-bugs
+      - name: The figure matches the saved counterexample
+        run: make formal-plot && git diff --exit-code docs/img

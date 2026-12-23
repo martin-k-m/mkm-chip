@@ -1,10 +1,10 @@
 # mkm-chip
 
-A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. It also has an asynchronous FIFO that carries bytes from a fast system clock to the transmitter's clock. Written to learn digital design and to be able to explain every line.
+A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. It also has an asynchronous FIFO that carries bytes from a fast system clock to the transmitter's clock, and a formal check of that FIFO. Written to learn digital design and to be able to explain every line.
 
-**Everything here ran in simulation (Icarus Verilog) and in yosys. Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
+**Everything here ran in simulation (Icarus Verilog), in yosys and in a formal solver (z3). Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
 
-AI help: this was written with Claude Code (Sonnet 5.5, and Sonnet 5.6 for the async FIFO) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design.
+AI help: this was written with Claude Code (Sonnet 5.5, Sonnet 5.6 for the async FIFO, and Opus 5.6 for its formal check) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design.
 
 ## Two parts
 
@@ -28,11 +28,14 @@ Both are checked in simulation only.
 | `tools/fifo_mutation_check.py` | plants 6 bugs in the FIFO, each run with and without wire delay |
 | `tools/fifo_synth.py` | yosys cell and flip-flop counts, fails on latches |
 | `tools/plot_fifo.py` | draws the figure below from a simulation |
+| `formal/async_fifo_props.vh` | the formal properties of the FIFO, the clock and wire model, and the helper facts for induction |
+| `tools/fifo_formal.py` | runs them with yosys, yosys-smtbmc and z3, on the design and on 7 planted bugs |
+| `tools/plot_formal.py` | draws the counterexample figure from `formal/binary-pointers-trace.json` |
 | `Makefile` | `make sim`, `make synth`, `make mutation`, `make wave`, `make fifo`, `make plot` |
 
 ## Run it
 
-Needs `make`, `iverilog`, `yosys` and `python3` (Ubuntu: `sudo apt install iverilog yosys`). The Python scripts use the standard library only.
+Needs `make`, `iverilog`, `yosys` and `python3` (Ubuntu: `sudo apt install iverilog yosys`, and `z3` for the formal check). The Python scripts use the standard library only.
 
 ```sh
 make sim         # four bit widths: 4, 8, 16 and 100 clocks per bit
@@ -45,6 +48,11 @@ make fifo-mutation  # 6 planted bugs in the FIFO
 make fifo-synth     # yosys: FIFO cell and flip-flop counts
 make plot           # redraws docs/img/async-fifo.svg
 make fifo           # fifo-sim, fifo-synth and fifo-mutation
+
+make formal         # needs z3 too: bounded search, covers and induction on the FIFO
+make formal-bugs    # 7 planted bugs: which ones give a counterexample
+make formal-trace   # finds the counterexample of the figure again
+make formal-plot    # redraws docs/img/fifo-counterexample.svg
 ```
 
 ## UART results (one run on 22 Dec 2026, Icarus Verilog and yosys on Ubuntu under WSL2)
@@ -74,3 +82,39 @@ One run on 22 Dec 2026, Icarus Verilog 12.0 and yosys 0.52 on Ubuntu under WSL2.
 LUT counts depend on the yosys version. The same is true of `make synth` above: with yosys 0.33, CI prints 198 generic cells and 59 LUT4 for the receiver. No place and route and no timing analysis were run.
 
 See [EXPLAIN.md](EXPLAIN.md#the-async-fifo) for how it works.
+
+## Formal check of the FIFO
+
+![A counterexample for binary pointers](docs/img/fifo-counterexample.svg)
+
+A simulation tries some cases. Here a solver looks at every case the model allows: any order of the two clock edges, any requests, any data, and any arrival time of each pointer bit up to the next tick of the clock that sends it. The properties are in [formal/async_fifo_props.vh](formal/async_fifo_props.vh):
+
+- a write is never accepted when the FIFO holds its full depth, a read never when it holds nothing
+- the number of stored words stays between 0 and the depth
+- word number n comes out as word number n, with the same value (one word that the solver picks is followed)
+- each Gray pointer changes at most one bit per step
+- a full or empty flag that is no longer true is gone after three clock edges, once the other pointer has arrived
+
+One run on 22 Dec 2026 with yosys 0.52 and z3 5.5.0. A step is one moment in which the clocks may move.
+
+| What | Result | Command |
+|---|---|---|
+| Bounded search, depth 4 | no property broken in the first 18 steps. This says nothing about step 19 | `make formal` |
+| Induction, depth 4 and depth 16 | base case (12 steps) and induction step (k = 4) both pass. So the properties hold for any number of steps, for these two sizes, 8 bit words and the assumptions below | `make formal` |
+| Covers, depth 4 | full at step 11, empty again after full at step 18, both pointers wrapped at step 32 | `make formal` |
+
+Assumptions: both resets are held for two edges of each clock and never used again. All bits of a pointer arrive before its own clock ticks again. A flip-flop always gives a clean 0 or 1.
+
+Planted bugs, `make formal-bugs`, depth 4. The one-bit rule is off, so a bug must show in what the FIFO does:
+
+| Planted bug | All bits arrive at once | Bits arrive at different times |
+|---|---|---|
+| binary pointers instead of Gray | nothing in 18 steps | read from an empty FIFO, step 16 |
+| full test inverts only the top bit | write into a full FIFO, step 13 | the same, step 13 |
+| full flag one write late | write into a full FIFO, step 13 | the same, step 13 |
+| empty flag one read late | read from an empty FIFO, step 14 | the same, step 14 |
+| empty test ignores the top bit | empty flag stuck, step 26 (search started there) | the same, step 26 |
+| full one word early | full flag stuck, step 17 | the same, step 17 |
+| one flip-flop synchronizer | not caught | not caught |
+
+With the one-bit rule on, binary pointers are caught at step 7 even when all bits arrive at once. The one flip-flop synchronizer passes induction as well, so no longer search would find it. Metastability is not in the model. That bug needs a design rule or a clock domain crossing tool.
