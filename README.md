@@ -25,6 +25,18 @@ python3 -m unittest discover -s tests # checks on the Python side only
 
 Just generate: `python3 -m regforge maps/timer.toml -o build/timer`
 
+## Results
+
+From the CI run on 22 December 2026 (Ubuntu 24.04, Icarus Verilog, Verilator, Yosys). All of it is simulation and generic synthesis.
+
+| What | Result |
+|---|---|
+| Testbench on `maps/timer.toml` | 3616 checks pass |
+| Testbench on `maps/gpio.toml` | 3107 checks pass |
+| Planted bugs (`scripts/mutants.py`) | 10 of 10 caught |
+| Random maps (`scripts/fuzz.py`) | 25 of 25 pass lint and simulation |
+| Yosys, timer block | 202 generic cells, 46 of them flip-flops. Not area on a real chip |
+
 ## The map
 
 ```toml
