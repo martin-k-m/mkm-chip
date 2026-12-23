@@ -1,0 +1,19 @@
+[
+  {"bug": "wrong reset value", "caught_by": ["read-data", "hw-outputs"], "first_transfer": 1},
+  {"bug": "write strobes ignored", "caught_by": ["read-data", "hw-outputs"], "first_transfer": 8},
+  {"bug": "a rw field acts write-only (reads 0)", "caught_by": ["read-data"], "first_transfer": 1},
+  {"bug": "unused bits read back PWDATA", "caught_by": ["read-data"], "first_transfer": 1},
+  {"bug": "read data is X for unused bits", "caught_by": ["no-x"], "first_transfer": 1},
+  {"bug": "clear beats hardware set", "caught_by": ["read-data", "hw-outputs"], "first_transfer": 30},
+  {"bug": "only 4 address bits decoded", "caught_by": ["slverr", "read-data", "hw-outputs"], "first_transfer": 9},
+  {"bug": "PREADY stuck low", "caught_by": ["setup-then-access", "pready-high", "access-timeout"], "first_transfer": 1},
+  {"bug": "PREADY adds a wait state", "caught_by": ["pready-high", "hw-outputs"], "first_transfer": 1},
+  {"bug": "PSLVERR never set", "caught_by": ["slverr"], "first_transfer": 9},
+  {"bug": "PSLVERR high in SETUP", "caught_by": ["pslverr-only-in-access"], "first_transfer": 1},
+  {"bug": "PSLVERR on a write to a read-only register", "caught_by": ["slverr"], "first_transfer": 26},
+  {"bug": "acts in SETUP, not ACCESS", "caught_by": ["pslverr-only-in-access", "slverr", "read-data", "hw-outputs"], "first_transfer": 7},
+  {"bug": "PSEL ignored", "caught_by": ["read-data", "hw-outputs"], "first_transfer": 6},
+  {"bug": "master: PADDR moves in ACCESS", "caught_by": ["stable-in-access"], "first_transfer": 1},
+  {"bug": "master: drops PSEL after SETUP", "caught_by": ["setup-then-access"], "first_transfer": 1},
+  {"bug": "master: PSTRB high on reads", "caught_by": ["pstrb-zero-on-read"], "first_transfer": 1}
+]

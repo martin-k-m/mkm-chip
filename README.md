@@ -14,6 +14,8 @@ AI help: this was written with Claude Code (Sonnet 5.5, and Sonnet 5.6 for the a
 
 All are checked in simulation only.
 
+A UVM-style testbench in Python (cocotb and pyuvm) for regforge's APB block is in **[uvm](uvm/)**.
+
 ## What is in it
 
 | File | What |
