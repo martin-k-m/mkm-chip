@@ -23,4 +23,3 @@
 - **Depth is a power of two, at least 4.**
 - **The memory is read without a clock.** For the FIFO alone yosys builds it from flip-flops. Inside `uart_tx_fifo` it maps to one iCE40 block RAM. The mapped netlists were not simulated.
 - **Nothing tells the tools these are synchronizers.** There is no attribute (such as `ASYNC_REG`) to keep the two flip-flops close together.
-

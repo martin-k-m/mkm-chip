@@ -120,4 +120,3 @@ No FPGA or chip. No static timing analysis. No real metastability: the simulator
    vvp -n build/t +SKEW    # fails
    ```
    Undo it with `git restore rtl/async_fifo.v`.
-
