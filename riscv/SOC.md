@@ -63,7 +63,7 @@ A trap never has to cancel a load or a store. All traps are found in EX, and dat
 
 The testbench memory gives unknown values (x) in every clock without `rvalid`. With waits, it refuses requests and delays answers at random, in 10, 30 or 60 % of the cases.
 
-A load that is made twice still gives the right value from RAM, so Spike cannot see it. On a serial port it would lose a byte. So the testbench also writes down every access the data memory took, and each must match one instruction.
+A load that is made twice can still give the right value from RAM, and then Spike does not see it. On a serial port it would lose a byte. So the testbench also writes down every access the data memory took, and each must match one instruction.
 
 ### Planted bugs in the handshake
 
@@ -85,8 +85,6 @@ Each row is one bug put in a copy of the core. The numbers say how many of 43 te
 | EX acts again in every clock of a wait | missed | missed | missed | 35 of 40 |
 
 All 12 are caught. Eight of them are invisible with block RAM timing: only the random waits show them. One only makes the core slower, so only the timing rule sees it.
-
-The bug "access behind a late load is made twice" needs the list of memory accesses. The values alone are often right.
 
 ## Clock speed
 
