@@ -55,13 +55,13 @@ def build_all():
 if __name__ == "__main__":
     elfs = build_all()
     failed = False
-    for load_use, adder in ((1, 1), (1, 0), (2, 1)):     # the variants of SOC.md
-        sim = rv.build_sim(load_use=load_use, align_adder=adder)
+    for predict, load_use, adder in ((1, 1, 1), (0, 1, 1), (1, 1, 0), (1, 2, 1)):     # see SOC.md
+        sim = rv.build_sim(None, None, predict, load_use, adder)
         for waits in (0, 40):
             bad = failures(sim, elfs, waits=waits)
             failed = failed or bool(bad)
             for b in bad:
                 print("FAIL", b)
-            print(f"riscv-tests rv32ui-p, LOAD_USE = {load_use}, ALIGN_ADDER = {adder}, {waits:2} % random waits: "
+            print(f"riscv-tests rv32ui-p, PREDICT = {predict}, LOAD_USE = {load_use}, ALIGN_ADDER = {adder}, {waits:2} % random waits: "
                   f"{len(elfs) - len(bad)} of {len(elfs)} passed")
     sys.exit(failed or len(elfs) < 40)

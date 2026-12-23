@@ -9,6 +9,7 @@
 // The testbench makes no judgement. The Python tools read what it prints.
 `timescale 1ns/1ps
 module tb_core;
+    parameter         PREDICT = 1;                // 0: no branch predictor
     localparam [31:0] BASE  = 32'h8000_0000;
     localparam        WORDS = 32768;              // 128 KiB
 
@@ -70,7 +71,7 @@ module tb_core;
     end
 
     parameter LOAD_USE = 1, ALIGN_ADDER = 1;
-    rv32_core #(.RESET_PC(BASE), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER)) dut (
+    rv32_core #(.RESET_PC(BASE), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER)) dut (
         .clk(clk), .rst(rst),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),

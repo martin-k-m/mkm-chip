@@ -37,12 +37,12 @@ def run(cmd, **kw):
 LOAD_USE = 1                                      # the default in rtl/rv32_core.v
 
 
-def build_sim(rtl=None, out=None, load_use=LOAD_USE, align_adder=1):
+def build_sim(rtl=None, out=None, predict=True, load_use=LOAD_USE, align_adder=1):
     """Compile the core and the testbench with Icarus Verilog."""
     BUILD.mkdir(exist_ok=True)
-    out = out or BUILD / f"sim{load_use}{align_adder}"
-    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", f"-Ptb_core.LOAD_USE={load_use}",
-         f"-Ptb_core.ALIGN_ADDER={align_adder}", "-o", out,
+    out = out or BUILD / f"sim{int(predict)}{load_use}{align_adder}"
+    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", f"-Ptb_core.PREDICT={int(predict)}",
+         f"-Ptb_core.LOAD_USE={load_use}", f"-Ptb_core.ALIGN_ADDER={align_adder}", "-o", out,
          *(rtl or RTL), *TB])
     return out
 
@@ -214,41 +214,91 @@ def reads(insn):
     return set()
 
 
-def flushes(prev, cur):
-    """Did prev make the core throw away the two instructions behind it?"""
-    op = prev.insn & 0x7f
-    return prev.trap or op in (0x6f, 0x67) or prev.insn == 0x30200073 or \
-        (op == 0x0f and prev.insn >> 12 & 7 == 1) or \
-        (op == 0x63 and cur.pc != prev.pc + 4)
+BTB_ENTRIES = 16                                  # 2**BTB_BITS in rtl/rv32_core.v
 
 
-def costs(steps, load_use=LOAD_USE):
-    """Clocks lost before each instruction but the first: (load-use, flush).
-    An instruction that reads the result of a load finishes at least
-    1 + load_use clocks after it."""
-    lost, clock, ready = [], 0, {}
+def jump_taken(insn, pc, next_pc, regs):
+    """Did this jump or branch go to its target? Decided from the ISA rules."""
+    if insn & 0x7f != 0x63:
+        return True                               # JAL, JALR
+    f3 = insn >> 12 & 7
+    a, b = regs[insn >> 15 & 31], regs[insn >> 20 & 31]
+    if f3 in (4, 5):                              # signed compare
+        a, b = a ^ 0x80000000, b ^ 0x80000000
+    less = a == b if f3 < 2 else a < b
+    return less != bool(f3 & 1)
+
+
+class Predictor:
+    """A second implementation of the branch target buffer, written from its
+    description, not from the RTL. An entry is [pc, target, counter]."""
+
+    def __init__(self):
+        self.table = {}
+
+    def lookup(self, pc):
+        e = self.table.get(pc // 4 % BTB_ENTRIES)
+        return e[1] if e and e[0] == pc and e[2] >= 2 else (pc + 4) & 0xffffffff
+
+    def resolve(self, step, guess, next_pc, regs):
+        index, e = step.pc // 4 % BTB_ENTRIES, self.table.get(step.pc // 4 % BTB_ENTRIES)
+        if step.insn & 0x7f not in (0x63, 0x6f, 0x67):
+            if guess != (step.pc + 4) & 0xffffffff:
+                self.table.pop(index, None)       # a guess for something that is no jump
+            return
+        if step.trap:
+            return
+        taken = jump_taken(step.insn, step.pc, next_pc, regs)
+        if e and e[0] == step.pc:
+            e[2] = min(e[2] + 1, 3) if taken else max(e[2] - 1, 0)
+            if taken:
+                e[1] = next_pc
+        elif taken:
+            self.table[index] = [step.pc, next_pc, 2]
+
+
+def timing(steps, predict=True, load_use=LOAD_USE):
+    """Replay the finished instructions against a model of the pipeline and the
+    predictor. Returns (lost clocks as a list of (load-use, flush), None or the
+    first place where the core's clock count differs from the model's).
+    It holds without waits: memory that is always ready and answers in the next clock."""
+    lost, waiting, regs, btb = [], [], [0] * 32, Predictor()
+    if not steps:
+        return lost, "nothing finished"
+    ready = {}                                    # register: first clock a reader can finish
+    clock, stall = steps[0].cycle, 0              # the model's clock in WB
     for prev, cur in zip(steps, steps[1:]):
-        if prev.insn & 0x7f == 0x03 and prev.rd:
+        if None in (prev.pc, prev.insn, cur.pc, cur.insn):
+            return lost, "unknown (x) in the trace"
+        # prev was fetched 4 clocks before WB, more if it had to wait in ID. The
+        # predictor then knows everything that left EX (WB - 2) before that.
+        fetched = clock - 4 - stall
+        while waiting and waiting[0][0] - 2 < fetched:
+            btb.resolve(*waiting.pop(0)[1:])
+        guess = btb.lookup(prev.pc) if predict else (prev.pc + 4) & 0xffffffff
+        if predict:
+            waiting.append((clock, prev, guess, cur.pc, list(regs)))
+        if prev.rd:
+            regs[prev.rd] = prev.value or 0
+        op = prev.insn & 0x7f
+        flush = 0
+        if op == 0x03 and prev.rd:
             ready[prev.rd] = clock + 1 + load_use
-        flush = 2 if flushes(prev, cur) else 0
-        clock += 1 + flush
-        stall = max([0] + [ready.get(r, 0) - clock for r in reads(cur.insn)])
-        clock += stall
+        if prev.trap or prev.insn == 0x30200073 or (op == 0x0f and prev.insn >> 12 & 7 == 1) \
+                or guess != cur.pc:
+            flush = 2
+        stall = max([0] + [ready.get(r, 0) - (clock + 1 + flush) for r in reads(cur.insn)])
         lost.append((stall, flush))
-    return lost
+        clock += 1 + stall + flush
+        if cur.cycle != clock:
+            return lost, (f"pc {cur.pc:08x} finished {cur.cycle - prev.cycle} clocks after "
+                          f"pc {prev.pc:08x}, the model says {1 + stall + flush}")
+    return lost, None
 
 
-def check_timing(steps, load_use=LOAD_USE):
-    """Without waits, every gap must be 1 clock plus the known cost.
-    None, or the first surprise."""
-    if any(None in (s.pc, s.insn) for s in steps):
-        return "unknown (x) in the trace"
-    for prev, cur, lost in zip(steps, steps[1:], costs(steps, load_use)):
-        want = 1 + sum(lost)
-        if cur.cycle - prev.cycle != want:
-            return (f"pc {cur.pc:08x} finished {cur.cycle - prev.cycle} clocks after "
-                    f"pc {prev.pc:08x}, the rule says {want}")
-    return None
+def check_timing(steps, predict=True, load_use=LOAD_USE):
+    """None, or the first surprise."""
+    return timing(steps, predict, load_use)[1]
 
 
 def add_coverage(total, cov):

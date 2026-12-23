@@ -28,7 +28,7 @@ States IDLE, START, DATA, STOP.
 3. **Data.** DATA waits one full bit time and samples, eight times. Sampling in the middle of a bit gives the most room for a sender whose clock is a little off.
 4. **Stop.** One bit time later it samples the stop bit. High: `valid` for one clock and the byte on `data`. Low: `frame_err` for one clock and no byte. Then back to IDLE, which can already see the next start bit.
 
-**How much clock error is allowed?** The last sample (the stop bit) is taken 9.5 bit times after the start edge. If the sender's bit is `w` clocks and the receiver counts `CPB`, the stop sample drifts by about `9.5 * (CPB - w)` clocks and must stay inside the bit: `9.5 * |CPB - w| < w / 2`, about 5 %. The sweep in the testbench measured -6 % to +6 % at 100 clocks per bit, which fits (the model counts whole clocks and the sample point has a bit of margin).
+**How much clock error is allowed?** The last sample (the stop bit) is taken 9.5 bit times after the start edge. If the sender's bit is `w` clocks and the receiver counts `CPB`, the stop sample drifts by about `9.5 * (CPB - w)` clocks and must stay inside the bit: `9.5 * |CPB - w| < w / 2`, about 5 %. The sweep in the testbench sends all 256 byte values and measured -5 % to +5 % at 100 clocks per bit, which fits. One byte is not enough to measure this: 0xA6 alone still reads right at 6 %, because a late sample only matters when the next bit differs.
 
 ## The testbench (`tb/tb_uart.v`)
 

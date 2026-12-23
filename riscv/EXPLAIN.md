@@ -42,9 +42,17 @@ The stall checks if the instruction really reads the register. `lui` has bits in
 
 ## Problem 3: the wrong instructions were fetched
 
-A branch is decided in EX. By then two more instructions were fetched from the addresses after it. If the branch is taken, they are wrong. `redirect` marks both as invalid, so they change nothing. A taken branch or a jump costs two clocks. There is no branch prediction.
+A branch is decided in EX. By then two more instructions were fetched. So IF has to guess where to go next.
 
-`FENCE.I` uses the same mechanism. A program that has just written new code runs it, and the two old instructions already fetched must go.
+The guess comes from a **branch target buffer**: 16 entries, picked by 4 bits of `pc`. Each holds the rest of `pc` (the tag), the address the jump went to, and a **2-bit counter**. On a match with a counter of 2 or 3, IF goes to the stored address. Otherwise it goes to `pc + 4`.
+
+EX knows the truth. It compares the next address that was guessed with the real one. If they differ, `redirect` marks both younger instructions as invalid, so they change nothing. A wrong guess costs two clocks. A right guess costs nothing.
+
+Why two bits and not one? A loop branch is taken many times and not taken once, at the exit. With one bit that costs two wrong guesses each time round: at the exit, and at the next entry. With two bits the counter goes from 3 to 2 at the exit and still says "taken".
+
+Only instructions that reach EX train the table, so a flush never has to undo anything. A program can overwrite a jump with another instruction. Then the table holds an entry for something that is no jump. The address compare catches it, and the entry is dropped.
+
+`FENCE.I`, traps and `mret` flush the same way and are not predicted.
 
 ## Problem 4: the memory is not ready
 
@@ -64,19 +72,17 @@ The core does not do misaligned loads in hardware. `sw/misaligned.S` is a trap h
 
 **2. Comparison with Spike.** Spike is the RISC-V reference simulator. `tools/randprog.py` writes a random program, and it runs on both. Both write a list: address, instruction, register written, value, memory address, data. The lists must be equal line by line. The comparison happens after both runs, not clock by clock, because Spike has no pipeline and no clock.
 
-The random programs use nine registers and like to read the ones written last, so hazards are everywhere. They also trap on purpose, jump to addresses that were just loaded, and overwrite their own code.
+The random programs use nine registers and like to read the ones written last, so hazards are everywhere. They also trap on purpose, jump to addresses that were just loaded, call functions, and overwrite their own code, branches included.
 
 It then runs a second time with random waits on both memory ports. The values must still match.
 
-**3. The timing rule.** Values can all be right in a slow processor. So without waits, each gap between two finished instructions must be exactly 1 clock, plus 1 for a load-use wait, plus 2 for a flush. The rule is computed from the list of instructions, not from signals in the core.
+**3. The timing model.** Values can all be right in a slow processor. So `tools/rv.py` holds a second copy of the predictor, written in Python. It reads the list of finished instructions, decides each branch from the register values, and says on which clock each instruction must finish: 1 after the one before, plus 1 for a load-use wait, plus 2 for a flush. Without waits, the core must match every clock. It does not look at signals inside the core.
 
 **4. Coverage.** `tb/coverage.v` counts how often each case happened: every forwarding source with every kind of user, each reason to stall, each reason to flush, each branch both ways, each load and store in each byte position. A count of zero means the test never tried it, and the run fails.
 
-The first run showed two zeros: a return address (from `jal`) forwarded from MEM or WB. That was not a weak test. It could not happen: a jump leaves two empty slots behind it, so the first instruction at the target is three places behind and uses the bypass. The two counters became a "must never happen" check.
+Before the predictor, a return address (from `jal`) could never be forwarded: a jump left two empty slots behind it. With a right guess there are none, so MEM and WB must forward the return address too. Coverage counts both.
 
-The random waits then broke that check for WB. When the pipeline is frozen, the fetch goes on and can fill one of the two empty slots. The value was still right. The rule was wrong, not the core. Now it says "never from MEM", and forwarding from WB has a counter of its own.
-
-**5. Planted bugs.** `tools/mutants.py` breaks the core in 37 ways, one at a time, and records which checks notice.
+**5. Planted bugs.** `tools/mutants.py` breaks the core in 46 ways, one at a time, and records which checks notice.
 
 ## Weak points
 
@@ -86,4 +92,4 @@ The random waits then broke that check for WB. When the pipeline is frozen, the 
 - The CSRs are only checked as far as the random programs read them. `misa`, the id registers and odd values in `mstatus` are not covered.
 - The coverage list, the random generator and the planted bugs have the same author as the core. The official tests and Spike do not.
 - Random testing is not proof. There is no formal check of this core.
-- The clock speed is a tool estimate, 15.9 MHz on an iCE40 UP5K. An earlier version of this page guessed that the longest path goes through the adder to the pc. It went through the comparison in the ALU to the trap logic. See [SOC.md](SOC.md).
+- The clock speed is a tool estimate, 13.4 MHz on an iCE40 UP5K. See [SOC.md](SOC.md).

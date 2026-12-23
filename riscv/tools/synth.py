@@ -8,10 +8,10 @@ import json
 import rv
 
 
-def stat(script, name):
+def stat(script, name, predict=True):
     out = rv.BUILD / f"{name}.json"
     rv.run(["yosys", "-q", "-p", f"read_verilog -sv {' '.join(map(str, rv.RTL))}; "
-            f"hierarchy -check -top rv32_core; {script}; check -assert; tee -q -o {out} stat -json"])
+            f"hierarchy -check -top rv32_core -chparam PREDICT {int(predict)}; {script}; check -assert; tee -q -o {out} stat -json"])
     return json.loads(out.read_text())["design"]
 
 
@@ -27,6 +27,10 @@ def main():
     ice = stat("synth_ice40 -top rv32_core", "ice40")["num_cells_by_type"]
     print(f"iCE40 mapping: {ice['SB_LUT4']} LUT4, {ice.get('SB_CARRY', 0)} carry, {flops(ice)} flip-flops, "
           f"{ice.get('SB_RAM40_4K', 0)} block RAMs")
+    off = stat("synth -flatten -top rv32_core", "synth-off", False)
+    ice_off = stat("synth_ice40 -top rv32_core", "ice40-off", False)["num_cells_by_type"]
+    print(f"without the predictor: {off['num_cells']} generic cells, {flops(off['num_cells_by_type'])} flip-flops; "
+          f"iCE40 {ice_off['SB_LUT4']} LUT4, {flops(ice_off)} flip-flops")
     print("the register file (31 x 32 bits) is 992 of the generic flip-flops; on iCE40 it goes to block RAM")
 
 

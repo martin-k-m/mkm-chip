@@ -257,28 +257,33 @@ module tb_uart;
     endtask
 
     // ---- test 8: how far can the sender's clock be off? ----------------------
-    // Drive the receiver with a bit width that differs from CPB and count which
-    // widths still give the right byte. The check is for +-3 %; the sweep is printed.
+    // Drive the receiver with bit widths from 88 % to 112 % of CPB and send all
+    // 256 byte values at each width. One byte is not enough: how late a sample can
+    // be depends on whether the next bit differs, so it depends on the data.
+    // Required: every byte right within +-3 %, and within +-5 % from 100 clocks per bit.
     integer wide_lo, wide_hi;
     task test_clock_tolerance;
-        integer w;
-        reg [7:0] pat;
+        integer w, v, wrong, limit;
         begin
             wide_lo = 0; wide_hi = 0;
-            for (w = (CPB * 70) / 100; w <= (CPB * 130) / 100; w = w + 1) begin
-                reset_dut;
-                pat = 8'hA6;
-                drive_frame(pat, w, 1'b1);
-                wait_clks(3 * CPB);
-                if (got_n == 1 && got[0] == pat && err_n == 0) begin
+            limit = (CPB >= 100) ? 5 : 3;
+            for (w = (CPB * 88) / 100; w <= (CPB * 112) / 100; w = w + 1) begin
+                wrong = 0;
+                for (v = 0; v < 256; v = v + 1) begin
+                    reset_dut;
+                    drive_frame(v[7:0], w, 1'b1);
+                    wait_clks(3 * CPB);
+                    if (!(got_n == 1 && got[0] === v[7:0] && err_n == 0)) wrong = wrong + 1;
+                end
+                $display("info sweep (CPB=%0d): width %0d clocks, %0d of 256 bytes wrong", CPB, w, wrong);
+                if (wrong == 0) begin
                     if (wide_lo == 0) wide_lo = w;
                     wide_hi = w;
                 end
-                if (w * 100 >= CPB * 97 && w * 100 <= CPB * 103) begin
-                    check(got_n == 1 && got[0] == pat, "a bit width within 3 percent is read right");
-                end
+                if (w * 100 >= CPB * (100 - limit) && w * 100 <= CPB * (100 + limit))
+                    check(wrong == 0, "all 256 bytes are read right inside the tolerance limit");
             end
-            $display("info (CPB=%0d): widths %0d to %0d clocks read right (%0d to %0d percent)",
+            $display("info (CPB=%0d): widths %0d to %0d clocks read all 256 bytes right (%0d to %0d percent)",
                 CPB, wide_lo, wide_hi, (wide_lo * 100) / CPB, (wide_hi * 100) / CPB);
         end
     endtask

@@ -28,12 +28,32 @@ jobs:
       - run: make tests
       - run: make random N=1000
       - run: make programs
-      - run: make mutants
       - run: make synth
       # The committed figures must be what the simulation draws today.
       - run: make plot && git diff --exit-code docs/img
       - run: python3 tools/random_compare.py 200 0 2     # the LOAD_USE = 2 variant
       - run: make soc
+
+  # The planted bugs take the longest, so they have a job of their own.
+  bugs:
+    needs: verify                                        # it fills the cache with the compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog device-tree-compiler
+      - uses: actions/cache@v4
+        with:
+          path: |
+            riscv/deps/gcc
+            riscv/deps/riscv-tests
+            riscv/deps/spike
+          key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
+      - run: make setup
+      - run: make mutants
 
   # The small computer on an iCE40 UP5K: synthesis, the netlist in simulation,
   # place and route, static timing. No board is involved. Fails below 12 MHz.
@@ -68,5 +88,5 @@ jobs:
           name: timing
           path: |
             riscv/build/soc/timing.json
-            riscv/build/soc/pnr-11-*.log
-            riscv/build/soc/pnr-11-1.asc
+            riscv/build/soc/pnr-111-*.log
+            riscv/build/soc/pnr-111-1.asc

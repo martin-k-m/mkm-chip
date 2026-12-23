@@ -23,12 +23,19 @@ SOC = rv.ROOT / "fpga/soc.v"
 SERIAL = [rv.ROOT.parent / "rtl/uart_tx.v", rv.ROOT.parent / "rtl/uart_rx.v"]
 WORDS, MHZ = 1024, 12
 
-# name: (LOAD_USE, ALIGN_ADDER). "kept" is the default in the Verilog.
+# name: values of these parameters. "kept" is the default in the Verilog.
+PARAMETERS = ("PREDICT", "LOAD_USE", "ALIGN_ADDER")
 VARIANTS = {
-    "before": (1, 0),       # the first version
-    "kept": (1, 1),         # its critical path shortened
-    "late load": (2, 1),    # one step further: loaded values go through the registers first
+    "before": (1, 1, 0),        # the first version
+    "kept": (1, 1, 1),          # its critical path shortened
+    "late load": (1, 2, 1),     # one step further: loaded values go through the registers first
+    "no predictor": (0, 1, 1),  # what the branch predictor costs
 }
+
+
+def tag(name):
+    return "".join(map(str, VARIANTS[name]))
+
 
 GREETING = "Hello from RV32I\nprimes: " + " ".join(
     str(n) for n in range(2, 60) if all(n % d for d in range(2, n))) + "\n> "
@@ -66,9 +73,9 @@ def report(name, wrong):
 
 def sim():
     failed = False
-    for name, (load, adder) in VARIANTS.items():
-        wrong = listen([SOC, *SERIAL, *rv.RTL], OUT / f"sim-{load}{adder}",
-                       f"-Ptb_soc.LOAD_USE={load}", f"-Ptb_soc.ALIGN_ADDER={adder}")
+    for name, values in VARIANTS.items():
+        wrong = listen([SOC, *SERIAL, *rv.RTL], OUT / f"sim-{tag(name)}",
+                       *(f"-Ptb_soc.{p}={v}" for p, v in zip(PARAMETERS, values)))
         failed |= report(f"source, {name}", wrong)
     print(GREETING)
     return failed
@@ -109,13 +116,13 @@ def tool(name):
 
 def synth(name):
     """Map one variant to iCE40 cells. Returns the cell counts."""
-    load, adder = VARIANTS[name]
-    base = OUT / f"soc-{load}{adder}"
+    base = OUT / f"soc-{tag(name)}"
+    chparam = " ".join(f"-chparam {p} {v}" for p, v in zip(PARAMETERS, VARIANTS[name]))
     files = " ".join(str(f.relative_to(rv.ROOT.parent)) for f in [*rv.RTL, *SERIAL, SOC])
     rel = base.relative_to(rv.ROOT.parent)
     rv.run([tool("yowasp-yosys"), "-q", "-p",
-            f"read_verilog -defer -sv {files}; hierarchy -check -top soc -chparam LOAD_USE {load} "
-            f"-chparam ALIGN_ADDER {adder} -chparam PROGRAM \"riscv/build/soc/hello.hex\"; "
+            f"read_verilog -defer -sv {files}; hierarchy -check -top soc {chparam} "
+            f"-chparam PROGRAM \"riscv/build/soc/hello.hex\"; "
             f"synth_ice40 -device u -top soc -json {rel}.json; check -assert; "
             f"write_verilog -noattr {rel}.v; tee -q -o {rel}.stat stat -json"], cwd=rv.ROOT.parent)
     cells = json.loads(base.with_suffix(".stat").read_text())["design"]["num_cells_by_type"]
@@ -127,16 +134,15 @@ def gates():
     synth("kept")
     share = tool("yowasp-yosys").parent.parent
     models = next(share.glob("lib/python3*/site-packages/yowasp_yosys/share/ice40/cells_sim.v"))
-    return report("iCE40 netlist", listen([OUT / "soc-11.v", models], OUT / "sim-gates",
+    return report("iCE40 netlist", listen([OUT / f"soc-{tag('kept')}.v", models], OUT / "sim-gates",
                                           "-DGATES", "-DNO_ICE40_DEFAULT_ASSIGNMENTS"))
 
 
 def place(name, seed):
     """Place and route once. Returns Fmax and the slowest path between two clock edges."""
-    load, adder = VARIANTS[name]
-    out = OUT / f"pnr-{load}{adder}-{seed}"
-    rv.run([tool("yowasp-nextpnr-ice40"), "-q", "--up5k", "--package", "sg48", "--freq", MHZ,
-            "--seed", seed, "--json", f"build/soc/soc-{load}{adder}.json", "--pcf", "fpga/icebreaker.pcf",
+    out = OUT / f"pnr-{tag(name)}-{seed}"
+    rv.run([tool("yowasp-nextpnr-ice40"), "-q", "--up5k", "--package", "sg48", "--freq", MHZ, "--timing-allow-fail",
+            "--seed", seed, "--json", f"build/soc/soc-{tag(name)}.json", "--pcf", "fpga/icebreaker.pcf",
             "--asc", out.relative_to(rv.ROOT).with_suffix(".asc"),
             "--report", out.relative_to(rv.ROOT).with_suffix(".json"),
             "--log", out.relative_to(rv.ROOT).with_suffix(".log")], cwd=rv.ROOT)
@@ -161,6 +167,7 @@ def timing(seeds):
         runs = {n: [pool.submit(place, n, s) for s in range(1, seeds + 1)] for n in VARIANTS}
         for name, jobs in runs.items():
             results[name] = dict(sizes[name], runs=[j.result() for j in jobs])
+    (OUT / "timing.json").write_text(json.dumps(results, indent=1) + "\n")
     print(f"iCE40 UP5K sg48, nextpnr estimate over {seeds} seeds, clock needed: {MHZ} MHz")
     print(f"{'variant':12}{'LUT4':>6}{'cells':>7}{'FF':>5}{'BRAM':>6}{'median':>9}{'min':>7}{'max':>7}  MHz")
     for name, r in results.items():
@@ -171,7 +178,6 @@ def timing(seeds):
         x = sorted(r["runs"], key=lambda x: x["fmax"])[len(r["runs"]) // 2]
         print(f"\ncritical path, {name}, seed {x['seed']}: {x['luts']} LUT or carry steps, "
               f"{x['cells_ns']} ns in cells, {x['wires_ns']} ns in wires\n  from {x['from'][:110]}\n  to   {x['to'][:110]}")
-    (OUT / "timing.json").write_text(json.dumps(results, indent=1) + "\n")
     recorded = json.loads((rv.ROOT / "fpga/timing.json").read_text())
     same = all(r["lut4"] == recorded[n]["lut4"] and r["runs"] == recorded[n]["runs"][:seeds]
                for n, r in results.items())

@@ -55,6 +55,7 @@ class Program:
     def __init__(self, seed, blocks=220):
         self.rng = random.Random(seed)
         self.lines, self.recent, self.table, self.labels = [], [1, 2, 3], [], 0
+        self.keep = set()                         # registers rd() must not pick
         for reg in POOL:
             self.emit(f"li x{reg}, {self.value()}")
         for _ in range(blocks):
@@ -87,7 +88,7 @@ class Program:
     def rd(self):
         if self.rng.random() < 0.06:
             return "x0"
-        reg = self.rng.choice(POOL)
+        reg = self.rng.choice([x for x in POOL if x not in self.keep])
         self.recent.append(reg)
         return f"x{reg}"
 
@@ -269,10 +270,57 @@ class Program:
         self.lines.append(f"{here}:")
         self.emit("addi x1, x1, 1")
 
+    def call(self):
+        """A function called from one or two places in a loop. The return jumps
+        to a different address each time, and uses the link register at once."""
+        r, top, fn, end = self.rng, self.label(), self.label(), self.label()
+        a = r.choice(POOL)
+        self.keep = {a}
+        self.emit(f"li x28, {r.randint(3, 8)}")
+        self.lines.append(f"{top}:")
+        for _ in range(r.choice((1, 2, 2))):
+            self.emit(f"jal x{a}, {fn}")
+            self.alu()
+        self.emit("addi x28, x28, -1")
+        self.emit(f"bnez x28, {top}")
+        self.emit(f"j {end}")
+        self.lines.append(f"{fn}:")
+        self.emit(f"add {self.rd()}, x{a}, {self.rs()}")
+        for _ in range(r.randint(0, 2)):
+            self.alu()
+        self.emit(f"jalr x0, 0(x{a})")
+        self.lines.append(f"{end}:")
+        self.keep = set()
+
+    def repatch(self):
+        """Run a taken branch, then overwrite it with an ADDI or a load. The
+        predictor still holds the branch and must notice and drop it."""
+        r, top, here, over = self.rng, self.label(), self.label(), self.label()
+        a, b, c = r.sample(POOL, 3)
+        if r.random() < 0.5:
+            new = 0x13 | c << 7 | r.choice(POOL) << 15 | r.getrandbits(12) << 20
+        else:
+            new = 0x2003 | c << 7 | 31 << 15 | 4 * r.randrange(64) << 20
+        self.keep = {a, b}
+        self.emit(f"la x{a}, {here}")
+        self.emit(f"lw x{b}, {self.slot(new)}")
+        self.emit(f"li x28, {r.randint(3, 5)}")
+        self.lines.append(f"{top}:")
+        self.lines.append(f"{here}:")
+        self.emit(f"beq x0, x0, {over}")
+        self.alu()
+        self.lines.append(f"{over}:")
+        self.emit(f"add {self.rd()}, x{c}, {self.rs()}")
+        self.emit(f"sw x{b}, 0(x{a})")
+        self.emit("fence.i")
+        self.emit("addi x28, x28, -1")
+        self.emit(f"bnez x28, {top}")
+        self.keep = set()
+
     def block(self):
         kinds = ((self.alu, 34), (self.load, 18), (self.store, 12), (self.branch, 12),
                  (self.jump, 7), (self.loop, 4), (self.csr, 6), (self.trap, 7),
-                 (self.fence, 1), (self.patch, 1))
+                 (self.fence, 1), (self.patch, 1), (self.call, 3), (self.repatch, 1))
         self.rng.choices([k for k, _ in kinds], [w for _, w in kinds])[0]()
 
 

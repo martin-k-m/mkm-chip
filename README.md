@@ -22,7 +22,7 @@ A UVM-style testbench in Python (cocotb and pyuvm) for regforge's APB block is i
 |---|---|
 | `rtl/uart_tx.v` | transmitter: valid/ready handshake, start bit, 8 data bits LSB first, stop bit |
 | `rtl/uart_rx.v` | receiver: two-flop input synchronizer, half-bit false-start filter, mid-bit sampling, framing error flag |
-| `tb/tb_uart.v` | testbench: waveform check without the receiver, all 256 byte values, framing error and recovery, glitch rejection, back-to-back frames, reset in the middle of a frame, clock tolerance sweep |
+| `tb/tb_uart.v` | testbench: waveform check without the receiver, all 256 byte values, framing error and recovery, glitch rejection, back-to-back frames, reset in the middle of a frame, clock tolerance sweep with all 256 byte values |
 | `tools/mutation-check.py` | plants 12 deliberate bugs one at a time and checks the testbench fails |
 | `rtl/async_fifo.v` | FIFO between two clocks: Gray-code pointers, two flip-flop synchronizers, full and empty flags |
 | `rtl/uart_tx_fifo.v` | top module: bytes in on the system clock, through the FIFO, out of `uart_tx` on its own clock |
@@ -62,8 +62,8 @@ make formal-plot    # redraws docs/img/fifo-counterexample.svg
 
 | What | Result |
 |---|---|
-| `make sim` | all four bit widths pass: 42 checks at 4, 8 and 16 clocks per bit, 48 at 100 |
-| Clock tolerance of the receiver (sweep in simulation, 100 clocks per bit) | reads the byte right for sender bit widths of 94 to 106 clocks (-6 % to +6 %) |
+| `make sim` | all four bit widths pass: 42 checks at 4, 8 and 16 clocks per bit, 52 at 100 |
+| Clock tolerance of the receiver (sweep in simulation, all 256 byte values, 100 clocks per bit, steps of 1 clock) | all 256 bytes right for sender bit widths of 95 to 105 clocks (-5 % to +5 %). At 94 and 106 clocks, 128 of 256 are wrong |
 | `make mutation` | 11 of 11 real bugs caught; the 12th (remove the input synchronizer) is not caught, as expected: simulation has no metastability |
 | `make synth` | no latches; generic cells: 89 (tx), 186 (rx); yosys iCE40 mapping estimate: tx 35 LUT4 and 20 flip-flops, rx 55 LUT4 and 31 flip-flops. This is an estimate with no place and route, no timing and no chip |
 

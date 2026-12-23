@@ -28,7 +28,9 @@ So the address now goes out one stage earlier than the data is used:
 | instructions | IF | ID |
 | data | MEM | WB |
 
-With block RAM this costs no clocks. The CPI of the six test programs is the same as before, to the clock. The price is a longer path: a loaded value now arrives in WB and must still reach EX in the same clock.
+With block RAM this costs no clocks. The CPI of the six test programs is the same as before, to the clock: 1.00 to 1.27. The price is a longer path: a loaded value now arrives in WB and must still reach EX in the same clock.
+
+The branch predictor did not have to change. It reads its table with the pc, in the clock in which the address goes out. It never looks at the instruction, so it does not have to wait for the memory. The guess travels with the fetch and is compared in EX, as before.
 
 ### The handshake
 
@@ -44,7 +46,7 @@ Block RAM is always ready and answers in the next clock. The serial port is not:
 1. **A jump while a fetch is on its way.** The answer will be a wrong instruction. `if_drop` remembers to throw it away.
 2. **ID has to wait when its instruction arrives.** The memory shows it for one clock only. A one-entry buffer (`kept_insn`) holds it.
 3. **A loaded value arrives while MEM has to wait.** EX may still need it, so WB keeps it in `wb_result`.
-4. **EX repeats its work while the pipeline is frozen.** A trap must save its state once. `ex_go` is 1 only in the clock in which EX finishes.
+4. **EX repeats its work while the pipeline is frozen.** A trap must save its state once, and a branch must train the predictor once. `ex_go` is 1 only in the clock in which EX finishes.
 
 A trap never has to cancel a load or a store. All traps are found in EX, and data requests go out one stage later, in MEM.
 
@@ -66,19 +68,19 @@ Each row is one bug put in a copy of the core. The numbers say how many of 43 te
 
 ## Clock speed
 
-iCE40 UP5K, nextpnr, 10 seeds each. The board's clock is 12 MHz. A seed is a random start for the placement; the spread shows how much is luck.
+iCE40 UP5K, nextpnr, 10 seeds each, everything with the branch predictor unless it says so. The board's clock is 12 MHz. A seed is a random start for the placement; the spread shows how much is luck.
 
 @TIMING@
 
-**The critical path before.** A loaded byte leaves the block RAM, is moved into place, is forwarded into EX, and goes through the ALU. Then its low two bits are checked for a misaligned address. If they are bad, that is a trap, and a trap switches on the write enable of the CSRs. All in one clock.
+**The critical path before.** A loaded byte leaves the block RAM, is moved into place, is forwarded into EX, and goes through the ALU. Then its low two bits are checked for a misaligned address. If they are bad, that is a trap, and an instruction that traps must not train the branch predictor. So the path ends at the predictor's table. All in one clock.
 
-Part of this path can never matter. For a load the ALU always adds. But the ALU's output also comes from the comparator and the shifter, and the timing tool does not know that they are unused for a load. The report for seed 3 of an earlier run goes through the comparison `sa < sb` in `rv32_alu.v`.
+Part of this path can never matter. For a load the ALU always adds. But the ALU's output also comes from the comparator and the shifter, and the timing tool does not know that they are unused for a load. @SEEDS@
 
 **The one change.** The misaligned check needs only two bits of the address. Now a 2-bit adder of its own computes them (`ALIGN_ADDER = 1`). Same behaviour, no extra clocks.
 
 @CHANGETEXT@
 
-**The critical path now.** It starts in the same place: block RAM, byte into place, forwarding. The names in the report then point to the branch comparison, the decision to jump, and the enables of the pc and the CSRs. Most of the time is wire, not logic.
+**The critical path now.** It starts in the same place: block RAM, byte into place, forwarding. The names in the report then point to the branch decision and end at the predictor's table or at the pc. Most of the time is wire, not logic.
 
 ### The next step, measured but not switched on
 
@@ -93,8 +95,8 @@ This was not done. It needs an iCEBreaker and the icestorm tools.
 ```sh
 make setup                               # once, for the RISC-V compiler
 pip install -r fpga/requirements.txt     # yosys and nextpnr, in a virtual environment
-make timing                              # writes build/soc/pnr-11-1.asc
-icepack build/soc/pnr-11-1.asc soc.bin
+make timing                              # writes build/soc/pnr-111-1.asc
+icepack build/soc/pnr-111-1.asc soc.bin
 iceprog soc.bin
 ```
 
@@ -111,31 +113,34 @@ The register of the block RAM took the place of a pipeline register. The instruc
 **3. What happens to a fetch that is on its way when a branch is taken?**
 It cannot be called back. The core marks it (`if_drop`) and ignores the answer. If the memory is slow, the new fetch waits until the old answer has come, because only one may be open.
 
-**4. What is the difference between `stall` and `freeze`?**
+**4. Does the branch predictor have to wait for block RAM too?**
+No. It guesses from the pc alone, one clock before the instruction is there. The check comes later, in EX, when the core knows what the instruction was.
+
+**5. What is the difference between `stall` and `freeze`?**
 `stall` holds IF and ID and lets the load ahead move on. `freeze` holds ID to WB, because the data memory is not done. A stall sends an empty slot into EX. A freeze moves nothing.
 
-**5. Why freeze everything and not only MEM?**
+**6. Why freeze everything and not only MEM?**
 It is simple. If WB moved on while EX stood still, a value that EX wants to forward would be gone. The price is one signal that reaches hundreds of flip-flops.
 
-**6. Can a trap happen while a load is open?**
+**7. Can a trap happen while a load is open?**
 Yes, an older load can still be waiting in WB. The trapping instruction sits in EX, and `freeze` holds it there. It traps in the clock in which the load is done. Its own load or store was never sent.
 
-**7. What is setup time?**
+**8. What is setup time?**
 The input of a flip-flop must be stable for a short time before the clock edge. Clock-to-output, plus all logic and wires on the path, plus setup must fit in one clock period. The slowest path decides the clock speed.
 
-**8. What is the critical path here, and what did you do about it?**
-Block RAM to byte alignment to forwarding to the ALU to the misaligned check to the CSR enables. The check waited for the whole ALU, but it needs two bits of a sum. I gave it a 2-bit adder. @Q8@
+**9. What is the critical path here, and what did you do about it?**
+Block RAM to byte alignment to forwarding to the ALU to the misaligned check to the branch predictor's table. The check waited for the whole ALU, but it needs two bits of a sum. I gave it a 2-bit adder. @Q8@
 
-**9. What does Fmax from nextpnr mean?**
+**10. What does Fmax from nextpnr mean?**
 The tool adds up delays from a model of the chip, for this one placement, and gives the clock at which the slowest path just fits. It does not mean that a board ran at that speed. It covers paths between flip-flops, not the timing of the outside pins. It counts paths that can never be used, so it can be too low. Another seed or another tool version gives another number.
 
-**10. Why simulate the netlist?**
+**11. Why simulate the netlist?**
 To check that synthesis kept the behaviour: the RAM contents, the byte enables, reset, the start values. It has no real delays, so it says nothing about speed. Timing analysis does that part.
 
-**11. Why does reset last 128 clocks?**
+**12. Why does reset last 128 clocks?**
 On the iCE40, block RAM must not be read in the first microseconds after configuration. Simulation does not show this. 128 clocks at 12 MHz are about 10 microseconds.
 
-**12. Why is the RAM built twice?**
+**13. Why is the RAM built twice?**
 An iCE40 block RAM has one read port. The core reads an instruction and a data word in the same clock. Two copies, written together, give two read ports. 4 KiB costs 16 block RAMs, not 8.
 
 ## Limits
@@ -143,7 +148,7 @@ An iCE40 block RAM has one read port. The core reads an instruction and a data w
 - Never on an FPGA. No real serial cable, clock or button was involved.
 - The netlist simulation has no delays. The routed design was not simulated.
 - The timing covers the slowest clock-to-clock path. No timing was set for the pins; the serial line and the button go through two flip-flops first.
-- The reset button also clears nothing in RAM. The program clears its own table when it starts.
+- The reset button does not restore the RAM. The program clears its own table when it starts.
 - The address decoder is small: RAM repeats every 4 KiB, and unused addresses do not trap.
 - The random waits, the coverage list and the planted bugs have the same author as the core. Spike and riscv-tests do not.
-- The timing rule (every clock explained) is only checked without waits. A bug that only wastes clocks while the memory is slow would not be seen.
+- The timing rule (every clock explained) is only checked without waits. A bug that only wastes clocks while the memory is slow would not be seen, for example a branch that trains the predictor twice.

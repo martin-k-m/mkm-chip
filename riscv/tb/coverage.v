@@ -96,6 +96,24 @@ module coverage (input wire clk, input wire rst);
     always @(posedge clk) if (go) b_link <= is_link(wop);
     `COVER(from_bypass_link, ex && (i1 || i2) && b_link)
 
+    `COVER(from_mem_link, use_m && is_link(mop))   // possible once a jump is predicted
+    `COVER(from_wb_link,  use_w && is_link(wop))
+
+    // ---- the branch predictor -------------------------------------------
+    wire pt   = tb_core.dut.ex_pred_taken;
+    wire mis  = tb_core.dut.mispredict && !tb_core.dut.trap;
+    wire tkn  = tb_core.dut.jump;
+    wire ctl  = tb_core.dut.ex_ctl;
+    `COVER(predicted_branch_right,     e_br && pt && !mis)
+    `COVER(predicted_branch_not_taken, e_br && pt && !tkn)
+    `COVER(unpredicted_branch_taken,   e_br && !pt && tkn)
+    `COVER(predicted_jal_right,        ex && tb_core.dut.ex_jal && pt && !mis)
+    `COVER(predicted_jalr_right,       e_jalr && pt && !mis)
+    `COVER(predicted_jalr_wrong_target, e_jalr && pt && mis)
+    `COVER(predicted_a_non_jump,       ex && pt && !ctl)
+    `COVER(entry_replaced,             tb_core.dut.train && tkn && !tb_core.dut.ex_hit &&
+                                       tb_core.dut.btb_valid[tb_core.dut.ex_idx])
+
     // ---- corner cases of forwarding -------------------------------------
     `COVER(both_match_rs1_newer_wins, ex && m1 && tb_core.dut.fwd_wb_rs1)
     `COVER(both_match_rs2_newer_wins, ex && m2 && tb_core.dut.fwd_wb_rs2)
@@ -194,7 +212,9 @@ module coverage (input wire clk, input wire rst);
     wire refused_d = tb_core.dmem_req && !tb_core.dmem_ready;
     wire wdata = tb_core.dut.wait_data;
     wire frz   = tb_core.dut.freeze;
-    `COVER(from_wb_link_after_a_wait,        use_w && is_link(wop))
+    `COVER_ANY(predicted_fetch_refused,      refused_i && tb_core.dut.pred_taken)
+    `COVER_ANY(guess_changes_while_refused,  refused_i && tb_core.dut.train && tb_core.dut.ex_idx == tb_core.dut.if_idx)
+    `COVER_ANY(training_waits_for_memory,    frz && ctl)
     `COVER_ANY(fetch_refused,                refused_i)
     `COVER_ANY(fetch_answer_late,            if_owed)
     `COVER_ANY(jump_while_fetch_is_owed,     rd && !tr && if_owed)
@@ -227,11 +247,7 @@ module coverage (input wire clk, input wire rst);
     `NEVER_ANY(unknown_handshake,        ^{tb_core.imem_req, tb_core.dmem_req, frz} === 1'bx)
 
     // ---- must never happen -----------------------------------------------
-    // A jump leaves two empty slots behind it, so its target is never in EX
-    // while the jump is in MEM. From WB it does happen, but only with waits: a
-    // frozen pipeline gives the fetch time to fill one of the two slots.
-    `NEVER(forward_return_address_from_mem, use_m && is_link(mop))
     `NEVER(forward_from_load_in_mem, ex && (m1 || m2) && tb_core.dut.mem_load)
-    `NEVER(stall_and_redirect_without_trap, tb_core.dut.stall_ex && rd && !tr)
+    `NEVER(load_redirects_without_trap_or_guess, tb_core.dut.stall_ex && rd && !tr && !pt)
     `NEVER(store_in_a_trapped_instruction, tb_core.dut.mem_trap && (ms || tb_core.dut.mem_rd_we))
 endmodule

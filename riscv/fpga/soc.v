@@ -11,7 +11,8 @@
 `default_nettype none
 module soc #(
     parameter integer CLKS_PER_BIT = 104,     // 12 MHz / 115200 baud
-    parameter integer LOAD_USE     = 1,       // see rtl/rv32_core.v
+    parameter integer PREDICT      = 1,       // for these three see rtl/rv32_core.v
+    parameter integer LOAD_USE     = 1,
     parameter integer ALIGN_ADDER  = 1,
     parameter         PROGRAM      = "hello.hex"
 ) (
@@ -38,7 +39,7 @@ module soc #(
     wire [31:0] imem_addr, dmem_addr, dmem_wdata, imem_rdata, dmem_rdata;
     wire [3:0]  dmem_wstrb;
 
-    rv32_core #(.RESET_PC(32'h8000_0000), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER)) core (
+    rv32_core #(.RESET_PC(32'h8000_0000), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER)) core (
         .clk(clk), .rst(rst),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),
