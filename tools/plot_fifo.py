@@ -64,8 +64,9 @@ def value_at(signal, t):
     return [v for time, v in signal if time <= t][-1]
 
 
-def text(x, y, s, size=13, anchor="start", weight="normal", color=INK):
-    return (f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" text-anchor="{anchor}" '
+def text(x, y, s, size=13, anchor="start", weight="normal", color=INK, font=""):
+    family = f' font-family="{font}"' if font else ""
+    return (f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" text-anchor="{anchor}"{family} '
             f'font-weight="{weight}" fill="{color}">{s}</text>')
 
 
@@ -154,7 +155,7 @@ def main():
                     bx = (a + b) / 2 + (i - (len(value) - 1) / 2) * BIT_W
                     changed = previous is not None and bit != previous[i]
                     svg.append(text(bx, mid + 4.5, bit, 13, "middle", "bold" if changed else "normal",
-                                    BLUE if changed else INK))
+                                    BLUE if changed else INK, "Menlo, Consolas, monospace"))
                     if changed:                             # underline the bits that changed
                         svg.append(f'<rect x="{bx - 4:.1f}" y="{mid + 7.5}" width="8" height="2" fill="{BLUE}"/>')
                 previous = value
