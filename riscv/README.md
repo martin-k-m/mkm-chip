@@ -2,23 +2,25 @@
 
 A small pipelined RISC-V core in Verilog with forwarding, load-use stalls, branch flushes and machine-mode traps. Most of the work here is the checking: the official tests, an instruction by instruction comparison with Spike, coverage counters and planted bugs.
 
-**It ran in simulation (Icarus Verilog) and in yosys. It was not put on an FPGA or a chip.** Built with Claude Code (Opus 5.6) as a coding assistant. [EXPLAIN.md](EXPLAIN.md) walks through the design in plain words.
+**It ran in simulation (Icarus Verilog) and went through synthesis and place and route for an iCE40 FPGA. It was never put on an FPGA or a chip.** Built with Claude Code (Opus 5.6) as a coding assistant. [EXPLAIN.md](EXPLAIN.md) walks through the design in plain words. [SOC.md](SOC.md) is about the memory handshake, the small computer around the core, and its clock speed.
 
 ![Eleven instructions moving through the pipeline](docs/img/pipeline.svg)
 
 ## Results
 
-Measured on 23 Dec 2026 with Icarus Verilog 12.0, yosys 0.52, GCC 15.2 and Spike commit `df96bd60`. CI runs the same commands on every change here and gets the same numbers, except the size: its older yosys 0.33 gives 7,778 generic cells and 1,943 LUT4.
+Measured on 23 Dec 2026 with Icarus Verilog 12.0, yosys 0.52, GCC 15.2 and Spike commit `df96bd60`. CI runs the same commands on every change here and gets the same numbers, except the size of the core: its older yosys 0.33 gives slightly different cell counts.
 
 | What | Result | Command |
 |---|---|---|
-| Official riscv-tests, `rv32ui-p` | 43 of 43 pass. Test sources and start-up code are unchanged | `make tests` |
-| Random programs, core against Spike | 1,000 of 1,000 match, 808,834 instructions, 14,542 of them trapped | `make random N=1000` |
-| Timing of the same programs | every clock is explained: 1 per instruction, 1 per load-use wait, 2 per flush | `make random N=1000` |
-| Coverage of hazards, flushes, traps and byte lanes | 106 of 106 cases hit, the rarest 379 times. 4 cases that must never happen: seen 0 times | `make random N=1000` |
-| Planted bugs | 24 of 24 caught | `make mutants` |
+| Official riscv-tests, `rv32ui-p` | 43 of 43 pass, with block RAM timing and again with 40 % random waits. Test sources and start-up code are unchanged | `make tests` |
+| Random programs, core against Spike | 1,000 of 1,000 match, 852,253 instructions, 14,540 of them trapped. Each program runs twice: block RAM timing, then random waits | `make random N=1000` |
+| Timing of the same programs | with block RAM timing, every clock is explained: 1 per instruction, 1 per load-use wait, 2 per flush | `make random N=1000` |
+| Coverage of hazards, flushes, traps, byte lanes and the memory handshake | 129 of 129 cases hit, the rarest 13 times. 9 cases that must never happen: seen 0 times | `make random N=1000` |
+| Planted bugs | @N@ caught | `make mutants` |
 | CPI on six C programs | 1.26 to 1.61 | `make programs` |
-| Size, yosys estimate | 7,693 generic cells, 1,541 of them flip-flops (992 are the registers x1 to x31). iCE40 mapping: 1,995 LUT4, 521 flip-flops, 4 block RAMs | `make synth` |
+| Size of the core, yosys estimate | 7,798 generic cells, 1,547 of them flip-flops (992 are the registers x1 to x31). iCE40 mapping: 2,069 LUT4, 527 flip-flops, 4 block RAMs | `make synth` |
+| Small computer on an iCE40 UP5K | 15.9 MHz (median of 10 seeds, 15.3 to 16.7), an estimate by nextpnr. The board's clock is 12 MHz | `make timing` |
+| The iCE40 netlist in simulation | prints its text and echoes over the serial line | `make soc-gates` |
 
 ### Planted bugs
 
@@ -71,7 +73,7 @@ Each row is one bug put in a copy of the core. The numbers say how many tests or
 | sieve | 31,577 | 45,544 | 1.44 | 0.06 | 0.38 |
 | sort | 13,374 | 21,558 | 1.61 | 0.15 | 0.46 |
 
-`make programs` prints this. Every program is also compared with Spike. The numbers assume a memory that always answers in one clock, so a real system would be slower.
+`make programs` prints this. Every program is also compared with Spike. The numbers are for block RAM: always ready, answer in the next clock. They are the same as for the first version of this core, which needed memory that answers in the same clock. Slower memory costs more.
 
 ## Run it
 
@@ -82,10 +84,13 @@ make setup            # once: compiler, riscv-tests and Spike into deps/ (about 
 make tests            # the official riscv-tests
 make random N=1000    # random programs against Spike, with coverage
 make programs         # CPI of six C programs
-make mutants          # 24 planted bugs
+make mutants          # 37 planted bugs
 make synth            # yosys cell counts
+make soc              # the small computer in simulation, and 7 planted bugs in it
 make plot             # draws the figures again (after make programs)
 ```
+
+`make soc-gates` and `make timing` also need `pip install -r fpga/requirements.txt` (yosys and nextpnr, pinned versions).
 
 `tools/setup.sh` pins the exact version of all three. `python3 tools/randprog.py 7` prints random program number 7.
 
@@ -95,7 +100,9 @@ make plot             # draws the figures again (after make programs)
 |---|---|
 | `rtl/rv32_core.v` | the pipeline: stages, forwarding, stall, flush, traps, loads and stores |
 | `rtl/rv32_decode.v`, `rv32_alu.v`, `rv32_regfile.v`, `rv32_csr.v` | decoder, arithmetic, registers, trap registers |
-| `tb/tb_core.v` | memory, and a log of every finished instruction |
+| `fpga/soc.v`, `fpga/icebreaker.pcf` | the small computer and the pins of an iCEBreaker board |
+| `tb/tb_soc.v`, `tools/soc.py` | its testbench, synthesis and timing |
+| `tb/tb_core.v` | memory with or without waits, and a log of every finished instruction |
 | `tb/coverage.v` | the coverage counters |
 | `tools/randprog.py` | the random program generator |
 | `tools/rv.py` | runs the core and Spike, compares them, holds the timing rule |
@@ -104,9 +111,9 @@ make plot             # draws the figures again (after make programs)
 
 ## Limits
 
-- Memory must answer in the same clock. There are no wait states, caches or bus.
+- One unanswered request per memory port. No caches, no standard bus.
 - RV32I with `Zicsr` and `Zifencei`, machine mode only. No interrupts, no M or C extension.
 - The core traps on misaligned loads and stores. The official test `ma_data` passes with the software handler above, which is linked in for that test only.
 - Spike is compared after the run, from two logs. It is the same check as lockstep, but it does not stop the simulation at the first difference.
 - Random tests and coverage are not proof, and the coverage list was written by the author of the core.
-- Cell counts are a mapping estimate from yosys. No place and route, and no clock speed is claimed.
+- Cell counts are a mapping estimate from yosys. The clock speed is an estimate from nextpnr. See the limits in [SOC.md](SOC.md).

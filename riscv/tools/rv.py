@@ -34,11 +34,15 @@ def run(cmd, **kw):
     return p.stdout
 
 
-def build_sim(rtl=None, out=None):
+LOAD_USE = 1                                      # the default in rtl/rv32_core.v
+
+
+def build_sim(rtl=None, out=None, load_use=LOAD_USE, align_adder=1):
     """Compile the core and the testbench with Icarus Verilog."""
     BUILD.mkdir(exist_ok=True)
-    out = out or BUILD / "sim"
-    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", "-o", out,
+    out = out or BUILD / f"sim{load_use}{align_adder}"
+    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", f"-Ptb_core.LOAD_USE={load_use}",
+         f"-Ptb_core.ALIGN_ADDER={align_adder}", "-o", out,
          *(rtl or RTL), *TB])
     return out
 
@@ -68,12 +72,14 @@ def symbol(elf, name):
     raise SystemExit(f"{elf}: no symbol {name}")
 
 
-def run_core(sim, elf, tag="", trace=True, max_cycles=200000):
-    """Run on the RTL. Returns (tohost or None, cycles, coverage, steps or None)."""
+def run_core(sim, elf, tag="", trace=True, max_cycles=200000, waits=0, seed=1):
+    """Run on the RTL. Returns (tohost or None, cycles, coverage, steps or None).
+    waits = 0: block RAM timing. waits = n: n % random waits on both ports."""
     elf = Path(elf)
     trace_file = elf.with_name(f"{elf.name}{tag}.trace")
     cmd = ["vvp", "-n", sim, f"+hex={elf.with_suffix('.hex')}",
-           f"+tohost={symbol(elf, 'tohost'):08x}", f"+max={max_cycles}"]
+           f"+tohost={symbol(elf, 'tohost'):08x}", f"+max={max_cycles}",
+           f"+wait={waits}", f"+seed={seed}"]
     if trace:
         cmd.append(f"+trace={trace_file}")
     out = run(cmd)
@@ -89,13 +95,38 @@ def run_core(sim, elf, tag="", trace=True, max_cycles=200000):
     return tohost, int(done[2]), cov, steps
 
 
+class Steps(list):
+    """The finished instructions, and in .bus every request the data memory took."""
+    def __init__(self):
+        super().__init__()
+        self.bus = []
+
+
+def check_bus(steps):
+    """The memory must see each load and store once, in order, and nothing else.
+    A load that is asked twice gives the right value from RAM, but it loses a
+    byte on a serial port. None, or a text about the first difference."""
+    want = [(s.addr, s.strobe, s.data if s.strobe else None) for s in steps if s.load or s.strobe]
+    seen = [(a, w, d if w else None) for a, w, d in steps.bus]
+    for n, (a, b) in enumerate(zip(want, seen)):
+        if a != b:
+            return f"memory access {n}: the memory saw {b}, the instruction was {a}"
+    # The run stops at the last store. One younger access may be on its way.
+    if not 0 <= len(seen) - len(want) <= 1:
+        return f"the memory saw {len(seen)} accesses, the instructions made {len(want)}"
+    return None
+
+
 def read_trace(path):
     """Lines the core wrote. An unknown (x) bit becomes None, which never matches."""
     def num(s):
         return int(s, 16) if re.fullmatch("[0-9a-f]+", s) else None
-    steps = []
+    steps = Steps()
     for line in open(path):
         f = line.split()
+        if f[0] == "BUS":
+            steps.bus.append((num(f[1]), num(f[2]), num(f[3])))
+            continue
         steps.append(Step(int(f[0]), num(f[1]), num(f[2]), f[3] == "1",
                           int(f[5]) if f[4] == "1" else 0, num(f[6]) if f[4] == "1" else 0,
                           f[7] == "1", num(f[8]), num(f[9]), num(f[10])))
@@ -183,24 +214,37 @@ def reads(insn):
     return set()
 
 
-def cost(prev, cur):
-    """Clocks lost between two finished instructions: (load-use, flush)."""
+def flushes(prev, cur):
+    """Did prev make the core throw away the two instructions behind it?"""
     op = prev.insn & 0x7f
-    if prev.trap or op in (0x6f, 0x67) or prev.insn == 0x30200073 or \
-            (op == 0x0f and prev.insn >> 12 & 7 == 1) or \
-            (op == 0x63 and cur.pc != prev.pc + 4):
-        return 0, 2
-    if op == 0x03 and prev.rd and prev.rd in reads(cur.insn):
-        return 1, 0
-    return 0, 0
+    return prev.trap or op in (0x6f, 0x67) or prev.insn == 0x30200073 or \
+        (op == 0x0f and prev.insn >> 12 & 7 == 1) or \
+        (op == 0x63 and cur.pc != prev.pc + 4)
 
 
-def check_timing(steps):
-    """Every gap must be 1 clock plus the known cost. None, or the first surprise."""
+def costs(steps, load_use=LOAD_USE):
+    """Clocks lost before each instruction but the first: (load-use, flush).
+    An instruction that reads the result of a load finishes at least
+    1 + load_use clocks after it."""
+    lost, clock, ready = [], 0, {}
     for prev, cur in zip(steps, steps[1:]):
-        if None in (prev.pc, prev.insn, cur.pc, cur.insn):
-            return "unknown (x) in the trace"
-        want = 1 + sum(cost(prev, cur))
+        if prev.insn & 0x7f == 0x03 and prev.rd:
+            ready[prev.rd] = clock + 1 + load_use
+        flush = 2 if flushes(prev, cur) else 0
+        clock += 1 + flush
+        stall = max([0] + [ready.get(r, 0) - clock for r in reads(cur.insn)])
+        clock += stall
+        lost.append((stall, flush))
+    return lost
+
+
+def check_timing(steps, load_use=LOAD_USE):
+    """Without waits, every gap must be 1 clock plus the known cost.
+    None, or the first surprise."""
+    if any(None in (s.pc, s.insn) for s in steps):
+        return "unknown (x) in the trace"
+    for prev, cur, lost in zip(steps, steps[1:], costs(steps, load_use)):
+        want = 1 + sum(lost)
         if cur.cycle - prev.cycle != want:
             return (f"pc {cur.pc:08x} finished {cur.cycle - prev.cycle} clocks after "
                     f"pc {prev.pc:08x}, the rule says {want}")

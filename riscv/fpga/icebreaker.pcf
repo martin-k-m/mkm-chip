@@ -1,0 +1,8 @@
+# iCEBreaker v1.0 (iCE40 UP5K, sg48 package). Pin numbers from the board's
+# constraint file in YosysHQ/icestorm, examples/icebreaker/icebreaker.pcf.
+set_io clk     35
+set_io uart_rx 6
+set_io uart_tx 9
+set_io btn_n   10
+set_io ledr_n  11
+set_io ledg_n  37

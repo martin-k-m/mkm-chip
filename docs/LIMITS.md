@@ -13,6 +13,7 @@
 - **The testbench drives the receiver with bit widths from 70 % to 130 % of nominal and only checks +-3 %.** The measured +-6 % is a simulation result in whole clocks, not a guarantee for a real sender with jitter.
 - **Synthesis numbers are a yosys estimate** (generic cells, and an iCE40 mapping without place and route). They are not timing closure, not a fit report and not a claim about any board. No constraints, no pins, no clock frequency was checked.
 - **Tools:** Icarus Verilog and yosys on Linux (WSL2). Verilator and commercial simulators were not used. Another simulator may handle the testbench's race-prone spots (reading `ready` at a clock edge) differently; the testbench reads values before the non-blocking updates on purpose and says so in comments.
+- **The UART inside the RISC-V computer** ([riscv/SOC.md](../riscv/SOC.md)) is the exception: that design was placed and routed for an iCE40 UP5K, with pins and a 12 MHz clock. Its timing is an estimate by nextpnr. It was not on a board either.
 
 ## The async FIFO
 

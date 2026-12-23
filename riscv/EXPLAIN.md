@@ -1,6 +1,6 @@
 # The RV32I core, explained
 
-This was built with Claude Code. It has run in simulation and synthesis only. No FPGA, no chip.
+This was built with Claude Code. It has run in simulation, synthesis and place and route only. No FPGA, no chip.
 
 ## What it does
 
@@ -8,13 +8,13 @@ A processor repeats one job: read an instruction, do it, go to the next. This on
 
 | Stage | Work | Where in `rtl/rv32_core.v` |
 |---|---|---|
-| IF | read the instruction at `pc` | `---- IF` |
-| ID | decode it, read two registers | `---- ID`, `rv32_decode.v`, `rv32_regfile.v` |
+| IF | send `pc` to the instruction memory | `---- IF` |
+| ID | the instruction arrives: decode it, read two registers | `---- ID`, `rv32_decode.v`, `rv32_regfile.v` |
 | EX | compute, compare, pick the jump target, find traps | `---- EX`, `rv32_alu.v`, `rv32_csr.v` |
-| MEM | load or store | `---- MEM` |
-| WB | write the result to its register | `---- WB` |
+| MEM | send the address of a load or store | `---- MEM` |
+| WB | the loaded value arrives: write the result to its register | `---- WB` |
 
-In the best case one instruction finishes every clock. Three things get in the way.
+In the best case one instruction finishes every clock. Four things get in the way.
 
 ## Problem 1: the value is not written yet
 
@@ -36,7 +36,7 @@ lw  x4, 0(x10)
 add x5, x4, x2     # the memory has not answered yet
 ```
 
-No wire can fix this. `stall` holds the `add` in ID for one clock and sends an empty slot down the pipeline. One clock later the loaded value is in WB, and normal forwarding does the rest.
+No wire can fix this. `stall` holds the `add` in ID for one clock and sends an empty slot down the pipeline. One clock later the loaded value arrives in WB, and normal forwarding does the rest.
 
 The stall checks if the instruction really reads the register. `lui` has bits in the place where `rs1` would be, but they are part of a number. Waiting for them would be correct and slow.
 
@@ -46,11 +46,15 @@ A branch is decided in EX. By then two more instructions were fetched from the a
 
 `FENCE.I` uses the same mechanism. A program that has just written new code runs it, and the two old instructions already fetched must go.
 
+## Problem 4: the memory is not ready
+
+Block RAM answers in the next clock, and the pipeline is built for that. Other memory can take longer, or refuse a request for a while. `freeze` then holds ID, EX, MEM and WB until the data memory is done. A late instruction only leaves ID empty. [SOC.md](SOC.md) has the details.
+
 ## Traps
 
 An illegal instruction, `ecall`, `ebreak`, a misaligned load or store and a misaligned jump all trap. The core saves the address in `mepc` and the reason in `mcause` and `mtval`, then jumps to the handler in `mtvec`. `mret` goes back.
 
-All of these are found in EX. Memory never reports an error here, so an instruction that has left EX always finishes. That makes traps simple: everything older completes, the trapping instruction and everything younger do nothing. CSRs are read and written in EX too, so they need no forwarding of their own.
+All of these are found in EX. Data requests go out one stage later, in MEM. Memory never reports an error here, so an instruction that has left EX always finishes. That makes traps simple: everything older completes, the trapping instruction and everything younger do nothing. CSRs are read and written in EX too, so they need no forwarding of their own.
 
 The core does not do misaligned loads in hardware. `sw/misaligned.S` is a trap handler that does them one byte at a time. The official test `ma_data` passes because of it.
 
@@ -62,20 +66,24 @@ The core does not do misaligned loads in hardware. `sw/misaligned.S` is a trap h
 
 The random programs use nine registers and like to read the ones written last, so hazards are everywhere. They also trap on purpose, jump to addresses that were just loaded, and overwrite their own code.
 
-**3. The timing rule.** Values can all be right in a slow processor. So each gap between two finished instructions must be exactly 1 clock, plus 1 for a load-use wait, plus 2 for a flush. The rule is computed from the list of instructions, not from signals in the core.
+It then runs a second time with random waits on both memory ports. The values must still match.
+
+**3. The timing rule.** Values can all be right in a slow processor. So without waits, each gap between two finished instructions must be exactly 1 clock, plus 1 for a load-use wait, plus 2 for a flush. The rule is computed from the list of instructions, not from signals in the core.
 
 **4. Coverage.** `tb/coverage.v` counts how often each case happened: every forwarding source with every kind of user, each reason to stall, each reason to flush, each branch both ways, each load and store in each byte position. A count of zero means the test never tried it, and the run fails.
 
-The first run showed two zeros: a return address (from `jal`) forwarded from MEM or WB. That was not a weak test. It cannot happen: a jump leaves two empty slots behind it, so the first instruction at the target is always three places behind and uses the bypass. The two counters became a "must never happen" check, and a new counter covers the bypass.
+The first run showed two zeros: a return address (from `jal`) forwarded from MEM or WB. That was not a weak test. It could not happen: a jump leaves two empty slots behind it, so the first instruction at the target is three places behind and uses the bypass. The two counters became a "must never happen" check.
 
-**5. Planted bugs.** `tools/mutants.py` breaks the core in 24 ways, one at a time, and records which checks notice.
+The random waits then broke that check for WB. When the pipeline is frozen, the fetch goes on and can fill one of the two empty slots. The value was still right. The rule was wrong, not the core. Now it says "never from MEM", and forwarding from WB has a counter of its own.
+
+**5. Planted bugs.** `tools/mutants.py` breaks the core in 37 ways, one at a time, and records which checks notice.
 
 ## Weak points
 
-- Memory answers in the same clock. Real memory and caches do not. There is no way to wait for slow memory, so this core cannot be connected to one as it is.
+- One request at a time on each memory port. That is enough for block RAM, but it wastes time on memory with a long delay.
 - No interrupts, no multiply (M), no compressed instructions (C), no user mode, no counters such as `mcycle`.
 - `WFI` does nothing, which the spec allows. It is not compared with Spike, because Spike waits there for an interrupt.
 - The CSRs are only checked as far as the random programs read them. `misa`, the id registers and odd values in `mstatus` are not covered.
 - The coverage list, the random generator and the planted bugs have the same author as the core. The official tests and Spike do not.
 - Random testing is not proof. There is no formal check of this core.
-- No timing analysis was run, so the clock speed is unknown. The path from forwarding through the adder to the pc is probably the longest.
+- The clock speed is a tool estimate, 15.9 MHz on an iCE40 UP5K. An earlier version of this page guessed that the longest path goes through the adder to the pc. It went through the comparison in the ALU to the trap logic. See [SOC.md](SOC.md).
