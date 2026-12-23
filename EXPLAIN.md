@@ -1,4 +1,4 @@
-# Explain it: rtl-uart
+# Explain it: mkm-chip
 
 How to read this repository. Everything below is about simulation. Nothing ran on hardware.
 
@@ -98,3 +98,55 @@ No FPGA or chip. No static timing analysis. No real metastability: the simulator
    vvp -n build/t +SKEW    # fails
    ```
    Undo it with `git restore rtl/async_fifo.v`.
+
+## The formal check of the FIFO
+
+### What it is
+
+The FIFO and its properties are turned into one large logic formula. A solver (z3) then looks for inputs that break a property. If it finds some, it returns them as a trace, called a counterexample. If it finds none, there are none within the model and the number of steps that were asked for.
+
+Read `formal/async_fifo_props.vh` from top to bottom. `tools/fifo_formal.py` puts it inside a scratch copy of the module in `build/formal/`. The design file has no formal code in it.
+
+### Two clocks
+
+Time is a row of steps. In each step the solver may move the write clock, the read clock, both or neither. Nothing ties them together, so every ratio and every phase is included. The yosys command `clk2fflogic` does this: each flip-flop runs on the step and looks for an edge of its own clock.
+
+### Late bits
+
+The simulation showed that binary pointers pass when all bits arrive together, so the model needs bits that arrive at different times. In every step the solver picks which bits of a crossing pointer still show their old value. The one limit is that all bits have arrived when the sending clock ticks again. On a chip that limit is a timing constraint.
+
+It matters that a bit can stay late over several edges of the reading clock. If it can be late for one step only, binary pointers pass the 18 step search.
+
+### Following one word
+
+Checking every word would need a second FIFO as a reference. Instead the solver picks one write. The properties remember its number and its value, and check that the read with the same number gives that value. The pick is free, so what holds for this word holds for each word.
+
+The reference looks at the ports only. A word counts as written when `winc` is 1 and `wfull` is 0, and as read when `rinc` is 1 and `rempty` is 0. An earlier version used the design's own `do_write` and `do_read`. Then a design that quietly dropped a word also dropped it from the reference, and nothing was reported. Two planted bugs now guard against that.
+
+### Bounded search and induction
+
+**Bounded search** starts at the reset and looks at the first 18 steps. A bug that needs 19 steps is not seen.
+
+**Induction** has no such limit. The base case is a bounded search from the start. The induction step asks: if all properties held for 4 steps in a row, starting anywhere, can the next step break one? If both pass, the properties hold for ever.
+
+"Starting anywhere" includes states the FIFO can never be in, such as a read pointer ahead of the write pointer. The helper facts (section 6 of the file) rule those out. The main one is an order. Going from oldest to newest, the copies of the pointers are always: read pointer in flip-flop 2, in flip-flop 1, on the wires, the read pointer itself, then the write pointer in flip-flop 2, in flip-flop 1, on the wires, and the write pointer itself. All of them lie within one depth. The helpers are asserted like the other properties, so a wrong one would fail.
+
+### Covers
+
+If the assumptions contradicted each other, every property would pass and mean nothing. The covers ask for examples: the FIFO gets full, gets empty again, and both pointers wrap. The solver finds each one.
+
+### The counterexample in the figure
+
+With binary pointers, 1 to 2 is 001 to 010. The low bit arrives first and the wires show 000. The read side takes 000 through both flip-flops. It has read two words, so its own pointer is 2. That is not 000, so it concludes that there is more to read, and it reads a third word that nobody wrote. In Gray code the step is 001 to 011. One bit changes, so the wires show the old value or the new one.
+
+### Two bugs that only waste time
+
+An empty test that ignores the top pointer bit never gives a wrong word. It hides a word that is there. A full flag that rises one word early wastes a place. The first properties missed both. The rule that a wrong flag must go away after three edges catches them.
+
+### What it cannot see
+
+- **Metastability.** Every flip-flop in the model gives a clean 0 or 1 at once. With one synchronizer flip-flop the FIFO still passes, also with induction. The second one is there for a physical reason that this model leaves out.
+- **Late data.** Only the pointer bits can be late in this model. The stored words cross to the read side with no wire delay. On a chip that path needs a timing constraint too.
+- **Wires slower than one clock period**, a reset of one side only, or a reset in the middle of the work. The assumptions exclude them.
+- **Other sizes.** Induction ran for depth 4 and 16 with 8 bit words.
+- **The netlist and the chip.** This is about the Verilog source.

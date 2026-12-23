@@ -1,6 +1,6 @@
 # Limits: what this is not
 
-**Everything here is simulation (Icarus Verilog, event driven, zero delay) and a yosys synthesis estimate. Nothing was put on an FPGA or a board. No real serial port, USB adapter or logic analyser was used.**
+**Everything here is simulation (Icarus Verilog, event driven, zero delay), a yosys synthesis estimate and a formal check of the FIFO. Nothing was put on an FPGA or a board. No real serial port, USB adapter or logic analyser was used.**
 
 - **8N1 only.** No parity, no 5, 6, 7 or 9 data bits, no two stop bits, no break generation.
 - **No baud rate generator.** Bit time is an integer number of clocks (`CLKS_PER_BIT`). A rate that is not an integer divisor of the clock (for example 115200 baud from a 100 MHz clock is 868.06 clocks) is rounded, which is 0.007 % error here but can be more at other clocks.
@@ -16,7 +16,8 @@
 
 ## The async FIFO
 
-- **Simulation only.** No FPGA, no chip, no static timing analysis, no clock domain crossing lint tool, no formal proof.
+- **Simulation and a formal check only.** No FPGA, no chip, no static timing analysis, no clock domain crossing lint tool.
+- **The formal check covers safety properties of the Verilog model.** Induction passes for depth 4 and 16 with 8 bit words. It assumes both resets are held together at the start, pointer bits that arrive within one period of the clock that sends them, stored data with no wire delay, and flip-flops that always give a clean 0 or 1. The bounded searches cover only the number of steps they name.
 - **No real metastability.** The simulator never leaves a flip-flop between 0 and 1. A one flip-flop synchronizer passes every test here.
 - **Wire delay is a model.** With `+SKEW` each bit of the two pointer buses gets a random delay shorter than one period of the clock that launches it. Real delays come from layout and need a timing constraint to stay inside that limit. This repository has no constraints.
 - **Reset both sides together,** for a few cycles of each clock. Resetting only one side breaks the FIFO. There is no reset synchronizer: a real design must release each reset in step with its own clock.
