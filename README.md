@@ -6,12 +6,13 @@ A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking tes
 
 AI help: this was written with Claude Code (Sonnet 5.5, and Sonnet 5.6 for the async FIFO) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design.
 
-## Two parts
+## Three parts
 
 - **UART and FIFO** (this folder): a serial port and a FIFO between two clocks.
 - **[regforge](regforge/)**: one register map in; a register block (simple bus or AMBA APB), C header and testbench out.
+- **[riscv](riscv/)**: a five-stage RV32I processor, checked against the official tests and Spike.
 
-Both are checked in simulation only.
+All are checked in simulation only.
 
 ## What is in it
 

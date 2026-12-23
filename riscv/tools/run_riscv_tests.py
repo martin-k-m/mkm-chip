@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""The official riscv-tests for RV32I (rv32ui, physical memory environment).
+
+The test sources, their start-up code and their linker script are used as they
+are. ma_data (misaligned loads) also gets sw/misaligned.S, because this core
+traps on them and software finishes the job.
+"""
+import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import rv
+
+SUITE = rv.DEPS / "riscv-tests"
+
+
+def names():
+    """The test list is read from the suite's own makefile."""
+    text = (SUITE / "isa/rv32ui/Makefrag").read_text()
+    block = re.search(r"rv32ui_sc_tests = \\\n(.*?)\n\n", text, re.S)[1]
+    return block.replace("\\", " ").split()
+
+
+def build(name):
+    sources = [SUITE / f"isa/rv32ui/{name}.S"]
+    if name == "ma_data":
+        sources.append(rv.ROOT / "sw/misaligned.S")
+    return rv.build_elf(sources, rv.BUILD / f"riscv-tests/{name}.elf",
+                        script=SUITE / "env/p/link.ld",
+                        flags=["-I", SUITE / "env/p", "-I", SUITE / "isa/macros/scalar"])
+
+
+def failures(sim, elfs, tag="", cov=None):
+    """Names of the tests that do not report a pass (tohost = 1)."""
+    def one(name):
+        tohost, _, c, _ = rv.run_core(sim, elfs[name], tag, trace=False, max_cycles=20000)
+        return name, tohost, c
+    bad = []
+    with ThreadPoolExecutor(rv.JOBS) as pool:
+        for name, tohost, c in pool.map(one, elfs):
+            if tohost != 1:
+                why = "no result" if tohost is None else f"test case {tohost >> 1}"
+                bad.append(f"{name} ({why})")
+            if cov is not None:
+                rv.add_coverage(cov, c)
+    return bad
+
+
+def build_all():
+    with ThreadPoolExecutor(rv.JOBS) as pool:
+        return dict(zip(names(), pool.map(build, names())))
+
+
+if __name__ == "__main__":
+    elfs = build_all()
+    bad = failures(rv.build_sim(), elfs)
+    for b in bad:
+        print("FAIL", b)
+    print(f"riscv-tests rv32ui-p: {len(elfs) - len(bad)} of {len(elfs)} passed")
+    sys.exit(bool(bad) or len(elfs) < 40)

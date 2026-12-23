@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Yosys: does the core synthesize, without latches, and about how big is it.
+
+This is a mapping estimate. No place and route, no timing, no chip.
+"""
+import json
+
+import rv
+
+
+def stat(script, name):
+    out = rv.BUILD / f"{name}.json"
+    rv.run(["yosys", "-q", "-p", f"read_verilog -sv {' '.join(map(str, rv.RTL))}; "
+            f"hierarchy -check -top rv32_core; {script}; check -assert; tee -q -o {out} stat -json"])
+    return json.loads(out.read_text())["design"]
+
+
+def flops(cells):
+    return sum(n for t, n in cells.items() if "DFF" in t)
+
+
+def main():
+    rv.BUILD.mkdir(exist_ok=True)
+    generic = stat("synth -flatten -top rv32_core; select -assert-none t:$_DLATCH*", "synth")
+    cells = generic["num_cells_by_type"]
+    print(f"generic gates: {generic['num_cells']} cells, {flops(cells)} of them flip-flops, no latches")
+    ice = stat("synth_ice40 -top rv32_core", "ice40")["num_cells_by_type"]
+    print(f"iCE40 mapping: {ice['SB_LUT4']} LUT4, {ice.get('SB_CARRY', 0)} carry, {flops(ice)} flip-flops, "
+          f"{ice.get('SB_RAM40_4K', 0)} block RAMs")
+    print("the register file (31 x 32 bits) is 992 of the generic flip-flops; on iCE40 it goes to block RAM")
+
+
+if __name__ == "__main__":
+    main()

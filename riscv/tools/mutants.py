@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Plants one bug at a time in a copy of the RTL and records which check notices.
+
+Three checks: the official riscv-tests, the comparison with Spike on random
+programs, and the timing rule on the same programs. A planted bug that no
+check notices makes this script fail.
+
+usage: mutants.py [number of random programs]
+"""
+import json
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import random_compare
+import run_riscv_tests
+import rv
+
+CORE, REGS, DEC, ALU = "rv32_core.v", "rv32_regfile.v", "rv32_decode.v", "rv32_alu.v"
+
+# (what is broken, file, original text, text with the bug)
+MUTANTS = [
+    ("no forwarding from MEM to rs1", CORE, "wire fwd_mem_rs1 = mem_rd_we", "wire fwd_mem_rs1 = 1'b0 && mem_rd_we"),
+    ("no forwarding from MEM to rs2", CORE, "wire fwd_mem_rs2 = mem_rd_we", "wire fwd_mem_rs2 = 1'b0 && mem_rd_we"),
+    ("no forwarding from WB to rs1", CORE, "wire fwd_wb_rs1  = wb_rd_we", "wire fwd_wb_rs1  = 1'b0 && wb_rd_we"),
+    ("no forwarding from WB to rs2", CORE, "wire fwd_wb_rs2  = wb_rd_we", "wire fwd_wb_rs2  = 1'b0 && wb_rd_we"),
+    ("WB wins over MEM (older value)", CORE, "fwd_mem_rs1 ? mem_result : fwd_wb_rs1 ? wb_data",
+     "fwd_wb_rs1 ? wb_data : fwd_mem_rs1 ? mem_result"),
+    ("x0 is forwarded from MEM", CORE, "mem_rd_we && (mem_rd != 5'd0) && (mem_rd == ex_rs1)",
+     "mem_rd_we && (mem_rd == ex_rs1)"),
+    ("no register file bypass for rs2", REGS, "wire byp2 = we", "wire byp2 = 1'b0 && we"),
+    ("branch compares the old rs2", CORE, "wire cmp_lt  = ($signed(rs1) < $signed(rs2));",
+     "wire cmp_lt  = ($signed(rs1) < $signed(ex_rs2_data));"),
+    ("no load-use stall", CORE, "assign stall = ex_valid", "assign stall = 1'b0 && ex_valid"),
+    ("load-use stall ignores rs2", CORE, "(hazard_rs1 || hazard_rs2)", "(hazard_rs1)"),
+    ("stall after every load", CORE, "id_valid && (hazard_rs1 || hazard_rs2)", "id_valid"),
+    ("stall when the field is not a register", CORE, "wire hazard_rs2 = id_use_rs2 &&", "wire hazard_rs2 ="),
+    ("jump does not flush ID", CORE, "id_valid && !stall && !redirect && !rst", "id_valid && !stall && !rst"),
+    ("jump does not flush IF", CORE, "if (rst || redirect) id_valid", "if (rst) id_valid"),
+    ("FENCE.I does not flush", CORE, "|| ex_mret || ex_fence_i);", "|| ex_mret);"),
+    ("trapped load still writes rd", CORE, "ex_valid && !trap && ex_rd_we", "ex_valid && ex_rd_we"),
+    ("stall beats a trap", CORE, "else if (redirect) pc <= redirect_pc;",
+     "else if (redirect && !stall) pc <= redirect_pc;"),
+    ("LB is not sign-extended", CORE, "{{24{shifted[7]}}, shifted[7:0]}", "{24'd0, shifted[7:0]}"),
+    ("LH extends the sign of bit 7", CORE, "{{16{shifted[15]}}, shifted[15:0]}", "{{16{shifted[7]}}, shifted[15:0]}"),
+    ("branch offset is not sign-extended", DEC, "imm_b = {{19{insn[31]}}", "imm_b = {{19{1'b0}}"),
+    ("SRA shifts in zeros", ALU, "sa >>> b[4:0]", "a >> b[4:0]"),
+    ("SH always writes the low half", CORE, "4'b0011 << mem_result[1:0]", "4'b0011"),
+    ("JALR keeps bit 0 of the target", CORE, "target_sum[0] && !ex_jalr", "target_sum[0]"),
+    ("CSRRS with x0 counts as a write", CORE, "ex_f3[1:0] == 2'd1 || ex_rs1 != 5'd0", "1'b1"),
+]
+
+
+def main():
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else 40
+    tests = run_riscv_tests.build_all()
+    with ThreadPoolExecutor(rv.JOBS) as pool:
+        programs = list(pool.map(random_compare.make, range(count)))
+
+    def measure(sim, tag):
+        failed = run_riscv_tests.failures(sim, tests, tag)
+        with ThreadPoolExecutor(rv.JOBS) as pool:
+            results = list(pool.map(lambda p: random_compare.judge(sim, *p, tag)[:2], programs))
+        values = [w for w, _ in results if w]
+        return len(failed), len(values), sum(bool(t) for _, t in results), (values or [""])[0]
+
+    clean = measure(rv.build_sim(), ".clean")
+    assert clean[:3] == (0, 0, 0), f"the original design must pass first: {clean}"
+
+    rows, missed = [], 0
+    print(f"{'planted bug':42}{'riscv-tests':>12}{'Spike':>8}{'timing':>8}")
+    for i, (name, file, old, new) in enumerate(MUTANTS):
+        folder = rv.BUILD / f"mutants/{i}"
+        folder.mkdir(parents=True, exist_ok=True)
+        rtl = []
+        for src in rv.RTL:
+            text = src.read_text()
+            if src.name == file:
+                assert text.count(old) == 1, f"{name}: the text to change must appear once"
+                text = text.replace(old, new)
+            (folder / src.name).write_text(text)
+            rtl.append(folder / src.name)
+        a, b, c, example = measure(rv.build_sim(rtl, folder / "sim"), f".m{i}")
+        rows.append({"name": name, "riscv_tests": a, "spike": b, "timing": c, "example": example})
+        missed += not (a or b or c)
+        print(f"{name:42}{a:>9}/{len(tests)}{b:>5}/{count}{c:>5}/{count}", flush=True)
+    (rv.BUILD / "mutants.json").write_text(json.dumps(
+        {"tests": len(tests), "programs": count, "rows": rows}, indent=1))
+    by = {k: sum(bool(r[k]) for r in rows) for k in ("riscv_tests", "spike", "timing")}
+    print(f"planted bugs caught: {len(rows) - missed} of {len(rows)} (riscv-tests {by['riscv_tests']}, "
+          f"Spike comparison {by['spike']}, timing rule {by['timing']})")
+    sys.exit(bool(missed))
+
+
+if __name__ == "__main__":
+    main()
