@@ -4,7 +4,7 @@
 
 - **8N1 only.** No parity, no 5, 6, 7 or 9 data bits, no two stop bits, no break generation.
 - **No baud rate generator.** Bit time is an integer number of clocks (`CLKS_PER_BIT`). A rate that is not an integer divisor of the clock (for example 115200 baud from a 100 MHz clock is 868.06 clocks) is rounded, which is 0.007 % error here but can be more at other clocks.
-- **No FIFO, no flow control, no interrupt.** The receiver gives one byte as a one-clock pulse. A consumer that is not ready at that clock loses the byte. The transmitter takes one byte at a time.
+- **No receive FIFO, no interrupt.** The receiver gives one byte as a one-clock pulse. A consumer that is not ready at that clock loses the byte. `uart_tx` takes one byte at a time; `uart_tx_fifo` puts a 16 byte FIFO in front of it.
 - **Receiver sampling is a single sample per bit** at the middle. No majority vote over three samples (drill 4), so one noise spike at that clock flips a bit.
 - **A line stuck low** (a break, or a cable pulled out with a pull-down) produces a framing error every 10 bit times; the receiver does not wait for the line to go high (drill 1). It also arms itself at reset even if the line is low (drill 5).
 - **The input synchronizer is two flip-flops.** Whether that is enough depends on the clock and the chip. Simulation cannot show it.
@@ -13,3 +13,13 @@
 - **The testbench drives the receiver with bit widths from 70 % to 130 % of nominal and only checks +-3 %.** The measured +-6 % is a simulation result in whole clocks, not a guarantee for a real sender with jitter.
 - **Synthesis numbers are a yosys estimate** (generic cells, and an iCE40 mapping without place and route). They are not timing closure, not a fit report and not a claim about any board. No constraints, no pins, no clock frequency was checked.
 - **Tools:** Icarus Verilog and yosys on Linux (WSL2). Verilator and commercial simulators were not used. Another simulator may handle the testbench's race-prone spots (reading `ready` at a clock edge) differently; the testbench reads values before the non-blocking updates on purpose and says so in comments.
+
+## The async FIFO
+
+- **Simulation only.** No FPGA, no chip, no static timing analysis, no clock domain crossing lint tool, no formal proof.
+- **No real metastability.** The simulator never leaves a flip-flop between 0 and 1. A one flip-flop synchronizer passes every test here.
+- **Wire delay is a model.** With `+SKEW` each bit of the two pointer buses gets a random delay shorter than one period of the clock that launches it. Real delays come from layout and need a timing constraint to stay inside that limit. This repository has no constraints.
+- **Reset both sides together,** for a few cycles of each clock. Resetting only one side breaks the FIFO. There is no reset synchronizer: a real design must release each reset in step with its own clock.
+- **Depth is a power of two, at least 4.**
+- **The memory is read without a clock.** For the FIFO alone yosys builds it from flip-flops. Inside `uart_tx_fifo` it maps to one iCE40 block RAM. The mapped netlists were not simulated.
+- **Nothing tells the tools these are synchronizers.** There is no attribute (such as `ASYNC_REG`) to keep the two flip-flops close together.

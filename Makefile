@@ -40,3 +40,39 @@ mutation:
 
 clean:
 	rm -rf $(BUILD)
+
+# ---- async FIFO between two clocks ------------------------------------------
+#   make fifo           sim, synth and planted bugs for the FIFO
+#   make fifo-sim       random clocks and stalls, with and without wire delay, depth 4 and 16
+#   make fifo-synth     yosys: cell and flip-flop counts, fail on latches
+#   make fifo-mutation  plant 6 bugs in the FIFO, check which ones are noticed
+#   make plot           draw docs/img/async-fifo.svg from a simulation
+FIFO_AWS := 2 4
+
+.PHONY: fifo fifo-sim fifo-synth fifo-mutation plot
+fifo: fifo-sim fifo-synth fifo-mutation
+
+fifo-sim:
+	@mkdir -p $(BUILD)
+	@bad=0; for aw in $(FIFO_AWS); do \
+	  $(SIM) -Wno-timescale -Ptb_async_fifo.AW=$$aw -o $(BUILD)/fifo_$$aw rtl/async_fifo.v tb/tb_async_fifo.v || exit 1; \
+	  for delay in "" +SKEW; do \
+	    vvp -n $(BUILD)/fifo_$$aw $$delay > $(BUILD)/fifo.log; \
+	    grep -E "FAIL|ALL PASSED|info" $(BUILD)/fifo.log; \
+	    grep -q "ALL PASSED" $(BUILD)/fifo.log || bad=1; \
+	  done; \
+	done; \
+	$(SIM) -Wno-timescale -o $(BUILD)/uart_tx_fifo rtl/async_fifo.v rtl/uart_tx_fifo.v $(SRC) tb/tb_uart_tx_fifo.v || exit 1; \
+	vvp -n $(BUILD)/uart_tx_fifo > $(BUILD)/fifo.log; \
+	grep -E "FAIL|ALL PASSED" $(BUILD)/fifo.log; \
+	grep -q "ALL PASSED" $(BUILD)/fifo.log || bad=1; \
+	if [ $$bad = 0 ]; then echo "fifo-sim: all passed"; else echo "fifo-sim: FAILED"; exit 1; fi
+
+fifo-synth:
+	python3 tools/fifo_synth.py
+
+fifo-mutation:
+	python3 tools/fifo_mutation_check.py
+
+plot:
+	python3 tools/plot_fifo.py

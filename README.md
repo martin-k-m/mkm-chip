@@ -1,10 +1,10 @@
 # rtl-uart
 
-A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. Written to learn digital design and to be able to explain every line.
+A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. It also has an asynchronous FIFO that carries bytes from a fast system clock to the transmitter's clock. Written to learn digital design and to be able to explain every line.
 
 **Everything here ran in simulation (Icarus Verilog) and in yosys. Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
 
-AI help: this was written with Claude Code (Sonnet 5.5) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design and [docs/DRILLS.md](docs/DRILLS.md) for five small changes to make by hand.
+AI help: this was written with Claude Code (Sonnet 5.5, and Sonnet 5.6 for the async FIFO) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design and [docs/DRILLS.md](docs/DRILLS.md) for five small changes to make by hand.
 
 ## What is in it
 
@@ -14,20 +14,33 @@ AI help: this was written with Claude Code (Sonnet 5.5) as a coding assistant. R
 | `rtl/uart_rx.v` | receiver: two-flop input synchronizer, half-bit false-start filter, mid-bit sampling, framing error flag |
 | `tb/tb_uart.v` | testbench: waveform check without the receiver, all 256 byte values, framing error and recovery, glitch rejection, back-to-back frames, reset in the middle of a frame, clock tolerance sweep |
 | `tools/mutation-check.py` | plants 12 deliberate bugs one at a time and checks the testbench fails |
-| `Makefile` | `make sim`, `make synth`, `make mutation`, `make wave` |
+| `rtl/async_fifo.v` | FIFO between two clocks: Gray-code pointers, two flip-flop synchronizers, full and empty flags |
+| `rtl/uart_tx_fifo.v` | top module: bytes in on the system clock, through the FIFO, out of `uart_tx` on its own clock |
+| `tb/tb_async_fifo.v` | random clock periods, phases and stalls; `+SKEW` adds a random wire delay to each crossing bit |
+| `tb/tb_uart_tx_fifo.v` | 256 bytes through the top module into `uart_rx` |
+| `tools/fifo_mutation_check.py` | plants 6 bugs in the FIFO, each run with and without wire delay |
+| `tools/fifo_synth.py` | yosys cell and flip-flop counts, fails on latches |
+| `tools/plot_fifo.py` | draws the figure below from a simulation |
+| `Makefile` | `make sim`, `make synth`, `make mutation`, `make wave`, `make fifo`, `make plot` |
 
 ## Run it
 
-Needs `make`, `iverilog` and `yosys` (Ubuntu: `sudo apt install iverilog yosys`).
+Needs `make`, `iverilog`, `yosys` and `python3` (Ubuntu: `sudo apt install iverilog yosys`). The Python scripts use the standard library only.
 
 ```sh
 make sim         # four bit widths: 4, 8, 16 and 100 clocks per bit
 make synth       # yosys: cell counts, no latches
 make mutation    # 12 planted bugs
 make wave        # writes build/uart.vcd for a waveform viewer (GTKWave)
+
+make fifo-sim       # FIFO at depth 4 and 16, with and without wire delay, then the top module
+make fifo-mutation  # 6 planted bugs in the FIFO
+make fifo-synth     # yosys: FIFO cell and flip-flop counts
+make plot           # redraws docs/img/async-fifo.svg
+make fifo           # fifo-sim, fifo-synth and fifo-mutation
 ```
 
-## Results (one run on 22 Dec 2026, Icarus Verilog and yosys on Ubuntu under WSL2)
+## UART results (one run on 22 Dec 2026, Icarus Verilog and yosys on Ubuntu under WSL2)
 
 | What | Result |
 |---|---|
@@ -35,3 +48,22 @@ make wave        # writes build/uart.vcd for a waveform viewer (GTKWave)
 | Clock tolerance of the receiver (sweep in simulation, 100 clocks per bit) | reads the byte right for sender bit widths of 94 to 106 clocks (-6 % to +6 %) |
 | `make mutation` | 11 of 11 real bugs caught; the 12th (remove the input synchronizer) is not caught, as expected: simulation has no metastability |
 | `make synth` | no latches; generic cells: 89 (tx), 186 (rx); yosys iCE40 mapping estimate: tx 35 LUT4 and 20 flip-flops, rx 55 LUT4 and 31 flip-flops. This is an estimate with no place and route, no timing and no chip |
+
+## The async FIFO (simulation only)
+
+![One write crossing from the write clock to the read clock](docs/img/async-fifo.svg)
+
+One run on 22 Dec 2026, Icarus Verilog 12.0 and yosys 0.52 on Ubuntu under WSL2. CI runs the same commands with yosys 0.33.
+
+| What | Result | Command |
+|---|---|---|
+| Words through the FIFO | 80,000, each one once and in order (4 runs of 20,000: depth 4 and 16, zero delay and wire delay) | `make fifo-sim` |
+| Clock pairs | 100 period pairs (3 fixed, 97 random), the same set in all 4 runs; write to read frequency ratio from 1:20 to 20:1; random phases and stalls | `make fifo-sim` |
+| Through the top module | 256 bytes, in order | `make fifo-sim` |
+| Planted bugs | 5 of 6 caught on all 5 seeds. A one flip-flop synchronizer is not caught: simulation has no metastability | `make fifo-mutation` |
+| Binary pointers instead of Gray | passes with zero delay, fails with wire delay | `make fifo-mutation` |
+| FIFO of 16 x 8 bits, yosys estimate | 389 generic cells, 168 flip-flops (128 are the memory). iCE40 mapping: 168 flip-flops and 158 LUT4 (135 LUT4 in CI) | `make fifo-synth` |
+
+LUT counts depend on the yosys version. The same is true of `make synth` above: with yosys 0.33, CI prints 198 generic cells and 59 LUT4 for the receiver. No place and route and no timing analysis were run.
+
+See [EXPLAIN.md](EXPLAIN.md#if-asked-about-the-async-fifo) for how it works.
