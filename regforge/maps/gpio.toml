@@ -1,0 +1,28 @@
+# A second map, so the generator is not only ever tried on one.
+# It has a gap in the offsets and fields that cross byte lanes.
+[block]
+name = "gpio"
+addr_width = 6
+
+[[register]]
+name = "dir"
+offset = 0x00
+field = [{ name = "pins", bits = "15:0", access = "rw" }]
+
+[[register]]
+name = "out"
+offset = 0x04
+field = [{ name = "pins", bits = "15:0", access = "rw" }]
+
+[[register]]
+name = "in"
+offset = 0x08
+field = [{ name = "pins", bits = "15:0", access = "ro" }]
+
+[[register]]
+name = "irq"
+offset = 0x10
+field = [
+  { name = "edge",  bits = "11:4",  access = "w1c" },
+  { name = "level", bits = "27:20", access = "rw", reset = 0x5A },
+]

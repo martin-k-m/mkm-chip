@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 930 600" width="930" height="600" font-family="Helvetica, Arial, sans-serif">
+<rect width="930" height="600" fill="#ffffff"/>
+<text x="20.0" y="26.0" font-size="17" fill="#1a1a1a" text-anchor="start" font-weight="bold">APB: one write, then one read of the timer's ctrl register</text>
+<rect x="148.6" y="66" width="185.7" height="24" fill="#ffffff" stroke="#257de0"/>
+<text x="241.4" y="83.0" font-size="13" fill="#1a1a1a" text-anchor="middle" font-weight="bold">SETUP</text>
+<rect x="334.3" y="66" width="185.7" height="24" fill="#e3effc" stroke="#257de0"/>
+<text x="427.1" y="83.0" font-size="13" fill="#1a1a1a" text-anchor="middle" font-weight="bold">ACCESS</text>
+<rect x="520.0" y="66" width="185.7" height="24" fill="#ffffff" stroke="#257de0"/>
+<text x="612.9" y="83.0" font-size="13" fill="#1a1a1a" text-anchor="middle" font-weight="bold">SETUP</text>
+<rect x="705.7" y="66" width="185.7" height="24" fill="#e3effc" stroke="#257de0"/>
+<text x="798.6" y="83.0" font-size="13" fill="#1a1a1a" text-anchor="middle" font-weight="bold">ACCESS</text>
+<text x="334.3" y="54.0" font-size="14" fill="#1a1a1a" text-anchor="middle">write ctrl (all ones)</text>
+<text x="705.7" y="54.0" font-size="14" fill="#1a1a1a" text-anchor="middle">read ctrl back</text>
+<line x1="241.4" y1="94" x2="241.4" y2="518" stroke="#8a8a8a" stroke-dasharray="3 4"/>
+<line x1="427.1" y1="94" x2="427.1" y2="518" stroke="#8a8a8a"/>
+<line x1="612.9" y1="94" x2="612.9" y2="518" stroke="#8a8a8a" stroke-dasharray="3 4"/>
+<line x1="798.6" y1="94" x2="798.6" y2="518" stroke="#8a8a8a"/>
+<text x="120.0" y="122.0" font-size="13" fill="#1a1a1a" text-anchor="end">PCLK</text>
+<polyline points="130.0,106 148.6,106 148.6,128 241.4,128 241.4,106 334.3,106 334.3,128 427.1,128 427.1,106 520.0,106 520.0,128 612.9,128 612.9,106 705.7,106 705.7,128 798.6,128 798.6,106 891.4,106 891.4,128 910.0,128" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="160.0" font-size="13" fill="#1a1a1a" text-anchor="end">PSEL</text>
+<polyline points="130.0,144 910.0,144" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="198.0" font-size="13" fill="#1a1a1a" text-anchor="end">PENABLE</text>
+<polyline points="130.0,182 148.6,182 148.6,204 334.3,204 334.3,182 520.0,182 520.0,204 705.7,204 705.7,182 891.4,182 891.4,204 910.0,204" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="236.0" font-size="13" fill="#1a1a1a" text-anchor="end">PWRITE</text>
+<polyline points="130.0,242 148.6,242 148.6,220 520.0,220 520.0,242 910.0,242" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="274.0" font-size="13" fill="#1a1a1a" text-anchor="end">PADDR</text>
+<polygon points="130.0,269.0 134.0,258 144.6,258 148.6,269.0 144.6,280 134.0,280" fill="none" stroke="#257de0" stroke-width="2"/>
+<polygon points="148.6,269.0 152.6,258 887.4,258 891.4,269.0 887.4,280 152.6,280" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="520.0" y="273.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0x00</text>
+<polygon points="891.4,269.0 895.4,258 906.0,258 910.0,269.0 906.0,280 895.4,280" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="312.0" font-size="13" fill="#1a1a1a" text-anchor="end">PWDATA</text>
+<polygon points="130.0,307.0 134.0,296 516.0,296 520.0,307.0 516.0,318 134.0,318" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="325.0" y="311.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0xffffffff</text>
+<polygon points="520.0,307.0 524.0,296 887.4,296 891.4,307.0 887.4,318 524.0,318" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="705.7" y="311.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0xffff00f0</text>
+<polygon points="891.4,307.0 895.4,296 906.0,296 910.0,307.0 906.0,318 895.4,318" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="350.0" font-size="13" fill="#1a1a1a" text-anchor="end">PSTRB</text>
+<polygon points="130.0,345.0 134.0,334 144.6,334 148.6,345.0 144.6,356 134.0,356" fill="none" stroke="#257de0" stroke-width="2"/>
+<polygon points="148.6,345.0 152.6,334 516.0,334 520.0,345.0 516.0,356 152.6,356" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="334.3" y="349.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0xf</text>
+<polygon points="520.0,345.0 524.0,334 906.0,334 910.0,345.0 906.0,356 524.0,356" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="715.0" y="349.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0x0</text>
+<text x="120.0" y="388.0" font-size="13" fill="#1a1a1a" text-anchor="end">PREADY</text>
+<polyline points="130.0,372 910.0,372" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="426.0" font-size="13" fill="#1a1a1a" text-anchor="end">PSLVERR</text>
+<polyline points="130.0,432 910.0,432" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="464.0" font-size="13" fill="#1a1a1a" text-anchor="end">PRDATA</text>
+<polygon points="130.0,459.0 134.0,448 144.6,448 148.6,459.0 144.6,470 134.0,470" fill="none" stroke="#257de0" stroke-width="2"/>
+<polygon points="148.6,459.0 152.6,448 423.1,448 427.1,459.0 423.1,470 152.6,470" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="287.9" y="463.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0x00000104</text>
+<polygon points="427.1,459.0 431.1,448 887.4,448 891.4,459.0 887.4,470 431.1,470" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="659.3" y="463.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0x0000ff0f</text>
+<polygon points="891.4,459.0 895.4,448 906.0,448 910.0,459.0 906.0,470 895.4,470" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="120.0" y="502.0" font-size="13" fill="#1a1a1a" text-anchor="end">ctrl.prescale</text>
+<polygon points="130.0,497.0 134.0,486 423.1,486 427.1,497.0 423.1,508 134.0,508" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="278.6" y="501.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0x01</text>
+<polygon points="427.1,497.0 431.1,486 906.0,486 910.0,497.0 906.0,508 431.1,508" fill="none" stroke="#257de0" stroke-width="2"/>
+<text x="668.6" y="501.0" font-size="12" fill="#1a1a1a" text-anchor="middle" font-family="Menlo, Consolas, monospace">0xff</text>
+<text x="427.1" y="536.0" font-size="12" fill="#1a1a1a" text-anchor="middle">&#9650; write lands on this edge</text>
+<text x="798.6" y="536.0" font-size="12" fill="#1a1a1a" text-anchor="middle">&#9650; read data taken on this edge</text>
+<text x="20.0" y="560.0" font-size="12" fill="#8a8a8a" text-anchor="start">Vertical lines are rising edges of PCLK. The testbench changes its signals on falling edges.</text>
+<text x="20.0" y="576.0" font-size="12" fill="#8a8a8a" text-anchor="start">During the read PWDATA is junk on purpose. PRDATA only counts in the read's ACCESS phase.</text>
+<text x="20.0" y="592.0" font-size="12" fill="#8a8a8a" text-anchor="start">Drawn by scripts/plot_apb.py from an Icarus Verilog simulation of the generated code.</text>
+</svg>
