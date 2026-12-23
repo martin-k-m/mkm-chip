@@ -13,8 +13,9 @@ from regforge import __main__ as cli, regmap  # noqa: E402
 
 
 def random_map(rng):
-    registers = []
-    for i, offset in enumerate(rng.sample(range(0, 64, 4), rng.randint(1, 5))):
+    registers, addr_width = [], rng.randint(3, 16)
+    slots = range(0, min(64, 1 << addr_width), 4)
+    for i, offset in enumerate(rng.sample(slots, rng.randint(1, min(5, len(slots))))):
         fields, low = [], rng.randint(0, 3)
         while low < 32 and len(fields) < 4:
             high = min(31, low + rng.choice([0, 0, 1, 3, 7, 15, 31]))
@@ -25,7 +26,7 @@ def random_map(rng):
             fields.append(field)
             low = high + 1 + rng.randint(0, 8)
         registers.append({"name": f"r{i}", "offset": offset, "field": fields})
-    return {"block": {"name": "fuzz", "addr_width": rng.randint(6, 8)}, "register": registers}
+    return {"block": {"name": "fuzz", "addr_width": addr_width}, "register": registers}
 
 
 def run(command, folder):

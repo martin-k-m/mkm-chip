@@ -6,7 +6,7 @@ def vrange(width):
 
 
 def generate(block):
-    aw, regs = block.addr_width, block.registers
+    aw, regs, digits = block.addr_width, block.registers, (block.addr_width + 3) // 4
     ports = [("input", 1, "clk"), ("input", 1, "rst_n"), ("input", 1, "bus_valid"),
              ("input", 1, "bus_write"), ("input", aw, "bus_addr"),
              ("input", 32, "bus_wdata"), ("input", 4, "bus_wstrb"),
@@ -31,7 +31,7 @@ def generate(block):
            "  wire        bus_wr = bus_valid && bus_write;",
            "",
            "  // Full address compare, so unused and unaligned addresses hit nothing."]
-    out += [f"  wire hit_{r.name} = (bus_addr == {aw}'h{r.offset:02x});" for r in regs]
+    out += [f"  wire hit_{r.name} = (bus_addr == {aw}'h{r.offset:0{digits}x});" for r in regs]
 
     clears = [r for r in regs if r.fields_of("w1c")]
     if clears:
