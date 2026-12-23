@@ -8,6 +8,7 @@
 
 Nothing here touches a real FPGA. Clock speeds are estimates by nextpnr.
 """
+import functools
 import json
 import re
 import shutil
@@ -138,6 +139,40 @@ def gates():
                                           "-DGATES", "-DNO_ICE40_DEFAULT_ASSIGNMENTS"))
 
 
+@functools.lru_cache(maxsize=None)
+def immediate_bits(name):
+    """For the netlist of one variant: a function from a net name to the number of
+    bits of ex_imm that the net depends on, through LUTs and carries only. The names
+    in a mapped netlist say little; this shows what a path runs through. Steps with
+    1, 2, 3, 4, 5 bits are the shifter: one more bit of the shift amount each time."""
+    module = json.loads((OUT / f"soc-{tag(name)}.json").read_text())["modules"]["soc"]
+    nets, driver = module["netnames"], {}
+    for cell in module["cells"].values():
+        if cell["type"] in ("SB_LUT4", "SB_CARRY"):
+            ways = cell["port_directions"]
+            inputs = [b for p, bits in cell["connections"].items() if ways[p] == "input" for b in bits]
+            for p, bits in cell["connections"].items():
+                if ways[p] == "output":
+                    driver.update((b, inputs) for b in bits)
+    imm, known = set(nets["core.ex_imm"]["bits"]), {}
+
+    def needs(bit):
+        if bit not in known:
+            known[bit] = frozenset().union(*map(needs, driver[bit])) if bit in driver else frozenset({bit} & imm)
+        return known[bit]
+
+    def count(net):
+        m = re.fullmatch(r"(.*)\[(\d+)\]", net)
+        if net in nets:
+            bit = nets[net]["bits"][0]
+        elif m and m[1] in nets:
+            bit = nets[m[1]]["bits"][int(m[2]) - nets[m[1]].get("offset", 0)]
+        else:
+            return None                           # a net that nextpnr made
+        return len(needs(bit))
+    return count
+
+
 def place(name, seed):
     """Place and route once. Returns Fmax and the slowest path between two clock edges."""
     out = OUT / f"pnr-{tag(name)}-{seed}"
@@ -155,6 +190,7 @@ def place(name, seed):
     return {"seed": seed, "fmax": round(fmax["achieved"], 2),
             "from": f"{path[0]['from']['cell']}.{path[0]['from']['port']}",
             "to": f"{path[-1]['to']['cell']}.{path[-1]['to']['port']}",
+            "imm_bits": [immediate_bits(name)(s["net"]) for s in path if s["type"] == "routing"],
             "luts": sum(s["type"] == "logic" for s in path),
             "cells_ns": round(parts["cells"], 1), "wires_ns": round(parts["wires"], 1),
             "logic_cells": data["utilization"]["ICESTORM_LC"]["used"]}
@@ -177,7 +213,8 @@ def timing(seeds):
     for name, r in results.items():
         x = sorted(r["runs"], key=lambda x: x["fmax"])[len(r["runs"]) // 2]
         print(f"\ncritical path, {name}, seed {x['seed']}: {x['luts']} LUT or carry steps, "
-              f"{x['cells_ns']} ns in cells, {x['wires_ns']} ns in wires\n  from {x['from'][:110]}\n  to   {x['to'][:110]}")
+              f"{x['cells_ns']} ns in cells, {x['wires_ns']} ns in wires\n  from {x['from'][:110]}\n  to   {x['to'][:110]}"
+              f"\n  immediate bits each step depends on: {' '.join(map(str, x['imm_bits']))}")
     recorded = json.loads((rv.ROOT / "fpga/timing.json").read_text())
     same = all(r["lut4"] == recorded[n]["lut4"] and r["runs"] == recorded[n]["runs"][:seeds]
                for n, r in results.items())

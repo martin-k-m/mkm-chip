@@ -88,5 +88,6 @@ jobs:
           name: timing
           path: |
             riscv/build/soc/timing.json
+            riscv/build/soc/pnr-110-*.log
             riscv/build/soc/pnr-111-*.log
             riscv/build/soc/pnr-111-1.asc

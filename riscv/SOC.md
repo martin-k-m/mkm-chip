@@ -101,7 +101,7 @@ iCE40 UP5K, nextpnr, 10 seeds each, everything with the branch predictor unless 
 
 **The critical path before.** A loaded byte leaves the block RAM, is moved into place, is forwarded into EX, and goes through the ALU. Then its low two bits are checked for a misaligned address. If they are bad, that is a trap, and an instruction that traps must not train the branch predictor. So the path ends at the predictor's table. All in one clock.
 
-Part of this path can never matter. For a load the ALU always adds. But the ALU's output also comes from the comparator and the shifter, and the timing tool does not know that they are unused for a load. In all 10 seeds the report names the signed comparison `sa < sb` in `rv32_alu.v`. A load never uses it.
+Part of this path can never matter. For a load the ALU always adds. But the ALU's output also comes from the shifter, and the timing tool does not know that a load never shifts. `fpga/timing.json` shows this for every seed. Its `imm_bits` list says how many bits of the immediate each step of the slowest path depends on. In all 10 seeds of "before" it climbs to 5 in the middle of the path, about one bit per step. That is the shifter: each stage uses one more bit of the shift amount.
 
 **The one change.** The misaligned check needs only two bits of the address. Now a 2-bit adder of its own computes them (`ALIGN_ADDER = 1`). Same behaviour, no extra clocks.
 
@@ -109,7 +109,7 @@ The median went from 12.2 to 13.4 MHz, 10 % more. CPI is the same and the design
 
 How much of this is luck? The slowest seed after the change is faster than the fastest seed before it. But all seeds of a variant share one run of yosys, and another version of the source, before the branch predictor was in, showed only 5 to 8 %.
 
-**The critical path now.** It starts in the same place: block RAM, byte into place, forwarding. The names in the report then point to the branch decision and end at the predictor's table, in all 10 seeds. Most of the time is wire, not logic.
+**The critical path now.** It starts in the same place: block RAM, byte into place, forwarding. Up to the last third, almost every seed depends on no immediate bit at all. That fits the comparison of two registers for a branch, not the ALU. All of them end at the predictor's table. Most of the time is wire, not logic.
 
 ### The next step, measured but not switched on
 
@@ -163,13 +163,13 @@ No. It guesses from the pc alone, one clock before the instruction is there. The
 It is simple. If WB moved on while EX stood still, a value that EX wants to forward would be gone. The price is one signal that reaches hundreds of flip-flops.
 
 **7. Can a trap happen while a load is open?**
-Yes, an older load can still be waiting in WB. The trapping instruction sits in EX, and `freeze` holds it there. It traps in the clock in which the load is done. Its own load or store was never sent.
+Yes, an older load can still be waiting in WB. The trapping instruction sits in EX, and `freeze` holds it there. It traps in the clock in which the freeze ends. That can be later than the answer to the load, because an access in MEM may still have to wait. Its own load or store was never sent.
 
 **8. What is setup time?**
 The input of a flip-flop must be stable for a short time before the clock edge. Clock-to-output, plus all logic and wires on the path, plus setup must fit in one clock period. The slowest path decides the clock speed.
 
 **9. What is the critical path here, and what did you do about it?**
-Block RAM to byte alignment to forwarding to the ALU to the misaligned check to the branch predictor's table. The check waited for the whole ALU, but it needs two bits of a sum. I gave it a 2-bit adder. The estimate went from 12.2 to 13.4 MHz, with the same CPI.
+Block RAM to byte alignment to forwarding to the ALU's shifter to the misaligned check to the branch predictor's table. The check waited for the whole ALU, but it needs two bits of a sum. I gave it a 2-bit adder. The estimate went from 12.2 to 13.4 MHz, with the same CPI.
 
 **10. What does Fmax from nextpnr mean?**
 The tool adds up delays from a model of the chip, for this one placement, and gives the clock at which the slowest path just fits. It does not mean that a board ran at that speed. It covers paths between flip-flops, not the timing of the outside pins. It counts paths that can never be used, so it can be too low. Another seed or another tool version gives another number.
@@ -187,8 +187,9 @@ An iCE40 block RAM has one read port. The core reads an instruction and a data w
 
 - Never on an FPGA. No real serial cable, clock or button was involved.
 - The netlist simulation has no delays. The routed design was not simulated.
+- Only the hello program ran on the netlist. The random programs and riscv-tests ran on the source.
 - The timing covers the slowest clock-to-clock path. No timing was set for the pins; the serial line and the button go through two flip-flops first.
 - The reset button does not restore the RAM. The program clears its own table when it starts.
-- The address decoder is small: RAM repeats every 4 KiB, and unused addresses do not trap.
+- The address decoder is crude. RAM repeats every 4 KiB. Every address with bit 31 = 0 goes to the serial port and LEDs, picked by bits 3:2 only. So a program bug can do real harm: a load from address 0, or a byte load from `0x1000_0001`, eats a received byte, and a store to address 0 sends one. Nothing traps. The next step would be to compare all the upper address bits and to answer every other address with an error.
 - The random waits, the coverage list and the planted bugs have the same author as the core. Spike and riscv-tests do not.
 - The timing rule (every clock explained) is only checked without waits. A bug that only wastes clocks while the memory is slow would not be seen, for example a branch that trains the predictor twice.
