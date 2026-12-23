@@ -15,6 +15,7 @@
     // every step the solver picks which bits are still late. Late bits keep the value
     // they had. All bits must have arrived before the clock that sends them ticks again
     // (on a chip that needs a timing constraint). IDEAL_WIRES: no bit is ever late.
+    // The stored words themselves have no wire delay in this model.
     // fifo_formal.py connects wgray_cross and rgray_cross to these two wires.
     (* gclk *)   reg gclk;                          // the step itself
     (* anyseq *) reg [AW:0] w_late, r_late;         // a free choice in every step
@@ -57,8 +58,10 @@
     // ---- 3. The reference: count the words, and follow one of them -------------
     // Word number n in must be word number n out, with the same value. The solver picks
     // which word to follow, so what holds for it holds for every word.
-    wire write_ok = do_write && !wrst;              // a word is accepted on this wclk edge
-    wire read_ok  = do_read  && !rrst;              // a word is removed on this rclk edge
+    // These two use the ports only. With the design's own do_write and do_read, a bug in
+    // those signals would change the reference in the same way and stay hidden.
+    wire write_ok = winc && !wfull  && !wrst;       // a word is accepted on this wclk edge
+    wire read_ok  = rinc && !rempty && !rrst;       // a word is removed on this rclk edge
 
     reg  [AW+1:0] words_in = 0, words_out = 0;
     wire [AW+1:0] stored = words_in - words_out;

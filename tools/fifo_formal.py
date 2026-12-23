@@ -47,6 +47,12 @@ EDITS = {name: edits for name, edits, _, _ in MUTANTS}
 EDITS["full-one-word-early"] = [
     ("(wgray_next == {~", "(((wbin_next + 1'b1) ^ ((wbin_next + 1'b1) >> 1)) == {~")]
 
+# Two bugs in the handshake: the flags say yes, but the design does nothing.
+EDITS["drops-every-A5-byte"] = [
+    ("do_write   = winc && !wfull;", "do_write   = winc && !wfull && (wdata != 8'hA5);")]
+EDITS["sometimes-ignores-a-read"] = [     # while a new write pointer is on its way
+    ("do_read    = rinc && !rempty;", "do_read    = rinc && !rempty && (wgray_s1 == wgray_s2);")]
+
 
 def replace_once(text, find, new):
     if text.count(find) != 1:
@@ -159,6 +165,8 @@ EXPECTED = [
     ("empty-one-read-late", CAUGHT, CAUGHT),
     ("empty-ignores-the-top-bit", CAUGHT, CAUGHT),
     ("full-one-word-early", CAUGHT, CAUGHT),
+    ("drops-every-A5-byte", CAUGHT, CAUGHT),
+    ("sometimes-ignores-a-read", CAUGHT, CAUGHT),
     ("one-flip-flop-synchronizer", MISSED, MISSED),
 ]
 
