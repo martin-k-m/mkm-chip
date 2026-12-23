@@ -8,7 +8,7 @@ A small pipelined RISC-V core in Verilog with forwarding, load-use stalls, branc
 
 ## Results
 
-Measured on 23 Dec 2026 with Icarus Verilog 12.0, yosys 0.52, GCC 15.2 and Spike commit `df96bd60`. CI runs the same commands on every change here.
+Measured on 23 Dec 2026 with Icarus Verilog 12.0, yosys 0.52, GCC 15.2 and Spike commit `df96bd60`. CI runs the same commands on every change here and gets the same numbers, except the size: its older yosys 0.33 gives 7,778 generic cells and 1,943 LUT4.
 
 | What | Result | Command |
 |---|---|---|
