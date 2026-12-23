@@ -22,8 +22,8 @@ A UVM-style testbench in Python (cocotb and pyuvm) for regforge's APB block is i
 |---|---|
 | `rtl/uart_tx.v` | transmitter: valid/ready handshake, start bit, 8 data bits LSB first, stop bit |
 | `rtl/uart_rx.v` | receiver: two-flop input synchronizer, half-bit false-start filter, mid-bit sampling, framing error flag |
-| `tb/tb_uart.v` | testbench: waveform check without the receiver, all 256 byte values, framing error and recovery, glitch rejection, back-to-back frames, reset in the middle of a frame, clock tolerance sweep with all 256 byte values |
-| `tools/mutation-check.py` | plants 12 deliberate bugs one at a time and checks the testbench fails |
+| `tb/tb_uart.v` | testbench: waveform check without the receiver, all 256 byte values, framing error and recovery, glitch rejection, back-to-back frames, reset in the middle of a frame, two clock tolerance sweeps with all 256 byte values (isolated and back-to-back frames) |
+| `tools/mutation-check.py` | plants 13 deliberate bugs one at a time and checks the testbench fails |
 | `rtl/async_fifo.v` | FIFO between two clocks: Gray-code pointers, two flip-flop synchronizers, full and empty flags |
 | `rtl/uart_tx_fifo.v` | top module: bytes in on the system clock, through the FIFO, out of `uart_tx` on its own clock |
 | `tb/tb_async_fifo.v` | random clock periods, phases and stalls; `+SKEW` adds a random wire delay to each crossing bit |
@@ -43,7 +43,7 @@ Needs `make`, `iverilog`, `yosys` and `python3` (Ubuntu: `sudo apt install iveri
 ```sh
 make sim         # four bit widths: 4, 8, 16 and 100 clocks per bit
 make synth       # yosys: cell counts, no latches
-make mutation    # 12 planted bugs
+make mutation    # 13 planted bugs
 make wave        # writes build/uart.vcd for a waveform viewer (GTKWave)
 
 make fifo-sim       # FIFO at depth 4 and 16, with and without wire delay, then the top module
@@ -62,10 +62,13 @@ make formal-plot    # redraws docs/img/fifo-counterexample.svg
 
 | What | Result |
 |---|---|
-| `make sim` | all four bit widths pass: 42 checks at 4, 8 and 16 clocks per bit, 52 at 100 |
-| Clock tolerance of the receiver (sweep in simulation, all 256 byte values, 100 clocks per bit, steps of 1 clock) | all 256 bytes right for sender bit widths of 95 to 105 clocks (-5 % to +5 %). At 94 and 106 clocks, 128 of 256 are wrong |
-| `make mutation` | 11 of 11 real bugs caught; the 12th (remove the input synchronizer) is not caught, as expected: simulation has no metastability |
+| `make sim` | all four bit widths pass: 43 checks at 4, 8 and 16 clocks per bit, 62 at 100 |
+| Clock tolerance, isolated frames (idle line after each frame; sweep in simulation, all 256 byte values, 100 clocks per bit, steps of 1 clock) | all 256 bytes right for sender bit widths of 95 to 105 clocks (-5 % to +5 %). At 94 and 106 clocks, 128 of 256 are wrong |
+| Clock tolerance, back-to-back frames (no idle time, the same 256 bytes in one stream) | all 256 bytes right for 96 to 105 clocks (-4 % to +5 %). At 95 clocks 1 of 256 is right, with 245 framing errors |
+| `make mutation` | 12 of 12 real bugs caught; the 13th (remove the input synchronizer) is not caught, as expected: simulation has no metastability |
 | `make synth` | no latches; generic cells: 89 (tx), 186 (rx); yosys iCE40 mapping estimate: tx 35 LUT4 and 20 flip-flops, rx 55 LUT4 and 31 flip-flops. This is an estimate with no place and route, no timing and no chip |
+
+**Why back-to-back is narrower.** The receiver takes its last look, at the stop bit, about 950.5 clocks after the start edge. A sender with 95 clocks per bit has finished its frame after 950 clocks: an idle line is still high there, but with no gap the look lands in the next start bit and reports a framing error.
 
 ## The async FIFO (simulation only)
 

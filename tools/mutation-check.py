@@ -29,6 +29,8 @@ MUTANTS = [
     ("rx-never-flags-framing-error", "rtl/uart_rx.v", "frame_err <= 1'b1;", "frame_err <= 1'b0;", False),
     ("rx-reads-seven-bits", "rtl/uart_rx.v", "                        if (bit_idx == 3'd7) begin\n                            state <= S_STOP;", "                        if (bit_idx == 3'd6) begin\n                            state <= S_STOP;", False),
     ("rx-not-reset-by-rst", "rtl/uart_rx.v", "        if (rst) begin\n            sync0", "        if (1'b0) begin\n            sync0", False),
+    # caught only by the back-to-back sweep: with idle time after a frame a late stop sample still reads high
+    ("rx-stop-sample-late-at-100", "rtl/uart_rx.v", "                S_STOP: begin\n                    if (count == CLKS_PER_BIT - 1) begin", "                S_STOP: begin\n                    if (count == CLKS_PER_BIT - 1 + (CLKS_PER_BIT >= 100 ? 12 : 0)) begin", False),
     ("tx-stop-bit-low", "rtl/uart_tx.v", "tx    <= 1'b1;    // stop bit", "tx    <= 1'b0;    // stop bit", False),
     ("tx-start-bit-high", "rtl/uart_tx.v", "tx      <= 1'b0;      // start bit begins now", "tx      <= 1'b1;      // start bit begins now", False),
     ("tx-always-ready", "rtl/uart_tx.v", "assign ready = (state == S_IDLE);", "assign ready = 1'b1;", False),

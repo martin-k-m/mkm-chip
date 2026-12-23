@@ -28,19 +28,19 @@ States IDLE, START, DATA, STOP.
 3. **Data.** DATA waits one full bit time and samples, eight times. Sampling in the middle of a bit gives the most room for a sender whose clock is a little off.
 4. **Stop.** One bit time later it samples the stop bit. High: `valid` for one clock and the byte on `data`. Low: `frame_err` for one clock and no byte. Then back to IDLE, which can already see the next start bit.
 
-**How much clock error is allowed?** The last sample (the stop bit) is taken 9.5 bit times after the start edge. If the sender's bit is `w` clocks and the receiver counts `CPB`, the stop sample drifts by about `9.5 * (CPB - w)` clocks and must stay inside the bit: `9.5 * |CPB - w| < w / 2`, about 5 %. The sweep in the testbench sends all 256 byte values and measured -5 % to +5 % at 100 clocks per bit, which fits. One byte is not enough to measure this: 0xA6 alone still reads right at 6 %, because a late sample only matters when the next bit differs.
+**How much clock error is allowed?** The last sample (the stop bit) is taken 9.5 bit times after the start edge. If the sender's bit is `w` clocks and the receiver counts `CPB`, the stop sample drifts by about `9.5 * (CPB - w)` clocks and must stay inside the bit: `9.5 * |CPB - w| < w / 2`, about 5 %. The testbench sends all 256 byte values. At 100 clocks per bit, frames with idle time after them measured -5 % to +5 %, and back-to-back frames with no gap measured -4 % to +5 %. The receiver takes its last look, at the stop bit, about 950.5 clocks after the start edge. A sender with 95 clocks per bit has finished its frame after 950 clocks: an idle line is still high there, but with no gap the look lands in the next start bit and reports a framing error. One byte is not enough to measure this: 0xA6 alone still reads right at 6 %, because a late sample only matters when the next bit differs.
 
 ## The testbench (`tb/tb_uart.v`)
 
 - **Reset, then a task per test.** Each test calls `reset_dut` first so tests do not depend on each other.
 - **`check(cond, text)`** counts checks and prints `FAIL ...` lines. The run ends with `ALL PASSED n checks` or `FAILED k of n checks`. `make sim` fails unless every bit width prints `ALL PASSED`.
 - **tx waveform without the receiver.** The test samples the transmitter's line itself (middle of each bit) so a bug in the receiver cannot hide a bug in the transmitter, and the reverse.
-- **All 256 byte values** go tx to rx. **Back to back** frames. **Framing error** (stop bit low) and recovery. **Glitch** shorter than half a bit. **Reset in the middle of a frame.** **Clock tolerance** sweep that also prints how wide the accepted range is.
+- **All 256 byte values** go tx to rx. **Back to back** frames. **Framing error** (stop bit low) and recovery. **Glitch** shorter than half a bit. **Reset in the middle of a frame.** **Clock tolerance** sweeps, one with idle time after each frame and one with no gap, that also print how wide the accepted range is.
 - It runs at 4, 8, 16 and 100 clocks per bit because off-by-one bugs in a counter show at small widths, and tolerance shows at large ones.
 
 ## The mutation check (`tools/mutation-check.py`)
 
-12 deliberate bugs (read the bits MSB first, ignore the stop bit, no glitch filter, sample at the end of the bit, a framing error is never flagged, only 7 data bits, reset ignored, stop bit low, start bit high, always ready, data bits one clock too long, no input synchronizer). 11 make `make sim` fail. The synchronizer one cannot, by the nature of simulation. These are bugs chosen by hand: "caught" means the testbench is sensitive to these mistakes, not to all mistakes.
+13 deliberate bugs (read the bits MSB first, ignore the stop bit, no glitch filter, sample at the end of the bit, a framing error is never flagged, only 7 data bits, reset ignored, stop bit low, start bit high, always ready, data bits one clock too long, stop bit sampled 12 clocks late at 100 clocks per bit, no input synchronizer). 12 make `make sim` fail. The synchronizer one cannot, by the nature of simulation. Only the back-to-back sweep notices the late stop sample. These are bugs chosen by hand: "caught" means the testbench is sensitive to these mistakes, not to all mistakes.
 
 ## The async FIFO
 

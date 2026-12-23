@@ -200,7 +200,7 @@ def jump_taken(insn, pc, next_pc, regs):
 
 class Predictor:
     """A second implementation of the branch target buffer, written from its
-    description, not from the RTL. An entry is [pc, target, counter]."""
+    description. An entry is [pc, target, counter]."""
 
     def __init__(self):
         self.table = {}
