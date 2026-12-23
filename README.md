@@ -8,8 +8,8 @@ A small register generator. One TOML register map goes in. Out come:
 - `tb/tb_<name>_regs.sv`: a self-checking testbench
 
 This is a learning project, built with Claude Code. It has only been run in
-simulation and generic synthesis (Icarus Verilog, Yosys, Verilator). It has not
-been on an FPGA or in silicon.
+lint, simulation and generic synthesis (Icarus Verilog, Verilator, Yosys). It has
+not been on an FPGA or in silicon.
 
 ## Run it
 
