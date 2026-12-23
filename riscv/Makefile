@@ -9,7 +9,7 @@ PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all setup tests random mutants programs synth plot soc soc-gates timing clean
+.PHONY: all setup tests random mutants programs synth plot soc soc-gates timing bitstream flash clean
 all: tests random programs mutants synth soc
 
 setup:
@@ -33,5 +33,12 @@ soc-gates:
 	$(PY)/soc.py gates
 timing:
 	$(PY)/soc.py timing $(SEEDS)
+# A board (BRINGUP.md). Seed 1 is one of the seeds that make 12 MHz.
+BIN ?= build/soc/soc.bin
+bitstream:
+	$(PY)/soc.py timing 1
+	yowasp-icepack build/soc/pnr-111-1.asc build/soc/soc.bin
+flash:
+	openFPGALoader -b ice40_generic $(BIN)
 clean:
 	rm -rf build
