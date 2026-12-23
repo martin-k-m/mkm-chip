@@ -1,4 +1,4 @@
-# Explain it: rtl-uart
+# Explain it: mkm-chip
 
 How to read this repository. Everything below is about simulation. Nothing ran on hardware.
 

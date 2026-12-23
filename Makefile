@@ -1,4 +1,4 @@
-# rtl-uart: simulate, synthesize-check and mutate a small UART. Plain make.
+# mkm-chip: simulate, synthesize-check and mutate a small UART. Plain make.
 #   make sim        run the testbench at four bit widths (Icarus Verilog)
 #   make synth      yosys: synthesize, report cells, fail on latches or unresolved problems
 #   make mutation   plant 12 deliberate bugs, one at a time; 11 must make `sim` fail

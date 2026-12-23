@@ -117,4 +117,6 @@ Planted bugs, `make formal-bugs`, depth 4. The one-bit rule is off, so a bug mus
 | full one word early | full flag stuck, step 17 | the same, step 17 |
 | one flip-flop synchronizer | not caught | not caught |
 
+CI runs both commands with yosys 0.33 and the same z3. The outcomes are the same. There the covers and the "one word early" bug are reached one step later.
+
 With the one-bit rule on, binary pointers are caught at step 7 even when all bits arrive at once. The one flip-flop synchronizer passes induction as well, so no longer search would find it. Metastability is not in the model. That bug needs a design rule or a clock domain crossing tool.
