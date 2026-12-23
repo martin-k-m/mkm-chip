@@ -1,0 +1,96 @@
+# regforge
+
+A small register generator. One TOML register map goes in. Out come:
+
+- `rtl/<name>_regs.sv`: a synthesizable SystemVerilog register block
+- `include/<name>_regs.h`: offsets, reset values, shifts and masks for C
+- `rtl.f` and `sim.f`: filelists for lint, synthesis and simulation
+- `tb/tb_<name>_regs.sv`: a self-checking testbench
+
+The block has a simple bus by default. `--bus apb` puts an AMBA APB slave
+interface in front of it and writes an APB testbench instead.
+
+This is a learning project, built with Claude Code. It has only been run in
+lint, simulation and generic synthesis (Icarus Verilog, Verilator, Yosys). It has
+not been on an FPGA or in silicon.
+
+## Run it
+
+Needs Python 3.11 or newer (no packages), Icarus Verilog, Yosys and a C compiler.
+Verilator is used for extra lint if it is installed.
+
+```sh
+bash scripts/run.sh maps/timer.toml         # generate, lint, header check, synthesis check, simulate
+BUS=apb bash scripts/run.sh maps/timer.toml # the same for the APB build
+python3 scripts/mutants.py                  # plant bugs on both buses, each must be caught
+python3 scripts/fuzz.py                     # 25 random maps per bus through lint and simulation
+python3 scripts/plot_apb.py                 # redraw the APB figure from a simulation
+python3 -m unittest discover -s tests       # checks on the Python side only
+```
+
+Just generate: `python3 -m regforge maps/timer.toml -o build/timer` (add `--bus apb` for APB)
+
+## Results
+
+From the CI run on 22 December 2026 (Ubuntu 24.04, Icarus Verilog, Verilator, Yosys). All of it is simulation and generic synthesis.
+
+| What | Simple bus | APB |
+|---|---|---|
+| Testbench on `maps/timer.toml` | 3616 checks pass | 7270 checks pass |
+| Testbench on `maps/gpio.toml` | 3107 checks pass | 6705 checks pass |
+| Planted bugs (`scripts/mutants.py`) | 10 of 10 caught | 14 of 14 caught |
+| Random maps (`scripts/fuzz.py`) | 25 of 25 pass | 25 of 25 pass |
+| Yosys, timer block, generic cells | 202, 46 of them flip-flops | 202, 46 of them flip-flops |
+
+Cell counts are generic gates, not area on a real chip, and they change with the
+Yosys version: these are Yosys 0.33 in CI, and Yosys 0.52 gives 203 for the APB
+timer. The 14 APB bugs are 8 in the bus bridge and 6 in the register logic.
+
+## The map
+
+```toml
+[block]
+name = "timer"
+addr_width = 8
+
+[[register]]
+name = "ctrl"
+offset = 0x00
+field = [{ name = "enable", bits = "0", access = "rw", reset = 0 }]
+```
+
+| access | software | hardware port |
+|---|---|---|
+| `rw` | reads and writes | `<reg>_<field>_o` |
+| `ro` | reads only | `<reg>_<field>_i` |
+| `w1c` | reads, writes 1 to clear | `<reg>_<field>_set_i` and `<reg>_<field>_o` |
+
+## The simple bus (default)
+
+One access per clock, no wait states.
+
+- Write: `bus_valid=1`, `bus_write=1`. Takes effect on the rising edge.
+  `bus_wstrb` picks which bytes change.
+- Read: `bus_valid=1`, `bus_write=0`. `bus_rdata` is combinational.
+- `bus_err=1` for an address with no register, including unaligned ones.
+- Writing a `ro` field does nothing and is not an error.
+- If hardware sets a `w1c` bit in the same cycle software clears it, set wins.
+- Reset is `rst_n`, active low and asynchronous.
+
+## APB option
+
+`--bus apb` adds `rtl/<name>_apb.sv`, a small bridge around the same register
+block. Signals: `psel`, `penable`, `pwrite`, `paddr`, `pwdata`, `pstrb`,
+`prdata`, `pready`, `pslverr`. `clk` and `rst_n` are what APB calls PCLK and PRESETn.
+
+- A transfer is one SETUP clock, then one ACCESS clock. Registers change only on
+  the rising edge that ends ACCESS.
+- `pready` is always 1, so there are no wait states.
+- `pslverr` is 1 in ACCESS for an address with no register.
+
+![One APB write and one read, drawn from the simulation](docs/img/apb-waveform.svg)
+
+These signals and this timing are tested in simulation. No commercial protocol
+checker and no hardware was used, so this is not a claim of protocol compliance.
+
+How it works, and its weak points: [docs/EXPLAIN.md](docs/EXPLAIN.md).

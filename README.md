@@ -1,10 +1,17 @@
-# rtl-uart
+# mkm-chip
 
 A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. It also has an asynchronous FIFO that carries bytes from a fast system clock to the transmitter's clock. Written to learn digital design and to be able to explain every line.
 
 **Everything here ran in simulation (Icarus Verilog) and in yosys. Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
 
 AI help: this was written with Claude Code (Sonnet 5.5, and Sonnet 5.6 for the async FIFO) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design.
+
+## Two parts
+
+- **UART and FIFO** (this folder): a serial port and a FIFO between two clocks.
+- **[regforge](regforge/)**: one register map in; a register block (simple bus or AMBA APB), C header and testbench out.
+
+Both are checked in simulation only.
 
 ## What is in it
 
