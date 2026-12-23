@@ -257,17 +257,19 @@ module tb_uart;
     endtask
 
     // ---- test 8: how far can the sender's clock be off? ----------------------
-    // Drive the receiver with bit widths from 88 % to 112 % of CPB and send all
-    // 256 byte values at each width. One byte is not enough: how late a sample can
-    // be depends on whether the next bit differs, so it depends on the data.
+    // Drive the receiver with bit widths from at least 88 % to at least 112 % of CPB
+    // (rounded outward, so a width above CPB is sent even at 4 clocks per bit) and
+    // send all 256 byte values at each width. One byte is not enough: how late a
+    // sample can be depends on whether the next bit differs, so it depends on the data.
     // Required: every byte right within +-3 %, and within +-5 % from 100 clocks per bit.
+    localparam integer LIMIT_B2B_LO = 4;
     integer wide_lo, wide_hi;
     task test_clock_tolerance;
         integer w, v, wrong, limit;
         begin
             wide_lo = 0; wide_hi = 0;
             limit = (CPB >= 100) ? 5 : 3;
-            for (w = (CPB * 88) / 100; w <= (CPB * 112) / 100; w = w + 1) begin
+            for (w = (CPB * 88) / 100; w <= (CPB * 112 + 99) / 100; w = w + 1) begin
                 wrong = 0;
                 for (v = 0; v < 256; v = v + 1) begin
                     reset_dut;
@@ -283,7 +285,53 @@ module tb_uart;
                 if (w * 100 >= CPB * (100 - limit) && w * 100 <= CPB * (100 + limit))
                     check(wrong == 0, "all 256 bytes are read right inside the tolerance limit");
             end
-            $display("info (CPB=%0d): widths %0d to %0d clocks read all 256 bytes right (%0d to %0d percent)",
+            $display("info (CPB=%0d): isolated frames: widths %0d to %0d clocks read all 256 bytes right (%0d to %0d percent)",
+                CPB, wide_lo, wide_hi, (wide_lo * 100) / CPB, (wide_hi * 100) / CPB);
+        end
+    endtask
+
+    // ---- test 9: the same with no idle time between frames -------------------
+    // All 256 bytes in one stream: each start bit follows the stop bit directly.
+    // Required: +-3 %, and from 100 clocks per bit -4 % to +5 %. The narrow side is
+    // tighter: at 95 clocks the stop sample already falls in the next start bit.
+    task drive_stream(input integer bit_clks);
+        integer v, i;
+        reg [9:0] frame;
+        begin
+            rx_from_tx = 1'b0;
+            @(negedge clk);
+            for (v = 0; v < 256; v = v + 1) begin
+                frame = {1'b1, v[7:0], 1'b0};              // stop, data, start
+                for (i = 0; i < 10; i = i + 1) begin
+                    rx_drive = frame[i];
+                    repeat (bit_clks) @(negedge clk);
+                end
+            end
+        end
+    endtask
+
+    task test_clock_tolerance_back_to_back;
+        integer w, v, right, limit_lo, limit_hi;
+        begin
+            wide_lo = 0; wide_hi = 0;
+            limit_lo = (CPB >= 100) ? LIMIT_B2B_LO : 3;
+            limit_hi = (CPB >= 100) ? 5 : 3;
+            for (w = (CPB * 88) / 100; w <= (CPB * 112 + 99) / 100; w = w + 1) begin
+                reset_dut;
+                drive_stream(w);
+                wait_clks(12 * CPB);
+                right = 0;
+                for (v = 0; v < 256 && v < got_n; v = v + 1) if (got[v] === v[7:0]) right = right + 1;
+                $display("info stream (CPB=%0d): width %0d clocks, %0d of 256 bytes right, %0d delivered, %0d framing errors",
+                    CPB, w, right, got_n, err_n);
+                if (right == 256 && got_n == 256 && err_n == 0) begin
+                    if (wide_lo == 0) wide_lo = w;
+                    wide_hi = w;
+                end
+                if (w * 100 >= CPB * (100 - limit_lo) && w * 100 <= CPB * (100 + limit_hi))
+                    check(right == 256 && got_n == 256 && err_n == 0, "back-to-back frames are read right inside the tolerance limit");
+            end
+            $display("info (CPB=%0d): back-to-back frames: widths %0d to %0d clocks read all 256 bytes right (%0d to %0d percent)",
                 CPB, wide_lo, wide_hi, (wide_lo * 100) / CPB, (wide_hi * 100) / CPB);
         end
     endtask
@@ -303,6 +351,7 @@ module tb_uart;
         test_back_to_back;
         test_reset_mid_frame;
         test_clock_tolerance;
+        test_clock_tolerance_back_to_back;
         if (failures == 0) $display("ALL PASSED %0d checks (CPB=%0d)", checks, CPB);
         else               $display("FAILED %0d of %0d checks (CPB=%0d)", failures, checks, CPB);
         $finish;
@@ -310,7 +359,7 @@ module tb_uart;
 
     // a hung testbench must not hang the machine
     initial begin
-        #200000000;
+        #400000000;
         $display("FAILED: testbench timed out (CPB=%0d)", CPB);
         $finish;
     end
