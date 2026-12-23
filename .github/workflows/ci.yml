@@ -12,5 +12,9 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - run: bash scripts/run.sh maps/timer.toml
       - run: bash scripts/run.sh maps/gpio.toml
+      - run: BUS=apb bash scripts/run.sh maps/timer.toml
+      - run: BUS=apb bash scripts/run.sh maps/gpio.toml
       - run: python3 scripts/mutants.py
       - run: python3 scripts/fuzz.py
+      # The committed figure must be what the simulation draws today.
+      - run: python3 scripts/plot_apb.py && git diff --exit-code docs/img/apb-waveform.svg

@@ -26,6 +26,22 @@ BUGS = [
     ("reset made synchronous", "@(posedge clk or negedge rst_n)", "@(posedge clk)"),
 ]
 
+# Bugs in the APB bridge, rtl/timer_apb.sv.
+APB_BUGS = [
+    ("acts in SETUP, not ACCESS", "access = psel && penable;", "access = psel && !penable;"),
+    ("PENABLE ignored", "access = psel && penable;", "access = psel;"),
+    ("PSEL ignored", "access = psel && penable;", "access = penable;"),
+    ("PWRITE ignored, reads write", ".bus_write(pwrite)", ".bus_write(1'b1)"),
+    ("PSTRB ignored", ".bus_wstrb(pstrb)", ".bus_wstrb(4'hf)"),
+    ("PSLVERR missing", "pslverr = bus_err;", "pslverr = 1'b0;"),
+    ("PSLVERR high in SETUP", "pslverr = bus_err;", "pslverr = bus_err || (psel && !penable);"),
+    ("PREADY stuck low", "pready = 1'b1;", "pready = 1'b0;"),
+]
+
+# The APB build reuses the register block, so its testbench must catch these there too.
+SHARED = ("wrong reset value", "any write clears w1c", "clear beats hardware set",
+          "partial address decode", "field read from wrong bits", "reset made synchronous")
+
 
 def simulate(folder):
     """Compile must succeed: a bug that only breaks the syntax proves nothing."""
@@ -33,26 +49,36 @@ def simulate(folder):
     return subprocess.run(["vvp", "sim.vvp"], cwd=folder, capture_output=True, text=True)
 
 
-def main():
-    files = cli.outputs(regmap.load(ROOT / "maps" / "timer.toml"))
-    design = "rtl/timer_regs.sv"
+def plant(bus, bugs):
+    """bugs is a list of (name, file, correct text, broken text). True if all are caught."""
+    files = cli.outputs(regmap.load(ROOT / "maps" / "timer.toml"), bus=bus)
     with tempfile.TemporaryDirectory() as folder:
         cli.write(files, folder)
         clean = simulate(folder)
         if clean.returncode != 0 or "PASS" not in clean.stdout:
             print(clean.stdout)
-            return 1  # otherwise every bug would look "caught"
+            return False  # otherwise every bug would look "caught"
         missed = 0
-        for name, good, bad in BUGS:
+        for name, design, good, bad in bugs:
             assert files[design].count(good) == 1, f"{name}: text to break not found exactly once"
             (Path(folder) / design).write_text(files[design].replace(good, bad))
             result = simulate(folder)
+            (Path(folder) / design).write_text(files[design])  # undo before the next one
             caught = result.returncode != 0 and "FAIL" in result.stdout
             missed += not caught
             first = next((ln for ln in result.stdout.splitlines() if ln.startswith("FAIL")), "")
             print(f"{'caught' if caught else 'MISSED'}  {name:<30} {first}")
-        print(f"{len(BUGS) - missed} of {len(BUGS)} planted bugs caught")
-        return 1 if missed else 0
+    print(f"{len(bugs) - missed} of {len(bugs)} planted bugs caught on the {bus} bus")
+    return missed == 0
+
+
+def main():
+    block = "rtl/timer_regs.sv"
+    simple = [(name, block, good, bad) for name, good, bad in BUGS]
+    apb = [(name, "rtl/timer_apb.sv", good, bad) for name, good, bad in APB_BUGS]
+    apb += [bug for bug in simple if bug[0] in SHARED]
+    results = [plant("simple", simple), plant("apb", apb)]
+    return 0 if all(results) else 1
 
 
 if __name__ == "__main__":

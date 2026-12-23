@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make random register maps, generate each one, lint and simulate it."""
+"""Make random register maps, generate each for both buses, lint and simulate."""
 import random
 import shutil
 import subprocess
@@ -36,21 +36,23 @@ def run(command, folder):
 
 def main(count=25):
     lint = shutil.which("verilator")
-    for seed in range(count):
-        block = regmap.parse(random_map(random.Random(seed)))
-        with tempfile.TemporaryDirectory() as folder:
-            cli.write(cli.outputs(block, seed=seed, steps=50), folder)
-            code, text = run(["iverilog", "-g2012", "-Wall", "-o", "sim.vvp", "-f", "sim.f"], folder)
-            if code == 0 and not text and lint:
-                code, text = run([lint, "--lint-only", "-Wall", "-f", "rtl.f"], folder)
-                text = "" if code == 0 else text
-            if code == 0 and not text:
-                code, text = run(["vvp", "sim.vvp"], folder)
-                if code == 0 and "PASS" in text:
-                    continue
-            print(f"map seed {seed} failed:\n{text}")
-            return 1
-    print(f"{count} random maps passed lint and simulation (verilator: {'yes' if lint else 'no'})")
+    for bus in ("simple", "apb"):
+        for seed in range(count):
+            block = regmap.parse(random_map(random.Random(seed)))
+            with tempfile.TemporaryDirectory() as folder:
+                cli.write(cli.outputs(block, seed=seed, steps=50, bus=bus), folder)
+                code, text = run(["iverilog", "-g2012", "-Wall", "-o", "sim.vvp", "-f", "sim.f"], folder)
+                if code == 0 and not text and lint:
+                    code, text = run([lint, "--lint-only", "-Wall", "-f", "rtl.f"], folder)
+                    text = "" if code == 0 else text
+                if code == 0 and not text:
+                    code, text = run(["vvp", "sim.vvp"], folder)
+                    if code == 0 and "PASS" in text:
+                        continue
+                print(f"{bus} bus, map seed {seed} failed:\n{text}")
+                return 1
+        print(f"{count} random maps passed lint and simulation on the {bus} bus "
+              f"(verilator: {'yes' if lint else 'no'})")
     return 0
 
 

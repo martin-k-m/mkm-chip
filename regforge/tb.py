@@ -34,9 +34,10 @@ class Model:
 class Bench:
     """Builds the test steps and keeps the model in step with them."""
 
-    def __init__(self, block):
+    def __init__(self, block, event="set_i"):
         self.block, self.model, self.lines = block, Model(block), []
         self.aw = block.addr_width
+        self.event = event  # which signal a hardware event is written to
 
     def emit(self, line):
         self.lines.append("    " + line)
@@ -51,7 +52,7 @@ class Bench:
             reg = self.model.regs[offset]
             for f in reg.fields_of("w1c"):
                 value = (bits & f.mask) >> f.lsb
-                self.emit(f"{reg.name}_{f.name}_set_i = {f.width}'h{value:x};")
+                self.emit(f"{reg.name}_{f.name}_{self.event} = {f.width}'h{value:x};")
 
     def write(self, addr, data, strobe=0xF, sets=None):
         sets = sets or {}
@@ -80,8 +81,8 @@ def unmapped_addresses(block):
     return sorted(a for a in near - mapped if 0 <= a <= top)
 
 
-def sequence(block, seed, steps):
-    bench = Bench(block)
+def sequence(block, seed, steps, apb=False):
+    bench = Bench(block, "ev" if apb else "set_i")
     regs, holes = block.registers, unmapped_addresses(block)
     all_sets = {r.offset: r.mask("w1c") for r in regs if r.fields_of("w1c")}
 
@@ -143,7 +144,37 @@ def sequence(block, seed, steps):
     bench.emit("rst_n = 1;")
     bench.model.reset()
     bench.expect()
+
+    if apb:
+        bench.emit("// 8. Reads with PSTRB high: an APB master sends 0, the block must not rely on it")
+        bench.idle(sets=all_sets)
+        bench.emit("read_strb = 4'hf;")
+        bench.expect()
+        bench.emit("read_strb = 4'h0;")
     return bench.lines
+
+
+CHECK_TASK = [
+    "  task check(input [31:0] got, input [31:0] want, input string what);",
+    "    checks++;",
+    "    if (got !== want) begin  // !== so that X counts as wrong",
+    "      errors++;",
+    "      if (errors <= 10) $display(\"FAIL %0s: got %h want %h at %0t\", what, got, want, $time);",
+    "    end",
+    "  endtask",
+]
+
+
+def expect_task(block):
+    """expect_state: read every register and check every hardware output."""
+    args = ", ".join(f"input [31:0] exp_{r.name}" for r in block.registers)
+    state = []
+    for r in block.registers:
+        state.append(f"    read_check({block.addr_width}'h{r.offset:x}, exp_{r.name}, 1'b0, "
+                     f"\"{r.name} read\");")
+        state += [f"    check({r.name}_{f.name}_o, exp_{r.name}{f.sel}, \"{r.name}_{f.name}_o\");"
+                  for f in r.fields_of("rw", "w1c")]
+    return [f"  task expect_state({args});", *state, "  endtask"]
 
 
 def generate(block, seed=1, steps=200):
@@ -155,13 +186,6 @@ def generate(block, seed=1, steps=200):
              "bus_rdata", "bus_err"] + [port[2] for port in hw]
     connects = ",\n".join(f"    .{n}({n})" for n in names)
     clear_sets = [f"    {r.name}_{f.name}_set_i = 0;" for r in regs for f in r.fields_of("w1c")]
-
-    args = ", ".join(f"input [31:0] exp_{r.name}" for r in regs)
-    state = []
-    for r in regs:
-        state.append(f"    read_check({aw}'h{r.offset:x}, exp_{r.name}, 1'b0, \"{r.name} read\");")
-        state += [f"    check({r.name}_{f.name}_o, exp_{r.name}{f.sel}, \"{r.name}_{f.name}_o\");"
-                  for f in r.fields_of("rw", "w1c")]
 
     hole = (unmapped_addresses(block) or [0])[0]
     return "\n".join([
@@ -183,13 +207,7 @@ def generate(block, seed=1, steps=200):
         "",
         "  always #5 clk = ~clk;",
         "",
-        "  task check(input [31:0] got, input [31:0] want, input string what);",
-        "    checks++;",
-        "    if (got !== want) begin  // !== so that X counts as wrong",
-        "      errors++;",
-        "      if (errors <= 10) $display(\"FAIL %0s: got %h want %h at %0t\", what, got, want, $time);",
-        "    end",
-        "  endtask",
+        *CHECK_TASK,
         "",
         "  // Every task starts and ends on a falling edge; the DUT samples on the rising one.",
         "  task tick;",
@@ -218,9 +236,7 @@ def generate(block, seed=1, steps=200):
         "    tick;",
         "  endtask",
         "",
-        f"  task expect_state({args});",
-        *state,
-        "  endtask",
+        *expect_task(block),
         "",
         "  initial begin",
         "    repeat (2) @(negedge clk);",

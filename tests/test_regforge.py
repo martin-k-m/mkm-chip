@@ -57,10 +57,17 @@ class Outputs(unittest.TestCase):
         self.assertEqual(model.read(0x0C), 0x0)
 
     def test_filelists_name_real_files(self):
-        files = cli.outputs(self.block)
-        for listing in ("rtl.f", "sim.f"):
-            for line in files[listing].splitlines()[1:]:
-                self.assertIn(line, files)
+        for bus in ("simple", "apb"):
+            files = cli.outputs(self.block, bus=bus)
+            for listing in ("rtl.f", "sim.f"):
+                for line in files[listing].splitlines()[1:]:
+                    self.assertIn(line, files)
+
+    def test_apb_reuses_the_register_block(self):
+        simple, apb = cli.outputs(self.block), cli.outputs(self.block, bus="apb")
+        for name in ("rtl/timer_regs.sv", "include/timer_regs.h"):
+            self.assertEqual(simple[name], apb[name])
+        self.assertIn("wire access = psel && penable;", apb["rtl/timer_apb.sv"])
 
     def test_same_input_same_output(self):
         self.assertEqual(cli.outputs(self.block), cli.outputs(self.block))

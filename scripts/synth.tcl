@@ -9,5 +9,5 @@ close $list
 hierarchy -check -auto-top
 procs ;# yosys "proc" is called "procs" here, because Tcl already has a proc
 select -assert-none {t:$dlatch}
-synth -auto-top
+synth -flatten -auto-top
 check -assert

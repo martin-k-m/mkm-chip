@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Generate, lint, check the header, synthesise and simulate one register map.
-# usage: scripts/run.sh maps/timer.toml [outdir]
+# usage: scripts/run.sh maps/timer.toml [outdir]      BUS=apb in front for the APB build
 set -euo pipefail
 
 [ $# -ge 1 ] || { echo "usage: $0 map.toml [outdir]" >&2; exit 2; }
 root="$(cd "$(dirname "$0")/.." && pwd)"
 map="$(realpath "$1")"
-out="${2:-$root/build/$(basename "$map" .toml)}"
+bus="${BUS:-simple}"
+suffix=""
+[ "$bus" = simple ] || suffix="_$bus"
+out="${2:-$root/build/$(basename "$map" .toml)$suffix}"
 
-PYTHONPATH="$root" python3 -m regforge "$map" -o "$out"
+PYTHONPATH="$root" python3 -m regforge "$map" -o "$out" --bus "$bus"
 cd "$out"
-design="$(grep -v '^//' rtl.f)"
-top="$(basename "$design" .sv)"
+# The register block is listed first. The C header is named after it on both buses.
+top="$(basename "$(grep -m1 -v '^//' rtl.f)" .sv)"
 
 echo "== lint: iverilog -Wall (any warning fails)"
 warnings="$(iverilog -g2012 -Wall -o sim.vvp -f sim.f 2>&1)" || { echo "$warnings"; exit 1; }
