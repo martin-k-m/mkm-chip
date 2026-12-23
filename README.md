@@ -35,7 +35,7 @@ Both are checked in simulation only.
 
 ## Run it
 
-Needs `make`, `iverilog`, `yosys` and `python3` (Ubuntu: `sudo apt install iverilog yosys`, and `z3` for the formal check). The Python scripts use the standard library only.
+Needs `make`, `iverilog`, `yosys` and `python3` (Ubuntu: `sudo apt install iverilog yosys`). The formal check also needs `z3`: `pip install z3-solver==5.5.0.0` in a virtual environment brings the program. The older z3 in Ubuntu 24.04 is much slower on these questions. The Python scripts use the standard library only.
 
 ```sh
 make sim         # four bit widths: 4, 8, 16 and 100 clocks per bit

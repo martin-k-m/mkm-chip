@@ -23,8 +23,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Install yosys and z3
-        run: sudo apt-get update && sudo apt-get install -y yosys z3
+      - name: Install yosys, and z3 from PyPI (the packaged z3 is much slower here)
+        run: |
+          sudo apt-get update && sudo apt-get install -y yosys
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install z3-solver==5.5.0.0
+          echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
       - run: make formal
       - run: make formal-bugs
       - name: The figure matches the saved counterexample
