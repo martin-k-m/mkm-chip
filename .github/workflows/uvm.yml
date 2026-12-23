@@ -1,0 +1,26 @@
+name: uvm
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  testbench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: uvm
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+      - name: Clean block, every coverage bin hit
+        run: .venv/bin/python run.py
+      - name: Planted bugs, every check fires
+        run: .venv/bin/python bugs.py
+      - name: Coverage closure over 20 seeds
+        run: .venv/bin/python closure.py
+      - name: The committed results and figure match this run
+        run: git diff --exit-code results
