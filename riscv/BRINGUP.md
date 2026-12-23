@@ -6,12 +6,12 @@
 
 | Qty | Part | About | Where the price was seen |
 |---|---|---|---|
-| 1 | iCEBreaker FPGA V1.1a (iCE40 UP5K) | $80 | [1BitSquared](https://1bitsquared.de/products/icebreaker), [Mouser](https://www.mouser.com/en/ProductDetail/1BitSquared/ICEBREAKER-V1_1?qs=%2BXxaIXUDbq3OxJgd6252Ow%3D%3D) |
-| 1 | USB data cable that fits the board (check the connector on the shop page) | not checked | |
+| 1 | iCEBreaker FPGA V1.1b (iCE40 UP5K) | $79.95 or €79.95; the US shop showed sold out | [1BitSquared](https://1bitsquared.de/products/icebreaker), [Mouser](https://www.mouser.com/en/ProductDetail/1BitSquared/ICEBREAKER-V1_1?qs=%2BXxaIXUDbq3OxJgd6252Ow%3D%3D) |
+| 1 | USB-C data cable | not checked | |
 
 No wiring: power, flashing and the serial port all go over that one cable. Cheaper UP5K boards exist, but their pins differ from `fpga/icebreaker.pcf` and none was tried.
 
-The pin file was written for board version 1.0. Compare it with the V1.1a schematic before you flash.
+The pin file was written for version 1.0. Its pins match the V1.1a schematic. The V1.1b schematic was not found, so compare the clock, serial, button and LED pins with the board's documents before you flash.
 
 ## Get the bitstream and flash it
 
@@ -22,6 +22,8 @@ brew install openfpgaloader
 ```
 
 The RISC-V compiler that `make setup` fetches is for Linux only, so take the bitstream that CI built:
+
+From the repository root:
 
 ```sh
 gh run list --workflow riscv --branch <your branch>
@@ -42,7 +44,7 @@ On Linux, after `make setup` and `pip install -r fpga/requirements.txt`, `make b
 |---|---|---|---|
 | 0 to 5 | Plug in the board as it came | its demo runs, two `/dev/cu.usbserial-*` ports appear | try another cable |
 | 5 to 10 | Download the bitstream | `bitstream/soc.bin` exists | the CI run of your commit must be green |
-| 10 to 15 | `make flash BIN=...` | it ends without an error | run `openFPGALoader --detect` and keep the output |
+| 10 to 15 | `make flash BIN=...` | it ends without an error | run `openFPGALoader -b ice40_generic --detect -f` and keep the output |
 | 15 to 20 | `screen <second port> 115200`, then press the user button | `Hello from RV32I`, the primes up to 59, `>`, green LED on | try the other port; check the button pin reads 1 when not pressed |
 | 20 to 25 | Type `abc` | `ABC` | `?` means a bad stop bit: check the speed is 115200 |
 | 25 to 30 | Save the terminal text, a photo and the commit hash | you have proof | |
