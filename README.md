@@ -53,17 +53,17 @@ make fifo           # fifo-sim, fifo-synth and fifo-mutation
 
 ![One write crossing from the write clock to the read clock](docs/img/async-fifo.svg)
 
-One run on 22 Dec 2026, Icarus Verilog 12.0 and yosys 0.52 on Ubuntu under WSL2. CI runs the same commands.
+One run on 22 Dec 2026, Icarus Verilog 12.0 and yosys 0.52 on Ubuntu under WSL2. CI runs the same commands with yosys 0.33.
 
 | What | Result | Command |
 |---|---|---|
 | Words through the FIFO | 80,000, each one once and in order (4 runs of 20,000: depth 4 and 16, zero delay and wire delay) | `make fifo-sim` |
-| Clock pairs | 100 in each run, write to read frequency ratio from 1:20 to 20:1, random phases and stalls | `make fifo-sim` |
+| Clock pairs | 100 period pairs (3 fixed, 97 random), the same set in all 4 runs; write to read frequency ratio from 1:20 to 20:1; random phases and stalls | `make fifo-sim` |
 | Through the top module | 256 bytes, in order | `make fifo-sim` |
 | Planted bugs | 5 of 6 caught on all 5 seeds. A one flip-flop synchronizer is not caught: simulation has no metastability | `make fifo-mutation` |
 | Binary pointers instead of Gray | passes with zero delay, fails with wire delay | `make fifo-mutation` |
-| FIFO of 16 x 8 bits, yosys estimate | 389 generic cells, 168 flip-flops (128 are the memory). iCE40 mapping: 158 LUT4, 168 flip-flops | `make fifo-synth` |
+| FIFO of 16 x 8 bits, yosys estimate | 389 generic cells, 168 flip-flops (128 are the memory). iCE40 mapping: 168 flip-flops and 158 LUT4 (135 LUT4 in CI) | `make fifo-synth` |
 
-The counts are from yosys and depend on its version. No place and route and no timing analysis were run.
+LUT counts depend on the yosys version. The same is true of `make synth` above: with yosys 0.33, CI prints 198 generic cells and 59 LUT4 for the receiver. No place and route and no timing analysis were run.
 
 See [EXPLAIN.md](EXPLAIN.md#if-asked-about-the-async-fifo) for how it works.
