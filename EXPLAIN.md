@@ -1,6 +1,6 @@
-# Explain it: mkm-chip
+# mkm-chip, explained
 
-How to read this repository. Everything below is about simulation. Nothing ran on hardware.
+How the design and its checks work. Everything below is about simulation. Nothing ran on hardware.
 
 ## What a UART frame looks like
 
@@ -80,24 +80,6 @@ The flags are cautious, not exact. Each side sees the other pointer a few clocks
 ### What this does not show
 
 No FPGA or chip. No static timing analysis. No real metastability: the simulator never produces it. The wire delay is a random model, not a layout. More in [docs/LIMITS.md](docs/LIMITS.md).
-
-### Try it
-
-1. Run `make plot`, open `docs/img/async-fifo.svg`, and find the one Gray bit that changes.
-2. Make the wires too slow, up to two clock periods instead of one:
-   ```sh
-   mkdir -p build
-   iverilog -g2005-sv -Ptb_async_fifo.DELAY_PERIODS=2 -o build/slow rtl/async_fifo.v tb/tb_async_fifo.v
-   vvp -n build/slow +SKEW
-   ```
-   It fails with overflows and wrong words. Why: two pointer steps can be on the wires at once, so two bits can be half way.
-3. Make the pointers binary. In `rtl/async_fifo.v` change line 46 to `wgray_next = wbin_next;`, line 73 to `rgray_next = rbin_next;`, and in line 49 invert only the top bit: `{~rgray_s2[AW], rgray_s2[AW-1:0]}`. Then:
-   ```sh
-   iverilog -g2005-sv -o build/t rtl/async_fifo.v tb/tb_async_fifo.v
-   vvp -n build/t          # passes
-   vvp -n build/t +SKEW    # fails
-   ```
-   Undo it with `git restore rtl/async_fifo.v`.
 
 ## The formal check of the FIFO
 
