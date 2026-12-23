@@ -82,6 +82,12 @@ jobs:
           echo "$RUNNER_TEMP/fpga/bin" >> "$GITHUB_PATH"
       - run: make soc-gates
       - run: make timing SEEDS=5
+      - name: Pack the bitstream (not run on a board)
+        run: yowasp-icepack build/soc/pnr-111-1.asc build/soc/soc.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitstream
+          path: riscv/build/soc/soc.bin
       - uses: actions/upload-artifact@v4
         if: always()
         with:
