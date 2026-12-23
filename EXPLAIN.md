@@ -52,3 +52,72 @@ States IDLE, START, DATA, STOP.
 6. What does the receiver do after a framing error? (One `frame_err`, no byte, back to IDLE. A line stuck low keeps producing errors: drill 1.)
 7. Why is the counter `$clog2(CLKS_PER_BIT)` bits wide and not 32? (Fewer flip-flops: 89 cells instead of 282 for the transmitter.)
 8. What can the testbench not tell you? (Metastability, real timing, glitches shorter than a clock, noise on a real wire, anything about a real pin or a chip.)
+
+## If asked about the async FIFO
+
+Everything here is simulation. Read `rtl/async_fifo.v` first. It is under 100 lines.
+
+### The problem
+
+The system clock and the UART clock have nothing to do with each other. A byte written on one must be read on the other. The FIFO holds the bytes: one clock writes the memory, the other reads it. The hard part is that each side must know how far the other side has got.
+
+### Metastability
+
+A flip-flop needs its input to hold still for a short time around the clock edge (setup and hold). A signal from another clock can change right in that window. Then the output can sit between 0 and 1, or settle late, for a time nobody can predict. Logic that reads it too early can see different values in different places. You cannot prevent this. You can only give it time to die out.
+
+### Two flip-flop synchronizers
+
+The crossing signal goes into one flip-flop on the receiving clock, and from there into a second one (`rtl/async_fifo.v:61-62` and `:87-88`). If the first one goes metastable, it has almost a whole clock period to settle before the second one looks. That makes a failure very unlikely, not impossible. The price is delay.
+
+### Why Gray code
+
+A synchronizer protects one bit. A pointer is several bits, and each bit has its own wire with its own delay. In binary, going from 3 to 4 changes three bits (00011 to 00100). A sample taken in the middle of that can catch some old and some new bits and read a number that was never there, such as 7 or 0. Gray code changes one bit per step (00010 to 00110). A sample in the middle gets the old pointer or the new one. Both are safe: an old pointer only makes the writer think the FIFO is fuller than it is, or the reader think it is emptier.
+
+This holds only if all the bits of one step have arrived before the next step starts. So the wire delays must differ by less than one period of the clock that launches them. On a real chip that needs a timing constraint on these wires.
+
+Gray from binary is one line: `g = b ^ (b >> 1)` (`:46` and `:73`).
+
+### How full and empty are computed
+
+Each pointer is one bit wider than the address. With 16 words the address is 4 bits and the pointer is 5. The low 4 bits pick the word. The extra bit counts laps.
+
+- **Empty** (read side, `:75`): the next read pointer equals the write pointer, as the read side sees it. Same word, same lap.
+- **Full** (write side, `:49`): the writer is exactly one lap ahead. In binary that is "top bit differs, the rest are equal". In Gray code it is "top two bits differ, the rest are equal", because of the way the Gray sequence mirrors itself halfway.
+
+Both use the next pointer and are stored in a flip-flop (`:63` and `:89`), so a side's own write or read shows in its flag on the very next clock.
+
+The flags are cautious, not exact. Each side sees the other pointer a few clocks late. Full can stay up after a word was read. Empty can stay up after a word was written. The error is never in the dangerous direction: the FIFO never says there is room when there is none, or that there is a word when there is none.
+
+### Eight likely questions
+
+1. **Why not wire the pointer straight to the other side?** It changes at any time relative to the other clock, so the flip-flops that read it can go metastable, and different bits can be read at different ages. (`rtl/async_fifo.v:37-38` are the only two buses that cross.)
+2. **Why two flip-flops, and what does your test say about one?** The second gives the first a clock period to settle. More flip-flops lower the risk and add delay. My simulation cannot tell one from two: the planted one flip-flop bug passes (`tools/fifo_mutation_check.py:38`).
+3. **Why Gray code? Is a synchronizer on each bit not enough?** No. Each bit would be safe on its own but they could be from different moments. One changing bit means any sample is a real pointer. (`rtl/async_fifo.v:46` and `:73`.)
+4. **How do you tell full from empty when the addresses are equal?** By the extra pointer bit: same lap is empty, one lap apart is full. The depth is a power of two so that the Gray pointer also changes one bit when it wraps. (`:32-33`, `:49`, `:75`.)
+5. **Can the flags be wrong?** They can be late to clear, by the crossing time. They are not late to set. The testbench checks both: no overflow or underflow (`tb/tb_async_fifo.v:104` and `:119`), and no flag stuck longer than the crossing takes (`:99` and `:115`).
+6. **The data crosses clocks too. Why is it not synchronized?** A word is written into the memory on the same edge that moves the write pointer (`rtl/async_fifo.v:60` and `:68`). The reader looks only after that pointer has passed two flip-flops, so the word has been still for a while.
+7. **How did you test the crossing?** A plain simulation moves all bits at once, so binary pointers pass it. The testbench can delay each bit by a different random time (`tb/tb_async_fifo.v:66-68`). Then binary pointers fail and Gray pointers pass.
+8. **How deep must the FIFO be?** Deep enough for a burst: the words that arrive faster than they leave, plus room for the flags being late. If the writer is faster all the time, no depth is enough and you need back pressure, which is `ready` here (`rtl/uart_tx_fifo.v:27`).
+
+### What this does not show
+
+No FPGA or chip. No static timing analysis. No real metastability: the simulator never produces it. The wire delay is a random model, not a layout. More in [docs/LIMITS.md](docs/LIMITS.md).
+
+### Five minute try-it
+
+1. Run `make plot`, open `docs/img/async-fifo.svg`, and find the one Gray bit that changes.
+2. Make the wires too slow, up to two clock periods instead of one:
+   ```sh
+   mkdir -p build
+   iverilog -g2005-sv -Ptb_async_fifo.DELAY_PERIODS=2 -o build/slow rtl/async_fifo.v tb/tb_async_fifo.v
+   vvp -n build/slow +SKEW
+   ```
+   It fails with overflows and wrong words. Say why: two pointer steps can be on the wires at once, so two bits can be half way.
+3. Make the pointers binary. In `rtl/async_fifo.v` change line 46 to `wgray_next = wbin_next;`, line 73 to `rgray_next = rbin_next;`, and in line 49 invert only the top bit: `{~rgray_s2[AW], rgray_s2[AW-1:0]}`. Then:
+   ```sh
+   iverilog -g2005-sv -o build/t rtl/async_fifo.v tb/tb_async_fifo.v
+   vvp -n build/t          # passes
+   vvp -n build/t +SKEW    # fails
+   ```
+   Undo it with `git restore rtl/async_fifo.v`.
+

@@ -13,3 +13,8 @@ jobs:
       - run: make sim
       - run: make synth
       - run: make mutation
+      - run: make fifo-sim
+      - run: make fifo-synth
+      - run: make fifo-mutation
+      - name: The figure matches the simulation
+        run: make plot && git diff --exit-code docs/img
