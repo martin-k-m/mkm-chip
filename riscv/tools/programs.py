@@ -7,14 +7,14 @@ import zlib
 import rv
 
 
-def measure(sim, source):
+def measure(sim, source, predict=True):
     elf = rv.build_elf([rv.ROOT / "sw/crt0.S", source], rv.BUILD / f"programs/{source.stem}.elf",
                        flags=["-O2", "-fno-tree-loop-distribute-patterns"])
     tohost, cycles, _, steps = rv.run_core(sim, elf, max_cycles=2000000)
-    wrong = rv.compare(steps, rv.run_spike(elf)) or rv.check_timing(steps)
+    wrong = rv.compare(steps, rv.run_spike(elf)) or rv.check_timing(steps, predict)
     if tohost != 1 or wrong:
         raise SystemExit(f"{source.stem}: {wrong or 'did not finish'}")
-    lost = [rv.cost(a, b) for a, b in zip(steps, steps[1:])]
+    lost = rv.timing(steps, predict)[0]
     stall, flush = (sum(x) for x in zip(*lost))
     result = rv.symbol(elf, "result")
     value = next(s.data for s in reversed(steps) if s.strobe and s.addr == result)
@@ -25,13 +25,21 @@ def measure(sim, source):
 
 
 def main():
-    sim = rv.build_sim()
-    rows = [measure(sim, s) for s in sorted((rv.ROOT / "sw").glob("*.c"))]
-    print(f"{'program':10}{'instructions':>13}{'cycles':>9}{'CPI':>7}{'load-use':>10}{'flush':>8}  result")
+    sim, plain = rv.build_sim(), rv.build_sim(predict=False)
+    rows = []
+    for source in sorted((rv.ROOT / "sw").glob("*.c")):
+        off = measure(plain, source, predict=False)
+        r = measure(sim, source)
+        assert (off["instructions"], off["result"]) == (r["instructions"], r["result"])
+        r["off_cycles"], r["off_cpi"] = off["cycles"], off["cpi"]
+        rows.append(r)
+    print(f"{'program':10}{'instructions':>13}{'cycles':>9}{'CPI':>7}{'load-use':>10}{'flush':>8}"
+          f"{'no predictor':>14}{'CPI':>6}{'saved':>7}  result")
     for r in rows:
         n = r["instructions"]
         print(f"{r['name']:10}{n:>13}{r['cycles']:>9}{r['cpi']:>7.2f}"
-              f"{r['stall'] / n:>10.2f}{r['flush'] / n:>8.2f}  {r['result']:08x}")
+              f"{r['stall'] / n:>10.2f}{r['flush'] / n:>8.2f}{r['off_cycles']:>14}{r['off_cpi']:>6.2f}"
+              f"{1 - r['cycles'] / r['off_cycles']:>7.1%}  {r['result']:08x}")
     (rv.BUILD / "programs.json").write_text(json.dumps(rows, indent=1))
     # Three results are known without running anything on a processor.
     want = {"sieve": 303, "list": 20 * sum(range(128)), "crc32": zlib.crc32(bytes(range(256)))}

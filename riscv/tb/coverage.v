@@ -82,6 +82,24 @@ module coverage (input wire clk, input wire rst);
     always @(posedge clk) b_link <= is_link(wop);
     `COVER(from_bypass_link, ex && (i1 || i2) && b_link)
 
+    `COVER(from_mem_link, use_m && is_link(mop))   // possible once a jump is predicted
+    `COVER(from_wb_link,  use_w && is_link(wop))
+
+    // ---- the branch predictor -------------------------------------------
+    wire pt   = tb_core.dut.ex_pred_taken;
+    wire mis  = tb_core.dut.mispredict && !tb_core.dut.trap;
+    wire tkn  = tb_core.dut.jump;
+    wire ctl  = tb_core.dut.ex_ctl;
+    `COVER(predicted_branch_right,     e_br && pt && !mis)
+    `COVER(predicted_branch_not_taken, e_br && pt && !tkn)
+    `COVER(unpredicted_branch_taken,   e_br && !pt && tkn)
+    `COVER(predicted_jal_right,        ex && tb_core.dut.ex_jal && pt && !mis)
+    `COVER(predicted_jalr_right,       e_jalr && pt && !mis)
+    `COVER(predicted_jalr_wrong_target, e_jalr && pt && mis)
+    `COVER(predicted_a_non_jump,       ex && pt && !ctl)
+    `COVER(entry_replaced,             tb_core.dut.train && tkn && !tb_core.dut.ex_hit &&
+                                       tb_core.dut.btb_valid[tb_core.dut.ex_idx])
+
     // ---- corner cases of forwarding -------------------------------------
     `COVER(both_match_rs1_newer_wins, ex && m1 && tb_core.dut.fwd_wb_rs1)
     `COVER(both_match_rs2_newer_wins, ex && m2 && tb_core.dut.fwd_wb_rs2)
@@ -171,10 +189,7 @@ module coverage (input wire clk, input wire rst);
     `COVER(sw_word,   ms && mf == 2)
 
     // ---- must never happen -----------------------------------------------
-    // A jump leaves two empty slots behind it, so by the time its target is in
-    // EX the return address is already in the register file.
-    `NEVER(forward_return_address, (use_m && is_link(mop)) || (use_w && is_link(wop)))
     `NEVER(forward_from_load_in_mem, ex && (m1 || m2) && ml)
-    `NEVER(stall_and_redirect_without_trap, tb_core.dut.stall && rd && !tr)
+    `NEVER(load_redirects_without_trap_or_guess, tb_core.dut.stall && rd && !tr && !pt)
     `NEVER(store_in_a_trapped_instruction, tb_core.dut.mem_trap && (ms || tb_core.dut.mem_rd_we))
 endmodule

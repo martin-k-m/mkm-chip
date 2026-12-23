@@ -6,6 +6,7 @@
 // The testbench makes no judgement. The Python tools read what it prints.
 `timescale 1ns/1ps
 module tb_core;
+    parameter         PREDICT = 1;                // 0: no branch predictor
     localparam [31:0] BASE  = 32'h8000_0000;
     localparam        WORDS = 32768;              // 128 KiB
 
@@ -33,7 +34,7 @@ module tb_core;
         for (b = 0; b < 4; b = b + 1)
             if (dmem_wstrb[b]) mem[dword][8*b +: 8] <= dmem_wdata[8*b +: 8];
 
-    rv32_core #(.RESET_PC(BASE)) dut (
+    rv32_core #(.RESET_PC(BASE), .PREDICT(PREDICT)) dut (
         .clk(clk), .rst(rst),
         .imem_addr(imem_addr), .imem_rdata(imem_rdata),
         .dmem_addr(dmem_addr), .dmem_re(dmem_re), .dmem_wstrb(dmem_wstrb),

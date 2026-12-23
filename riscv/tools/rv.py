@@ -34,11 +34,11 @@ def run(cmd, **kw):
     return p.stdout
 
 
-def build_sim(rtl=None, out=None):
+def build_sim(rtl=None, out=None, predict=True):
     """Compile the core and the testbench with Icarus Verilog."""
     BUILD.mkdir(exist_ok=True)
-    out = out or BUILD / "sim"
-    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", "-o", out,
+    out = out or BUILD / ("sim" if predict else "sim-nopredict")
+    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", f"-Ptb_core.PREDICT={int(predict)}", "-o", out,
          *(rtl or RTL), *TB])
     return out
 
@@ -183,28 +183,88 @@ def reads(insn):
     return set()
 
 
-def cost(prev, cur):
-    """Clocks lost between two finished instructions: (load-use, flush)."""
-    op = prev.insn & 0x7f
-    if prev.trap or op in (0x6f, 0x67) or prev.insn == 0x30200073 or \
-            (op == 0x0f and prev.insn >> 12 & 7 == 1) or \
-            (op == 0x63 and cur.pc != prev.pc + 4):
-        return 0, 2
-    if op == 0x03 and prev.rd and prev.rd in reads(cur.insn):
-        return 1, 0
-    return 0, 0
+BTB_ENTRIES = 16                                  # 2**BTB_BITS in rtl/rv32_core.v
 
 
-def check_timing(steps):
-    """Every gap must be 1 clock plus the known cost. None, or the first surprise."""
+def jump_taken(insn, pc, next_pc, regs):
+    """Did this jump or branch go to its target? Decided from the ISA rules."""
+    if insn & 0x7f != 0x63:
+        return True                               # JAL, JALR
+    f3 = insn >> 12 & 7
+    a, b = regs[insn >> 15 & 31], regs[insn >> 20 & 31]
+    if f3 in (4, 5):                              # signed compare
+        a, b = a ^ 0x80000000, b ^ 0x80000000
+    less = a == b if f3 < 2 else a < b
+    return less != bool(f3 & 1)
+
+
+class Predictor:
+    """A second implementation of the branch target buffer, written from its
+    description, not from the RTL. An entry is [pc, target, counter]."""
+
+    def __init__(self):
+        self.table = {}
+
+    def lookup(self, pc):
+        e = self.table.get(pc // 4 % BTB_ENTRIES)
+        return e[1] if e and e[0] == pc and e[2] >= 2 else (pc + 4) & 0xffffffff
+
+    def resolve(self, step, guess, next_pc, regs):
+        index, e = step.pc // 4 % BTB_ENTRIES, self.table.get(step.pc // 4 % BTB_ENTRIES)
+        if step.insn & 0x7f not in (0x63, 0x6f, 0x67):
+            if guess != (step.pc + 4) & 0xffffffff:
+                self.table.pop(index, None)       # a guess for something that is no jump
+            return
+        if step.trap:
+            return
+        taken = jump_taken(step.insn, step.pc, next_pc, regs)
+        if e and e[0] == step.pc:
+            e[2] = min(e[2] + 1, 3) if taken else max(e[2] - 1, 0)
+            if taken:
+                e[1] = next_pc
+        elif taken:
+            self.table[index] = [step.pc, next_pc, 2]
+
+
+def timing(steps, predict=True):
+    """Replay the finished instructions against a model of the pipeline and the
+    predictor. Returns (lost clocks as a list of (load-use, flush), None or the
+    first place where the core's clock count differs from the model's)."""
+    lost, waiting, regs, btb = [], [], [0] * 32, Predictor()
+    if not steps:
+        return lost, "nothing finished"
+    clock, stall = steps[0].cycle, 0              # the model's clock in WB
     for prev, cur in zip(steps, steps[1:]):
         if None in (prev.pc, prev.insn, cur.pc, cur.insn):
-            return "unknown (x) in the trace"
-        want = 1 + sum(cost(prev, cur))
-        if cur.cycle - prev.cycle != want:
-            return (f"pc {cur.pc:08x} finished {cur.cycle - prev.cycle} clocks after "
-                    f"pc {prev.pc:08x}, the rule says {want}")
-    return None
+            return lost, "unknown (x) in the trace"
+        # prev was fetched 4 clocks before WB, 5 if it had to wait in ID. The
+        # predictor then knows everything that left EX (WB - 2) before that.
+        fetched = clock - 4 - stall
+        while waiting and waiting[0][0] - 2 < fetched:
+            btb.resolve(*waiting.pop(0)[1:])
+        guess = btb.lookup(prev.pc) if predict else (prev.pc + 4) & 0xffffffff
+        if predict:
+            waiting.append((clock, prev, guess, cur.pc, list(regs)))
+        if prev.rd:
+            regs[prev.rd] = prev.value or 0
+        op = prev.insn & 0x7f
+        flush, stall = 0, 0
+        if prev.trap or prev.insn == 0x30200073 or (op == 0x0f and prev.insn >> 12 & 7 == 1) \
+                or guess != cur.pc:
+            flush = 2
+        elif op == 0x03 and prev.rd and prev.rd in reads(cur.insn):
+            stall = 1
+        lost.append((stall, flush))
+        clock += 1 + stall + flush
+        if cur.cycle != clock:
+            return lost, (f"pc {cur.pc:08x} finished {cur.cycle - prev.cycle} clocks after "
+                          f"pc {prev.pc:08x}, the model says {1 + stall + flush}")
+    return lost, None
+
+
+def check_timing(steps, predict=True):
+    """None, or the first surprise."""
+    return timing(steps, predict)[1]
 
 
 def add_coverage(total, cov):
