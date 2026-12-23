@@ -52,7 +52,14 @@ A trap never has to cancel a load or a store. All traps are found in EX, and dat
 
 ## How it was checked
 
-@CHECKS@
+| Check | Result | Command |
+|---|---|---|
+| Official riscv-tests, `rv32ui-p` | 43 of 43, without waits and with 40 % random waits, for all four variants below | `make tests` |
+| 1,000 random programs against Spike | all match, once with block RAM timing and once with random waits (3.0 clocks per instruction) | `make random N=1000` |
+| Clock counts of the same programs, block RAM timing | every clock matches the Python model of pipeline and predictor | `make random N=1000` |
+| Source of the small computer | 157 bytes over the serial line, all as expected: greeting, echo, a broken byte, a lost byte, the reset button | `make soc` |
+| Planted bugs in `fpga/soc.v` | 7 of 7 caught | `make soc` |
+| The iCE40 netlist, same test | the same 157 bytes | `make soc-gates` |
 
 The testbench memory gives unknown values (x) in every clock without `rvalid`. With waits, it refuses requests and delays answers at random, in 10, 30 or 60 % of the cases.
 
@@ -62,31 +69,66 @@ A load that is made twice still gives the right value from RAM, so Spike cannot 
 
 Each row is one bug put in a copy of the core. The numbers say how many of 43 tests or 40 programs noticed.
 
-@BUGS@
+| Planted bug | riscv-tests | Spike comparison | Timing rule | Spike, with waits |
+|---|---|---|---|---|
+| jump forgets a fetch that is still owed | missed | missed | missed | 40 of 40 |
+| pc moves on when the fetch was refused | missed | missed | missed | 40 of 40 |
+| second fetch while one is owed | missed | missed | missed | 40 of 40 |
+| no fetch in the clock of an answer | missed | missed | 40 of 40 | missed |
+| fetch goes on while ID is full | 7 of 43 | 40 of 40 | 40 of 40 | 40 of 40 |
+| instruction is lost while ID waits | 6 of 43 | 40 of 40 | missed | 40 of 40 |
+| kept instruction survives a jump | 1 of 43 | 39 of 40 | 39 of 40 | 26 of 40 |
+| load does not wait for its answer | missed | missed | missed | 40 of 40 |
+| refused request counts as taken | missed | missed | missed | 40 of 40 |
+| access behind a late load is made twice | missed | missed | missed | 33 of 40 |
+| loaded value is lost while MEM waits | missed | missed | missed | 31 of 40 |
+| EX acts again in every clock of a wait | missed | missed | missed | 35 of 40 |
 
-@BUGTEXT@
+All 12 are caught. Eight of them are invisible with block RAM timing: only the random waits show them. One only makes the core slower, so only the timing rule sees it.
+
+The bug "access behind a late load is made twice" needs the list of memory accesses. The values alone are often right.
 
 ## Clock speed
 
 iCE40 UP5K, nextpnr, 10 seeds each, everything with the branch predictor unless it says so. The board's clock is 12 MHz. A seed is a random start for the placement; the spread shows how much is luck.
 
-@TIMING@
+| Variant | Fmax, median | lowest to highest | LUT4 | Flip-flops | Block RAMs | CPI |
+|---|---|---|---|---|---|---|
+| before | 12.2 MHz | 11.9 to 12.4 | 2,723 | 917 | 26 | 1.00 to 1.27 |
+| **kept** (`ALIGN_ADDER = 1`) | **13.4 MHz** | 13.0 to 13.7 | 2,690 | 917 | 26 | the same |
+| kept, and `LOAD_USE = 2` | 14.3 MHz | 13.9 to 14.7 | 2,642 | 917 | 26 | 1.00 to 1.42 |
+| kept, without the predictor | 14.2 MHz | 13.9 to 14.6 | 2,370 | 796 | 20 | 1.26 to 1.61 |
+
+`make timing` prints this. All runs are in `fpga/timing.json`.
 
 **The critical path before.** A loaded byte leaves the block RAM, is moved into place, is forwarded into EX, and goes through the ALU. Then its low two bits are checked for a misaligned address. If they are bad, that is a trap, and an instruction that traps must not train the branch predictor. So the path ends at the predictor's table. All in one clock.
 
-Part of this path can never matter. For a load the ALU always adds. But the ALU's output also comes from the comparator and the shifter, and the timing tool does not know that they are unused for a load. @SEEDS@
+Part of this path can never matter. For a load the ALU always adds. But the ALU's output also comes from the comparator and the shifter, and the timing tool does not know that they are unused for a load. In all 10 seeds the report names the signed comparison `sa < sb` in `rv32_alu.v`. A load never uses it.
 
 **The one change.** The misaligned check needs only two bits of the address. Now a 2-bit adder of its own computes them (`ALIGN_ADDER = 1`). Same behaviour, no extra clocks.
 
-@CHANGETEXT@
+The median went from 12.2 to 13.4 MHz, 10 % more. CPI is the same and the design got 33 LUTs smaller. Before, 2 of 10 seeds missed the board's 12 MHz. Now all 10 make it, but the slowest one has only 8 % to spare.
 
-**The critical path now.** It starts in the same place: block RAM, byte into place, forwarding. The names in the report then point to the branch decision and end at the predictor's table or at the pc. Most of the time is wire, not logic.
+How much of this is luck? The slowest seed after the change is faster than the fastest seed before it. But all seeds of a variant share one run of yosys, and another version of the source, before the branch predictor was in, showed only 5 to 8 %.
+
+**The critical path now.** It starts in the same place: block RAM, byte into place, forwarding. The names in the report then point to the branch decision and end at the predictor's table, in all 10 seeds. Most of the time is wire, not logic.
 
 ### The next step, measured but not switched on
 
 `LOAD_USE = 2` sends a loaded value to the register file first, not straight into EX. That cuts off the start of the path. But an instruction right behind its load now waits two clocks, not one.
 
-@LATE@
+| Program | Clocks, kept | Clocks, `LOAD_USE = 2` | Time, if each ran at its median Fmax |
+|---|---|---|---|
+| copy | 7,768 | 7,768 | 7 % less |
+| crc32 | 15,933 | 15,933 | 7 % less |
+| list | 11,559 | 14,119 | 14 % more |
+| matmul | 24,002 | 24,002 | 7 % less |
+| sieve | 34,444 | 36,442 | 1 % less |
+| sort | 16,976 | 19,057 | 5 % more |
+
+The clock gets 7 % faster. Four programs gain from 1 to 7 %, `list` and `sort` lose more than that. On the board the clock stays at 12 MHz, so there it could only lose. It stays off.
+
+The predictor is the opposite case. It makes the clock 5 % slower and saves 18 to 32 % of the clocks, so it stays on.
 
 ## Put it on a board later
 
@@ -129,7 +171,7 @@ Yes, an older load can still be waiting in WB. The trapping instruction sits in 
 The input of a flip-flop must be stable for a short time before the clock edge. Clock-to-output, plus all logic and wires on the path, plus setup must fit in one clock period. The slowest path decides the clock speed.
 
 **9. What is the critical path here, and what did you do about it?**
-Block RAM to byte alignment to forwarding to the ALU to the misaligned check to the branch predictor's table. The check waited for the whole ALU, but it needs two bits of a sum. I gave it a 2-bit adder. @Q8@
+Block RAM to byte alignment to forwarding to the ALU to the misaligned check to the branch predictor's table. The check waited for the whole ALU, but it needs two bits of a sum. I gave it a 2-bit adder. The estimate went from 12.2 to 13.4 MHz, with the same CPI.
 
 **10. What does Fmax from nextpnr mean?**
 The tool adds up delays from a model of the chip, for this one placement, and gives the clock at which the slowest path just fits. It does not mean that a board ran at that speed. It covers paths between flip-flops, not the timing of the outside pins. It counts paths that can never be used, so it can be too low. Another seed or another tool version gives another number.

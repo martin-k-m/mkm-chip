@@ -13,13 +13,13 @@ Measured on 23 Dec 2026 with Icarus Verilog, yosys, GCC 15.2 and Spike commit `d
 | What | Result | Command |
 |---|---|---|
 | Official riscv-tests, `rv32ui-p` | 43 of 43 pass, with block RAM timing and again with 40 % random waits. Test sources and start-up code are unchanged | `make tests` |
-| Random programs, core against Spike | @RANDOM@ | `make random N=1000` |
+| Random programs, core against Spike | 1,000 of 1,000 match, 1,256,625 instructions, 14,218 of them trapped. Each program runs twice: block RAM timing, then random waits | `make random N=1000` |
 | Timing of the same programs | with block RAM timing, every clock matches a second model of the pipeline and the predictor, written in Python | `make random N=1000` |
-| Coverage of hazards, flushes, predictions, traps, byte lanes and the memory handshake | @COV@ cases that must never happen: seen 0 times | `make random N=1000` |
-| Planted bugs | @N@ caught, 9 of them in the predictor and 12 in the memory handshake | `make mutants` |
+| Coverage of hazards, flushes, predictions, traps, byte lanes and the memory handshake | 141 of 141 cases hit, the rarest 89 times. 8 cases that must never happen: seen 0 times | `make random N=1000` |
+| Planted bugs | 46 of 46 caught, 9 of them in the predictor and 12 in the memory handshake | `make mutants` |
 | CPI on six C programs | 1.00 to 1.27 with the predictor, 1.26 to 1.61 without | `make programs` |
-| Size of the core, yosys estimate | @SIZE@ | `make synth` |
-| Cost of the predictor | @SIZEOFF@ | `make synth` |
+| Size of the core, yosys estimate | 10,649 generic cells, 2,565 flip-flops. iCE40 mapping: 2,446 LUT4, 708 flip-flops, 10 block RAMs | `make synth` |
+| Cost of the predictor | without it: 8,060 generic cells, 1,607 flip-flops; iCE40 2,128 LUT4, 587 flip-flops | `make synth` |
 | Small computer on an iCE40 UP5K | 13.4 MHz (median of 10 seeds, 13.0 to 13.7), an estimate by nextpnr. The board's clock is 12 MHz | `make timing` |
 | The iCE40 netlist in simulation | prints its text and echoes over the serial line | `make soc-gates` |
 
@@ -44,46 +44,47 @@ Spike has no pipeline, so it can only say that the values are right. The clock c
 
 Each row is one bug put in a copy of the core. The numbers say how many tests or programs noticed it.
 
-| Planted bug | riscv-tests | Spike comparison | Timing rule |
-|---|---|---|---|
-| no forwarding from MEM to rs1 | 43 of 43 | 40 of 40 | 36 of 40 |
-| no forwarding from MEM to rs2 | 43 of 43 | 40 of 40 | 6 of 40 |
-| no forwarding from WB to rs1 | 41 of 43 | 40 of 40 | 21 of 40 |
-| no forwarding from WB to rs2 | 7 of 43 | 40 of 40 | 11 of 40 |
-| WB wins over MEM (older value) | 43 of 43 | 40 of 40 | 6 of 40 |
-| x0 is forwarded from MEM | 16 of 43 | 21 of 40 | missed |
-| no register file bypass for rs2 | 6 of 43 | 40 of 40 | 8 of 40 |
-| branch compares the old rs2 | 2 of 43 | 30 of 40 | 2 of 40 |
-| no load-use stall | 7 of 43 | 40 of 40 | 40 of 40 |
-| load-use stall ignores rs2 | 2 of 43 | 40 of 40 | 40 of 40 |
-| stall after every load | missed | missed | 40 of 40 |
-| stall when the field is not a register | missed | missed | 22 of 40 |
-| jump does not flush ID | 43 of 43 | 40 of 40 | 40 of 40 |
-| jump does not flush IF | 3 of 43 | 40 of 40 | 40 of 40 |
-| FENCE.I does not flush | missed | 38 of 40 | 40 of 40 |
-| predictor: only the direction is checked | missed | 39 of 40 | 39 of 40 |
-| predictor: not-taken guess is never checked | 36 of 43 | 40 of 40 | missed |
-| predictor: a non-jump is never checked | missed | 34 of 40 | missed |
-| predictor: recovery always goes to the target | 36 of 43 | 40 of 40 | 39 of 40 |
-| predictor: counter does not saturate up | missed | missed | 40 of 40 |
-| predictor: counter never counts down | missed | missed | 3 of 40 |
-| predictor: target is not updated | missed | missed | 39 of 40 |
-| predictor: flushed instructions train it | missed | missed | 40 of 40 |
-| predictor: a wrong entry is not dropped | missed | missed | 34 of 40 |
-| trapped load still writes rd | missed | 40 of 40 | 3 of 40 |
-| stall beats a trap | missed | 39 of 40 | missed |
-| LB is not sign-extended | 5 of 43 | 40 of 40 | missed |
-| LH extends the sign of bit 7 | 2 of 43 | 40 of 40 | missed |
-| branch offset is not sign-extended | 35 of 43 | 40 of 40 | missed |
-| SRA shifts in zeros | 4 of 43 | 40 of 40 | missed |
-| SH always writes the low half | 4 of 43 | 40 of 40 | missed |
-| JALR keeps bit 0 of the target | missed | 39 of 40 | 30 of 40 |
-| CSRRS with x0 counts as a write | 43 of 43 | 9 of 40 | missed |
+| Planted bug | riscv-tests | Spike comparison | Timing rule | Spike, with waits |
+|---|---|---|---|---|
+| no forwarding from MEM to rs1 | 43 of 43 | 40 of 40 | 1 of 40 | 40 of 40 |
+| no forwarding from MEM to rs2 | 43 of 43 | 40 of 40 | 6 of 40 | 40 of 40 |
+| no forwarding from WB to rs1 | 41 of 43 | 40 of 40 | 4 of 40 | 40 of 40 |
+| no forwarding from WB to rs2 | 7 of 43 | 40 of 40 | 10 of 40 | 40 of 40 |
+| WB wins over MEM (older value) | 43 of 43 | 40 of 40 | 1 of 40 | 39 of 40 |
+| x0 is forwarded from MEM | 16 of 43 | 21 of 40 | missed | 14 of 40 |
+| no register file bypass for rs2 | 6 of 43 | 40 of 40 | 7 of 40 | 40 of 40 |
+| branch compares the old rs2 | 2 of 43 | 29 of 40 | 1 of 40 | 21 of 40 |
+| no load-use stall | 7 of 43 | 40 of 40 | 40 of 40 | 40 of 40 |
+| load-use stall ignores rs2 | 2 of 43 | 40 of 40 | 40 of 40 | 40 of 40 |
+| stall after every load | missed | missed | 40 of 40 | missed |
+| stall when the field is not a register | missed | missed | 22 of 40 | missed |
+| jump does not flush ID | 43 of 43 | 40 of 40 | 40 of 40 | 40 of 40 |
+| jump does not flush IF | 4 of 43 | 40 of 40 | 40 of 40 | 40 of 40 |
+| FENCE.I does not flush | missed | 38 of 40 | 40 of 40 | 31 of 40 |
+| predictor: only the direction is checked | missed | 39 of 40 | 39 of 40 | 39 of 40 |
+| predictor: not-taken guess is never checked | 36 of 43 | 40 of 40 | missed | 40 of 40 |
+| predictor: a non-jump is never checked | missed | 34 of 40 | missed | 34 of 40 |
+| predictor: recovery always goes to the target | 36 of 43 | 40 of 40 | 39 of 40 | 40 of 40 |
+| predictor: counter does not saturate up | missed | missed | 40 of 40 | missed |
+| predictor: counter never counts down | missed | missed | 3 of 40 | missed |
+| predictor: target is not updated | missed | missed | 39 of 40 | missed |
+| predictor: flushed instructions train it | missed | missed | 40 of 40 | missed |
+| predictor: a wrong entry is not dropped | missed | missed | 34 of 40 | missed |
+| trapped load still writes rd | missed | 40 of 40 | 1 of 40 | 40 of 40 |
+| stall beats a trap | missed | 39 of 40 | missed | 26 of 40 |
+| LB is not sign-extended | 5 of 43 | 40 of 40 | missed | 40 of 40 |
+| LH extends the sign of bit 7 | 2 of 43 | 40 of 40 | missed | 40 of 40 |
+| branch offset is not sign-extended | 35 of 43 | 40 of 40 | missed | 40 of 40 |
+| SRA shifts in zeros | 4 of 43 | 40 of 40 | missed | 40 of 40 |
+| SH always writes the low half | 4 of 43 | 40 of 40 | missed | 40 of 40 |
+| JALR keeps bit 0 of the target | missed | 39 of 40 | 30 of 40 | 39 of 40 |
+| CSRRS with x0 counts as a write | 43 of 43 | 9 of 40 | missed | 9 of 40 |
+| misaligned check drops the carry | 2 of 43 | missed | missed | missed |
 
-`make mutants` prints this table. No single check is enough:
+`make mutants` prints this table, and 12 more bugs in the memory handshake: see [SOC.md](SOC.md). No single check is enough. Of all 46:
 
-- The official tests caught 20, the comparison with Spike 26 and the timing rule 23.
-- Seven bugs only make the core slower: two extra stalls and five in the predictor. Every value stays right, so only the timing rule sees them.
+- The official tests caught 24, the comparison with Spike 29, the timing rule 26 and the comparison with waits 37.
+- Eight bugs only make the core slower: two extra stalls, one late fetch and five in the predictor. Every value stays right, so only the timing rule sees them.
 - The official `fence_i` test passes without the FENCE.I flush. It jumps to the new code, and the flush of that jump hides the bug.
 - `rv32ui` tests user-level instructions, so it is no surprise that it misses most trap bugs. The machine-mode suite `rv32mi` was not run.
 
