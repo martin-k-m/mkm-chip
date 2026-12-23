@@ -1,7 +1,7 @@
 # mkm-chip: simulate, synthesize-check and mutate a small UART. Plain make.
 #   make sim        run the testbench at four bit widths (Icarus Verilog)
 #   make synth      yosys: synthesize, report cells, fail on latches or unresolved problems
-#   make mutation   plant 12 deliberate bugs, one at a time; 11 must make `sim` fail
+#   make mutation   plant 13 deliberate bugs, one at a time; 12 must make `sim` fail
 #   make wave       one run that writes build/uart.vcd for a waveform viewer
 SIM := iverilog -g2005-sv -Wall
 SRC := rtl/uart_tx.v rtl/uart_rx.v
