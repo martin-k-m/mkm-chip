@@ -1,0 +1,212 @@
+"""Shared helpers: build a program, run it on the core and on Spike, compare.
+
+Outside tools come from DEPS (default: riscv/deps, filled by tools/setup.sh).
+Everything that is written goes to riscv/build.
+"""
+import os
+import re
+import subprocess
+from collections import namedtuple
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEPS = Path(os.environ.get("DEPS", ROOT / "deps")).resolve()
+BUILD = ROOT / "build"
+GCC = DEPS / "gcc/bin/riscv-none-elf-"
+SPIKE = DEPS / "spike"
+JOBS = int(os.environ.get("JOBS", "4"))
+
+RTL = sorted((ROOT / "rtl").glob("*.v"))
+TB = [ROOT / "tb/tb_core.v", ROOT / "tb/coverage.v"]
+MARCH = ["-march=rv32i_zicsr_zifencei", "-mabi=ilp32", "-mno-relax"]
+BASE, SIZE = 0x80000000, 0x20000
+
+# One finished instruction on the core.
+Step = namedtuple("Step", "cycle pc insn trap rd value load strobe addr data")
+
+
+def run(cmd, **kw):
+    """Run a command, stop with its output if it fails."""
+    p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, **kw)
+    if p.returncode:
+        raise SystemExit(f"{' '.join(map(str, cmd))}\n{p.stdout}{p.stderr}")
+    return p.stdout
+
+
+def build_sim(rtl=None, out=None):
+    """Compile the core and the testbench with Icarus Verilog."""
+    BUILD.mkdir(exist_ok=True)
+    out = out or BUILD / "sim"
+    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", "-o", out,
+         *(rtl or RTL), *TB])
+    return out
+
+
+def build_elf(sources, out, script=ROOT / "sw/link.ld", flags=()):
+    """Assemble or compile and link. Returns the ELF path; writes .hex beside it."""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    run([f"{GCC}gcc", *MARCH, "-static", "-nostdlib", "-nostartfiles", "-ffreestanding",
+         "-Wl,--no-warn-rwx-segments", "-T", script, *flags, *sources, "-o", out])
+    raw = out.with_suffix(".bin")
+    run([f"{GCC}objcopy", "-O", "binary", out, raw])
+    data = raw.read_bytes()
+    raw.unlink()
+    assert len(data) <= SIZE, f"{out} is too big for the test memory"
+    data += b"\0" * (-len(data) % 4)
+    words = (int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4))
+    out.with_suffix(".hex").write_text("".join(f"{w:08x}\n" for w in words))
+    return out
+
+
+def symbol(elf, name):
+    for line in run([f"{GCC}nm", elf]).splitlines():
+        addr, _, sym = line.split()[-3:] if len(line.split()) == 3 else (None, None, None)
+        if sym == name:
+            return int(addr, 16)
+    raise SystemExit(f"{elf}: no symbol {name}")
+
+
+def run_core(sim, elf, tag="", trace=True, max_cycles=200000):
+    """Run on the RTL. Returns (tohost or None, cycles, coverage, steps or None)."""
+    elf = Path(elf)
+    trace_file = elf.with_name(f"{elf.name}{tag}.trace")
+    cmd = ["vvp", "-n", sim, f"+hex={elf.with_suffix('.hex')}",
+           f"+tohost={symbol(elf, 'tohost'):08x}", f"+max={max_cycles}"]
+    if trace:
+        cmd.append(f"+trace={trace_file}")
+    out = run(cmd)
+    done = re.search(r"DONE tohost=(\S+) cycles=(\d+)", out)
+    cov = {m[2]: (m[1], int(m[3])) for m in re.finditer(r"^(COV|NEVER) (\S+) (\d+)", out, re.M)}
+    steps = None
+    if trace:
+        steps = read_trace(trace_file)
+        trace_file.unlink()
+    if not done:
+        return None, None, cov, steps
+    tohost = int(done[1], 16) if re.fullmatch("[0-9a-f]+", done[1]) else None
+    return tohost, int(done[2]), cov, steps
+
+
+def read_trace(path):
+    """Lines the core wrote. An unknown (x) bit becomes None, which never matches."""
+    def num(s):
+        return int(s, 16) if re.fullmatch("[0-9a-f]+", s) else None
+    steps = []
+    for line in open(path):
+        f = line.split()
+        steps.append(Step(int(f[0]), num(f[1]), num(f[2]), f[3] == "1",
+                          int(f[5]) if f[4] == "1" else 0, num(f[6]) if f[4] == "1" else 0,
+                          f[7] == "1", num(f[8]), num(f[9]), num(f[10])))
+    return steps
+
+
+# ---- the reference: Spike --------------------------------------------------
+# A commit line of Spike looks like
+#   core   0: 3 0x80000010 (0x00a12023) x5  0x00000001 mem 0x80000100 0x0000002a
+COMMIT = re.compile(r"core\s+0: \d 0x([0-9a-f]+) \(0x([0-9a-f]+)\)(.*)")
+REG = re.compile(r" x(\d+)\s+0x([0-9a-f]+)")
+MEM = re.compile(r" mem 0x([0-9a-f]+)(?: 0x([0-9a-f]+))?")
+
+RefStep = namedtuple("RefStep", "pc insn rd value addr data")
+
+
+def run_spike(elf, limit=None):
+    """Run on Spike. Returns the instructions it committed, from _start on."""
+    log = Path(f"{elf}.spike")
+    env = dict(os.environ, PATH=f"{DEPS / 'dtc/usr/bin'}:{os.environ['PATH']}")
+    subprocess.run([str(SPIKE), "--isa=rv32i_zicsr_zifencei", "--priv=m",
+                    f"-m{BASE:#x}:{SIZE:#x}", "--log-commits", f"--log={log}", str(elf)],
+                   check=True, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=120)
+    steps, started = [], False
+    for line in open(log):
+        m = COMMIT.match(line)
+        if not m:
+            continue
+        pc = int(m[1], 16)
+        started = started or pc == BASE           # skip Spike's own boot code
+        if not started:
+            continue
+        reg, mem = REG.search(m[3]), MEM.search(m[3])
+        steps.append(RefStep(pc, int(m[2], 16),
+                             int(reg[1]) if reg else 0, int(reg[2], 16) if reg else 0,
+                             int(mem[1], 16) if mem else None,
+                             int(mem[2], 16) if mem and mem[2] else None))
+    log.unlink()
+    return steps
+
+
+def compare(steps, ref):
+    """Instruction by instruction. Returns None, or a text about the first difference."""
+    done = [s for s in steps if not s.trap]       # Spike does not commit a trapping instruction
+    for n, s in enumerate(done):
+        if n >= len(ref):
+            return f"instruction {n}: the core went on after Spike stopped"
+        r = ref[n]
+        where = f"instruction {n} at pc {r.pc:08x} ({r.insn:08x})"
+        if (s.pc, s.insn) != (r.pc, r.insn):
+            return f"{where}: the core finished pc {hexa(s.pc)} ({hexa(s.insn)}) instead"
+        if (s.rd, s.value) != (r.rd, r.value):
+            return f"{where}: x{s.rd} = {hexa(s.value)}, Spike has x{r.rd} = {r.value:08x}"
+        if s.load or s.strobe:
+            if s.addr != r.addr:
+                return f"{where}: address {hexa(s.addr)}, Spike has {hexa(r.addr)}"
+        elif r.addr is not None:
+            return f"{where}: no memory access, Spike has one"
+        if s.strobe:
+            size = 1 << (s.insn >> 12 & 3)
+            mask = (1 << 8 * size) - 1
+            lanes = ((1 << size) - 1) << (s.addr & 3)
+            if s.strobe != lanes or s.data is None or r.data is None:
+                return f"{where}: byte lanes {s.strobe:04b}, expected {lanes:04b}"
+            if s.data >> 8 * (s.addr & 3) & mask != r.data & mask:
+                return f"{where}: stored {hexa(s.data)}, Spike stored {r.data:x}"
+        elif r.data is not None:
+            return f"{where}: no store, Spike has one"
+    return None
+
+
+def hexa(v):
+    return "unknown" if v is None else f"{v:08x}"
+
+
+# ---- the timing rule -------------------------------------------------------
+def reads(insn):
+    """Registers an instruction really reads, from the ISA manual's formats."""
+    op, f3 = insn & 0x7f, insn >> 12 & 7
+    rs1, rs2 = insn >> 15 & 31, insn >> 20 & 31
+    if op in (0x33, 0x63, 0x23):                  # register-register, branch, store
+        return {rs1, rs2}
+    if op in (0x13, 0x03, 0x67) or (op == 0x73 and f3 in (1, 2, 3)):
+        return {rs1}
+    return set()
+
+
+def cost(prev, cur):
+    """Clocks lost between two finished instructions: (load-use, flush)."""
+    op = prev.insn & 0x7f
+    if prev.trap or op in (0x6f, 0x67) or prev.insn == 0x30200073 or \
+            (op == 0x0f and prev.insn >> 12 & 7 == 1) or \
+            (op == 0x63 and cur.pc != prev.pc + 4):
+        return 0, 2
+    if op == 0x03 and prev.rd and prev.rd in reads(cur.insn):
+        return 1, 0
+    return 0, 0
+
+
+def check_timing(steps):
+    """Every gap must be 1 clock plus the known cost. None, or the first surprise."""
+    for prev, cur in zip(steps, steps[1:]):
+        if None in (prev.pc, prev.insn, cur.pc, cur.insn):
+            return "unknown (x) in the trace"
+        want = 1 + sum(cost(prev, cur))
+        if cur.cycle - prev.cycle != want:
+            return (f"pc {cur.pc:08x} finished {cur.cycle - prev.cycle} clocks after "
+                    f"pc {prev.pc:08x}, the rule says {want}")
+    return None
+
+
+def add_coverage(total, cov):
+    for name, (kind, n) in cov.items():
+        total[name] = (kind, total.get(name, (kind, 0))[1] + n)

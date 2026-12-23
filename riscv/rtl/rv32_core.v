@@ -1,0 +1,264 @@
+// RV32I processor, five pipeline stages, one instruction at a time per stage:
+//
+//   IF  fetch        ID  decode, read registers     EX  compute, decide jumps
+//   MEM load/store   WB  write the register
+//
+// Names: a signal that starts with id_, ex_, mem_ or wb_ belongs to the
+// instruction that is in that stage now.
+//
+// Three rules keep the pipeline correct:
+//   1. Forwarding: EX takes a register value from MEM or WB when an older
+//      instruction there has it but has not written it back yet.
+//   2. Load-use stall: a load has no value until the end of MEM, so an
+//      instruction right behind it that needs the value waits one clock.
+//   3. Flush: jumps, taken branches, traps, MRET and FENCE.I are decided in
+//      EX. The two younger instructions, in IF and ID, are thrown away.
+//
+// EX is also the point of no return. Every trap is found in EX, so an
+// instruction that has reached MEM always completes.
+//
+// Memory must answer in the same clock (no wait states).
+module rv32_core #(
+    parameter [31:0] RESET_PC = 32'h8000_0000
+) (
+    input  wire        clk,
+    input  wire        rst,
+
+    output wire [31:0] imem_addr,
+    input  wire [31:0] imem_rdata,
+
+    output wire [31:0] dmem_addr,     // byte address; the memory uses bits 31:2
+    output wire        dmem_re,
+    output wire [3:0]  dmem_wstrb,    // one write enable per byte lane
+    output reg  [31:0] dmem_wdata,
+    input  wire [31:0] dmem_rdata
+`ifdef TRACE
+    ,                                 // one record per instruction that leaves WB
+    output reg         t_valid,
+    output reg         t_trap,
+    output reg  [31:0] t_pc,
+    output reg  [31:0] t_insn,
+    output wire        t_rd_we,
+    output wire [4:0]  t_rd,
+    output wire [31:0] t_rd_data,
+    output reg         t_load,
+    output reg  [3:0]  t_wstrb,
+    output reg  [31:0] t_addr,
+    output reg  [31:0] t_wdata
+`endif
+);
+    wire        stall;                // load-use: hold IF and ID, bubble into EX
+    wire        redirect;             // EX changes the pc: flush IF and ID
+    wire [31:0] redirect_pc;
+
+    // ---- IF ---------------------------------------------------------------
+    reg [31:0] pc;
+    assign imem_addr = pc;
+
+    always @(posedge clk)
+        if (rst)           pc <= RESET_PC;
+        else if (redirect) pc <= redirect_pc;
+        else if (!stall)   pc <= pc + 32'd4;
+
+    // ---- ID ---------------------------------------------------------------
+    reg        id_valid;
+    reg [31:0] id_pc, id_insn;
+
+    always @(posedge clk)
+        if (rst || redirect) id_valid <= 1'b0;
+        else if (!stall) begin
+            id_valid <= 1'b1;
+            id_pc    <= pc;
+            id_insn  <= imem_rdata;
+        end
+
+    wire [4:0]  id_rs1 = id_insn[19:15];
+    wire [4:0]  id_rs2 = id_insn[24:20];
+    wire [31:0] id_imm, id_rs1_data, id_rs2_data;
+    wire [3:0]  id_alu_op;
+    wire        id_a_pc, id_a_zero, id_b_imm, id_use_rs1, id_use_rs2, id_rd_we;
+    wire        id_branch, id_jal, id_jalr, id_load, id_store, id_csr;
+    wire        id_ecall, id_ebreak, id_mret, id_fence_i, id_illegal;
+
+    rv32_decode decode (
+        .insn(id_insn), .imm(id_imm), .alu_op(id_alu_op),
+        .a_pc(id_a_pc), .a_zero(id_a_zero), .b_imm(id_b_imm),
+        .use_rs1(id_use_rs1), .use_rs2(id_use_rs2), .rd_we(id_rd_we),
+        .branch(id_branch), .jal(id_jal), .jalr(id_jalr),
+        .load(id_load), .store(id_store), .csr(id_csr),
+        .ecall(id_ecall), .ebreak(id_ebreak), .mret(id_mret),
+        .fence_i(id_fence_i), .illegal(id_illegal)
+    );
+
+    reg        wb_rd_we;
+    reg [4:0]  wb_rd;
+    reg [31:0] wb_data;
+
+    rv32_regfile regfile (
+        .clk(clk),
+        .ra1(id_rs1), .rd1(id_rs1_data),
+        .ra2(id_rs2), .rd2(id_rs2_data),
+        .we(wb_rd_we), .wa(wb_rd), .wd(wb_data)
+    );
+
+    // ---- EX ---------------------------------------------------------------
+    reg        ex_valid;
+    reg [31:0] ex_pc, ex_insn, ex_imm, ex_rs1_data, ex_rs2_data;
+    reg [3:0]  ex_alu_op;
+    reg        ex_a_pc, ex_a_zero, ex_b_imm, ex_rd_we;
+    reg        ex_branch, ex_jal, ex_jalr, ex_load, ex_store, ex_csr;
+    reg        ex_ecall, ex_ebreak, ex_mret, ex_fence_i, ex_illegal;
+
+    wire [4:0] ex_rs1 = ex_insn[19:15];
+    wire [4:0] ex_rs2 = ex_insn[24:20];
+    wire [4:0] ex_rd  = ex_insn[11:7];
+    wire [2:0] ex_f3  = ex_insn[14:12];
+
+    // Load-use hazard: the load is in EX, its first user is in ID.
+    wire hazard_rs1 = id_use_rs1 && (id_rs1 == ex_rd);
+    wire hazard_rs2 = id_use_rs2 && (id_rs2 == ex_rd);
+    assign stall = ex_valid && ex_load && (ex_rd != 5'd0) &&
+                   id_valid && (hazard_rs1 || hazard_rs2);
+
+    always @(posedge clk) begin
+        ex_valid <= id_valid && !stall && !redirect && !rst;
+        ex_pc <= id_pc;            ex_insn <= id_insn;        ex_imm <= id_imm;
+        ex_rs1_data <= id_rs1_data; ex_rs2_data <= id_rs2_data;
+        ex_alu_op <= id_alu_op;    ex_a_pc <= id_a_pc;        ex_a_zero <= id_a_zero;
+        ex_b_imm <= id_b_imm;      ex_rd_we <= id_rd_we;      ex_branch <= id_branch;
+        ex_jal <= id_jal;          ex_jalr <= id_jalr;        ex_load <= id_load;
+        ex_store <= id_store;      ex_csr <= id_csr;          ex_ecall <= id_ecall;
+        ex_ebreak <= id_ebreak;    ex_mret <= id_mret;        ex_fence_i <= id_fence_i;
+        ex_illegal <= id_illegal;
+    end
+
+    // Forwarding. MEM holds the newer instruction, so MEM wins over WB.
+    reg        mem_rd_we;
+    reg [4:0]  mem_rd;
+    reg [31:0] mem_result;
+
+    wire fwd_mem_rs1 = mem_rd_we && (mem_rd != 5'd0) && (mem_rd == ex_rs1);
+    wire fwd_mem_rs2 = mem_rd_we && (mem_rd != 5'd0) && (mem_rd == ex_rs2);
+    wire fwd_wb_rs1  = wb_rd_we  && (wb_rd  != 5'd0) && (wb_rd  == ex_rs1);
+    wire fwd_wb_rs2  = wb_rd_we  && (wb_rd  != 5'd0) && (wb_rd  == ex_rs2);
+
+    wire [31:0] rs1 = fwd_mem_rs1 ? mem_result : fwd_wb_rs1 ? wb_data : ex_rs1_data;
+    wire [31:0] rs2 = fwd_mem_rs2 ? mem_result : fwd_wb_rs2 ? wb_data : ex_rs2_data;
+
+    wire [31:0] alu_a = ex_a_pc ? ex_pc : ex_a_zero ? 32'd0 : rs1;
+    wire [31:0] alu_b = ex_b_imm ? ex_imm : rs2;
+    wire [31:0] alu_y;
+    rv32_alu alu (.op(ex_alu_op), .a(alu_a), .b(alu_b), .y(alu_y));
+
+    // Branch decision: f3[2:1] picks the comparison, f3[0] inverts it.
+    wire cmp_eq  = (rs1 == rs2);
+    wire cmp_lt  = ($signed(rs1) < $signed(rs2));
+    wire cmp_ltu = (rs1 < rs2);
+    wire cmp     = !ex_f3[2] ? cmp_eq : !ex_f3[1] ? cmp_lt : cmp_ltu;
+    wire jump    = ex_jal || ex_jalr || (ex_branch && (cmp ^ ex_f3[0]));
+
+    wire [31:0] target_sum = (ex_jalr ? rs1 : ex_pc) + ex_imm;
+    wire [31:0] target     = {target_sum[31:1], target_sum[0] && !ex_jalr};
+
+    // CSR access. CSRRS/CSRRC with rs1 = 0 (or immediate 0) must not write.
+    wire [31:0] csr_rdata, mtvec, mepc;
+    wire        csr_illegal, trap;
+    reg  [3:0]  trap_cause;
+    reg  [31:0] trap_val;
+
+    rv32_csr csr (
+        .clk(clk), .rst(rst),
+        .addr(ex_insn[31:20]), .op(ex_f3[1:0]),
+        .operand(ex_f3[2] ? {27'd0, ex_rs1} : rs1),
+        .access(ex_valid && ex_csr && !ex_illegal),
+        .write_req(ex_f3[1:0] == 2'd1 || ex_rs1 != 5'd0),
+        .rdata(csr_rdata), .illegal(csr_illegal),
+        .trap(trap), .trap_cause(trap_cause), .trap_pc(ex_pc), .trap_val(trap_val),
+        .mret(ex_valid && ex_mret), .mtvec(mtvec), .mepc(mepc)
+    );
+
+    // Traps. An illegal instruction wins, because its other fields mean nothing.
+    wire illegal      = ex_illegal || csr_illegal;
+    wire bad_target   = jump && target[1];
+    wire bad_data     = (ex_load || ex_store) &&
+                        ((ex_f3[1:0] == 2'd1 && alu_y[0]) ||
+                         (ex_f3[1:0] == 2'd2 && alu_y[1:0] != 2'd0));
+    assign trap = ex_valid && (illegal || bad_target || bad_data || ex_ecall || ex_ebreak);
+
+    always @* begin
+        if (illegal)         begin trap_cause = 4'd2;  trap_val = ex_insn; end
+        else if (bad_target) begin trap_cause = 4'd0;  trap_val = target;  end
+        else if (ex_ebreak)  begin trap_cause = 4'd3;  trap_val = ex_pc;   end
+        else if (ex_ecall)   begin trap_cause = 4'd11; trap_val = 32'd0;   end
+        else                 begin trap_cause = ex_store ? 4'd6 : 4'd4; trap_val = alu_y; end
+    end
+
+    assign redirect    = ex_valid && (trap || jump || ex_mret || ex_fence_i);
+    assign redirect_pc = trap ? mtvec : ex_mret ? mepc : ex_fence_i ? ex_pc + 32'd4 : target;
+
+    // ---- MEM --------------------------------------------------------------
+    reg        mem_load, mem_store;
+    reg [2:0]  mem_f3;
+    reg [31:0] mem_store_data;
+
+    always @(posedge clk) begin
+        mem_rd_we  <= ex_valid && !trap && ex_rd_we && !rst;
+        mem_load   <= ex_valid && !trap && ex_load  && !rst;
+        mem_store  <= ex_valid && !trap && ex_store && !rst;
+        mem_rd     <= ex_rd;
+        mem_f3     <= ex_f3;
+        mem_result <= (ex_jal || ex_jalr) ? ex_pc + 32'd4 : ex_csr ? csr_rdata : alu_y;
+        mem_store_data <= rs2;
+    end
+
+    assign dmem_addr  = mem_result;
+    assign dmem_re    = mem_load;
+    assign dmem_wstrb = !mem_store        ? 4'b0000
+                      : mem_f3[1:0] == 2'd0 ? 4'b0001 << mem_result[1:0]
+                      : mem_f3[1:0] == 2'd1 ? 4'b0011 << mem_result[1:0]
+                      :                     4'b1111;
+
+    // A byte or halfword store repeats the value; the strobes pick the lane.
+    always @*
+        case (mem_f3[1:0])
+            2'd0:    dmem_wdata = {4{mem_store_data[7:0]}};
+            2'd1:    dmem_wdata = {2{mem_store_data[15:0]}};
+            default: dmem_wdata = mem_store_data;
+        endcase
+
+    // Loads: move the wanted byte to the bottom, then extend the sign or zeros.
+    wire [31:0] shifted = dmem_rdata >> {mem_result[1:0], 3'b000};
+    reg  [31:0] load_data;
+    always @*
+        case (mem_f3)
+            3'b000:  load_data = {{24{shifted[7]}}, shifted[7:0]};
+            3'b001:  load_data = {{16{shifted[15]}}, shifted[15:0]};
+            3'b100:  load_data = {24'd0, shifted[7:0]};
+            3'b101:  load_data = {16'd0, shifted[15:0]};
+            default: load_data = dmem_rdata;
+        endcase
+
+    // ---- WB ---------------------------------------------------------------
+    always @(posedge clk) begin
+        wb_rd_we <= mem_rd_we && !rst;
+        wb_rd    <= mem_rd;
+        wb_data  <= mem_load ? load_data : mem_result;
+    end
+
+`ifdef TRACE
+    // Carries the pc and the instruction along, for the testbench only.
+    reg        mem_valid, mem_trap;
+    reg [31:0] mem_pc, mem_insn;
+    always @(posedge clk) begin
+        mem_valid <= ex_valid && !rst;  t_valid <= mem_valid && !rst;
+        mem_trap  <= trap;              t_trap  <= mem_trap;
+        mem_pc    <= ex_pc;             t_pc    <= mem_pc;
+        mem_insn  <= ex_insn;           t_insn  <= mem_insn;
+        t_load    <= mem_load;          t_wstrb <= dmem_wstrb;
+        t_addr    <= dmem_addr;         t_wdata <= dmem_wdata;
+    end
+    assign t_rd_we   = wb_rd_we && (wb_rd != 5'd0);
+    assign t_rd      = wb_rd;
+    assign t_rd_data = wb_data;
+`endif
+endmodule

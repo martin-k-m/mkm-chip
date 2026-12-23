@@ -1,0 +1,34 @@
+name: riscv
+on:
+  push:
+    paths: ["riscv/**", ".github/workflows/riscv.yml"]
+  pull_request:
+    paths: ["riscv/**", ".github/workflows/riscv.yml"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog yosys device-tree-compiler
+      # Spike takes minutes to build, so the three outside pieces are cached.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            riscv/deps/gcc
+            riscv/deps/riscv-tests
+            riscv/deps/spike
+          key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
+      - run: make setup
+      - run: make tests
+      - run: make random N=1000
+      - run: make programs
+      - run: make mutants
+      - run: make synth
+      # The committed figures must be what the simulation draws today.
+      - run: make plot && git diff --exit-code docs/img
