@@ -10,7 +10,7 @@
 - **The input synchronizer is two flip-flops.** Whether that is enough depends on the clock and the chip. Simulation cannot show it.
 - **Reset is synchronous and active high** and needs a clock. `ready` stays high during reset.
 - **Frames sent back to back are 10 bit times plus one clock apart**, not exactly 10.
-- **The testbench drives the receiver with bit widths from 70 % to 130 % of nominal and only checks +-3 %.** The measured +-6 % is a simulation result in whole clocks, not a guarantee for a real sender with jitter.
+- **The testbench drives the receiver with bit widths from 88 % to 112 % of nominal.** It requires +-3 %, and +-5 % at 100 clocks per bit. The measured +-5 % is a simulation result in whole clocks with one clock phase, not a guarantee for a real sender with jitter. At 4, 8 and 16 clocks per bit one clock is 6 % or more, and only the nominal width read all 256 bytes right.
 - **Synthesis numbers are a yosys estimate** (generic cells, and an iCE40 mapping without place and route). They are not timing closure, not a fit report and not a claim about any board. No constraints, no pins, no clock frequency was checked.
 - **Tools:** Icarus Verilog and yosys on Linux (WSL2). Verilator and commercial simulators were not used. Another simulator may handle the testbench's race-prone spots (reading `ready` at a clock edge) differently; the testbench reads values before the non-blocking updates on purpose and says so in comments.
 

@@ -11,15 +11,22 @@
 //      instruction there has it but has not written it back yet.
 //   2. Load-use stall: a load has no value until the end of MEM, so an
 //      instruction right behind it that needs the value waits one clock.
-//   3. Flush: jumps, taken branches, traps, MRET and FENCE.I are decided in
-//      EX. The two younger instructions, in IF and ID, are thrown away.
+//   3. Flush: IF guesses the next pc. EX knows the real one. When they differ,
+//      and on traps, MRET and FENCE.I, the two younger instructions, in IF
+//      and ID, are thrown away.
+//
+// The guess comes from a branch target buffer (BTB) of 2**BTB_BITS entries,
+// direct mapped, each with a 2-bit saturating counter. PREDICT = 0 removes it:
+// the guess is then always pc + 4.
 //
 // EX is also the point of no return. Every trap is found in EX, so an
 // instruction that has reached MEM always completes.
 //
 // Memory must answer in the same clock (no wait states).
 module rv32_core #(
-    parameter [31:0] RESET_PC = 32'h8000_0000
+    parameter [31:0] RESET_PC = 32'h8000_0000,
+    parameter        PREDICT  = 1,
+    parameter        BTB_BITS = 4
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -55,14 +62,28 @@ module rv32_core #(
     reg [31:0] pc;
     assign imem_addr = pc;
 
+    // The predictor. It is read here and written in EX, further down.
+    localparam BTB_N = 1 << BTB_BITS;
+    reg [BTB_N-1:0]     btb_valid;
+    reg [31:BTB_BITS+2] btb_tag    [0:BTB_N-1];
+    reg [31:2]          btb_target [0:BTB_N-1];
+    reg [1:0]           btb_ctr    [0:BTB_N-1];   // 0, 1: not taken   2, 3: taken
+
+    wire [BTB_BITS-1:0] if_idx     = pc[BTB_BITS+1:2];
+    wire                pred_taken = PREDICT != 0 && btb_valid[if_idx] &&
+                                     btb_tag[if_idx] == pc[31:BTB_BITS+2] && btb_ctr[if_idx][1];
+    wire [31:0]         pred_next  = pred_taken ? {btb_target[if_idx], 2'b00} : pc + 32'd4;
+
     always @(posedge clk)
         if (rst)           pc <= RESET_PC;
         else if (redirect) pc <= redirect_pc;
-        else if (!stall)   pc <= pc + 32'd4;
+        else if (!stall)   pc <= pred_next;
 
     // ---- ID ---------------------------------------------------------------
     reg        id_valid;
     reg [31:0] id_pc, id_insn;
+    reg        id_pred_taken;         // what IF guessed for this instruction
+    reg [31:0] id_pred_next;
 
     always @(posedge clk)
         if (rst || redirect) id_valid <= 1'b0;
@@ -70,6 +91,8 @@ module rv32_core #(
             id_valid <= 1'b1;
             id_pc    <= pc;
             id_insn  <= imem_rdata;
+            id_pred_taken <= pred_taken;
+            id_pred_next  <= pred_next;
         end
 
     wire [4:0]  id_rs1 = id_insn[19:15];
@@ -108,6 +131,8 @@ module rv32_core #(
     reg        ex_a_pc, ex_a_zero, ex_b_imm, ex_rd_we;
     reg        ex_branch, ex_jal, ex_jalr, ex_load, ex_store, ex_csr;
     reg        ex_ecall, ex_ebreak, ex_mret, ex_fence_i, ex_illegal;
+    reg        ex_pred_taken;
+    reg [31:0] ex_pred_next;
 
     wire [4:0] ex_rs1 = ex_insn[19:15];
     wire [4:0] ex_rs2 = ex_insn[24:20];
@@ -130,6 +155,8 @@ module rv32_core #(
         ex_store <= id_store;      ex_csr <= id_csr;          ex_ecall <= id_ecall;
         ex_ebreak <= id_ebreak;    ex_mret <= id_mret;        ex_fence_i <= id_fence_i;
         ex_illegal <= id_illegal;
+        ex_pred_taken <= id_pred_taken;
+        ex_pred_next  <= id_pred_next;
     end
 
     // Forwarding. MEM holds the newer instruction, so MEM wins over WB.
@@ -193,8 +220,38 @@ module rv32_core #(
         else                 begin trap_cause = ex_store ? 4'd6 : 4'd4; trap_val = alu_y; end
     end
 
-    assign redirect    = ex_valid && (trap || jump || ex_mret || ex_fence_i);
-    assign redirect_pc = trap ? mtvec : ex_mret ? mepc : ex_fence_i ? ex_pc + 32'd4 : target;
+    // Was the guess right? Comparing the whole next pc covers every case: wrong
+    // direction, wrong target, and a guess made for something that is no jump
+    // (possible after a program rewrites its own code).
+    wire [31:0] next_pc    = jump ? target : ex_pc + 32'd4;
+    wire        mispredict = ex_pred_next != next_pc;
+
+    assign redirect    = ex_valid && (trap || mispredict || ex_mret || ex_fence_i);
+    assign redirect_pc = trap ? mtvec : ex_mret ? mepc : ex_fence_i ? ex_pc + 32'd4 : next_pc;
+
+    // Training. Only an instruction that really reached EX writes the predictor,
+    // so nothing has to be undone after a flush.
+    wire                ex_ctl = ex_branch || ex_jal || ex_jalr;
+    wire [BTB_BITS-1:0] ex_idx = ex_pc[BTB_BITS+1:2];
+    wire                ex_hit = btb_valid[ex_idx] && btb_tag[ex_idx] == ex_pc[31:BTB_BITS+2];
+    wire                train  = PREDICT != 0 && ex_valid && !trap && ex_ctl;
+    wire                forget = PREDICT != 0 && ex_valid && ex_pred_taken && !ex_ctl;
+
+    always @(posedge clk)
+        if (rst) btb_valid <= {BTB_N{1'b0}};
+        else if (train && ex_hit) begin
+            if (jump) begin
+                btb_target[ex_idx] <= target[31:2];
+                if (btb_ctr[ex_idx] != 2'd3) btb_ctr[ex_idx] <= btb_ctr[ex_idx] + 2'd1;
+            end else begin
+                if (btb_ctr[ex_idx] != 2'd0) btb_ctr[ex_idx] <= btb_ctr[ex_idx] - 2'd1;
+            end
+        end else if (train && jump) begin         // a new entry starts "weakly taken"
+            btb_valid[ex_idx]  <= 1'b1;
+            btb_tag[ex_idx]    <= ex_pc[31:BTB_BITS+2];
+            btb_target[ex_idx] <= target[31:2];
+            btb_ctr[ex_idx]    <= 2'd2;
+        end else if (forget) btb_valid[ex_idx] <= 1'b0;
 
     // ---- MEM --------------------------------------------------------------
     reg        mem_load, mem_store;

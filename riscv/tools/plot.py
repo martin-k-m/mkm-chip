@@ -127,7 +127,7 @@ def draw_cpi():
     left, top, bh, step, scale = 110, 118, 24, 42, 400
     w, h = 1000, top + step * len(data) + 40
     body = [text(24, 32, "Where the clocks go: clocks per instruction on six small C programs", 18, extra='font-weight="bold"'),
-            text(24, 54, "Simulation, memory that always answers in one clock, GCC 15.2 -O2 for RV32I.", 13, SOFT)]
+            text(24, 54, "Simulation, 16-entry branch predictor, memory that always answers in one clock, GCC 15.2 -O2 for RV32I.", 13, SOFT)]
     x = 24
     for color, label in ((BLUE, "the instruction itself (1.00)"), (ORANGE, "waiting for a load"), (AQUA, "flushed after a jump or taken branch")):
         body += [f'<rect x="{x}" y="74" width="14" height="14" rx="3" fill="{color}"/>', text(x + 20, 86, label, 13)]
@@ -145,7 +145,7 @@ def draw_cpi():
                 body.append(f'<rect x="{x:.1f}" y="{y}" width="{width - 2:.1f}" height="{bh}" rx="3" fill="{color}"/>')
             x += width
         body.append(text(round(x + 8, 1), y + 17, f"{r['cpi']:.2f}", 14, extra='font-weight="bold"'))
-        body.append(text(round(x + 48, 1), y + 17, f"load {r['stall'] / n:.2f}, flush {r['flush'] / n:.2f}", 12, SOFT))
+        body.append(text(round(x + 48, 1), y + 17, f"no predictor: {r['off_cpi']:.2f}", 12, SOFT))
     svg("cpi.svg", w, h, "Clocks per instruction", body)
 
 
