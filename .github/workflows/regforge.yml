@@ -1,4 +1,4 @@
-name: ci
+name: regforge
 on: [push, pull_request]
 permissions:
   contents: read
@@ -6,6 +6,9 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: regforge
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y iverilog yosys verilator
