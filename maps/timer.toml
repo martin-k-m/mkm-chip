@@ -1,0 +1,32 @@
+# A small timer block. access: rw, ro (hardware drives it) or w1c (write 1 to clear).
+[block]
+name = "timer"
+addr_width = 8
+
+[[register]]
+name = "ctrl"
+offset = 0x00
+field = [
+  { name = "enable",   bits = "0",    access = "rw" },
+  { name = "mode",     bits = "3:1",  access = "rw", reset = 2 },
+  { name = "prescale", bits = "15:8", access = "rw", reset = 1 },
+]
+
+[[register]]
+name = "load"
+offset = 0x04
+field = [{ name = "value", bits = "31:0", access = "rw", reset = 0xFFFF }]
+
+[[register]]
+name = "count"
+offset = 0x08
+field = [{ name = "value", bits = "31:0", access = "ro" }]
+
+[[register]]
+name = "status"
+offset = 0x0C
+field = [
+  { name = "done",     bits = "0", access = "w1c" },
+  { name = "overflow", bits = "1", access = "w1c" },
+  { name = "busy",     bits = "8", access = "ro" },
+]
