@@ -4,7 +4,7 @@ A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking tes
 
 **Everything here ran in simulation (Icarus Verilog) and in yosys. Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
 
-AI help: this was written with Claude Code (Sonnet 5.5, and Sonnet 5.6 for the async FIFO) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design and [docs/DRILLS.md](docs/DRILLS.md) for five small changes to make by hand.
+AI help: this was written with Claude Code (Sonnet 5.5, and Sonnet 5.6 for the async FIFO) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design.
 
 ## What is in it
 
@@ -66,4 +66,4 @@ One run on 22 Dec 2026, Icarus Verilog 12.0 and yosys 0.52 on Ubuntu under WSL2.
 
 LUT counts depend on the yosys version. The same is true of `make synth` above: with yosys 0.33, CI prints 198 generic cells and 59 LUT4 for the receiver. No place and route and no timing analysis were run.
 
-See [EXPLAIN.md](EXPLAIN.md#if-asked-about-the-async-fifo) for how it works.
+See [EXPLAIN.md](EXPLAIN.md#the-async-fifo) for how it works.
