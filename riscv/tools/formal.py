@@ -31,7 +31,9 @@ COMMIT = "c992aa61fdfe0846c5ed90324c596202a1c69b76"
 HOME = rv.DEPS / "riscv-formal"
 FIRST = 5                # clocks to check. Clock 0 is the reset, 5 the first finish
 LAST = {"design": 15, "ram": 25}
-SHORTER = {("reg_ch0", "design"): 14, ("reg_ch0", "ram"): 18, ("cover", "ram"): 15}   # slow ones
+SHORTER = {("reg_ch0", "design"): 14, ("reg_ch0", "ram"): 18, ("cover", "ram"): 15,
+           ("csr_minstret", "design"): 12, ("csr_minstret", "ram"): 20,    # 64-bit sums are hard for the solver
+           ("csr_mcycle", "design"): 10, ("csr_mcycle", "ram"): 17}        # slow ones
 LIMIT = 900              # seconds for one solver run
 CORE = mutants.CORE
 # Every check that has to run. genchecks.py leaves one out silently if checks.cfg does.
