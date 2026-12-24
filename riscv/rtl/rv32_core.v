@@ -53,6 +53,10 @@ module rv32_core #(
     output reg  [31:0] t_addr,
     output reg  [31:0] t_wdata
 `endif
+`ifdef RISCV_FORMAL
+    ,                                 // the same idea in the RVFI format, see formal/
+    `RVFI_OUTPUTS
+`endif
 );
     wire        stall;                // load-use: hold IF and ID, bubble into EX
     wire        redirect;             // EX changes the pc: flush IF and ID
@@ -317,5 +321,48 @@ module rv32_core #(
     assign t_rd_we   = wb_rd_we && (wb_rd != 5'd0);
     assign t_rd      = wb_rd;
     assign t_rd_data = wb_data;
+`endif
+
+`ifdef RISCV_FORMAL
+    // The RISC-V Formal Interface: one record per instruction that leaves WB.
+    // Only the formal check compiles this (formal/). It reads the pipeline and
+    // drives nothing in it.
+    reg          ex_use_rs1, ex_use_rs2;
+    reg          f_mem_valid, f_wb_valid;
+    reg  [170:0] f_mem;
+    reg  [274:0] f_wb;
+    reg  [63:0]  f_order;
+
+    // The next pc is what the core really does: the correction, or else the guess.
+    wire [170:0] f_ex = {trap, ex_insn, ex_pc, redirect ? redirect_pc : ex_pred_next,
+                         ex_use_rs1 ? {ex_rs1, rs1} : 37'd0,
+                         ex_use_rs2 ? {ex_rs2, rs2} : 37'd0};
+    // A trapped instruction reports no memory access. If it makes one anyway,
+    // the memory on the bus and the reported one differ, and bus_dmem fails.
+    wire         f_mem_trap = f_mem[170];
+
+    always @(posedge clk) begin
+        ex_use_rs1  <= id_use_rs1;
+        ex_use_rs2  <= id_use_rs2;
+        f_mem_valid <= ex_valid && !rst;
+        f_wb_valid  <= f_mem_valid && !rst;
+        f_mem       <= f_ex;
+        f_wb        <= {f_mem, dmem_addr[31:2], 2'b00,
+                        {4{dmem_re && !f_mem_trap}}, f_mem_trap ? 4'd0 : dmem_wstrb,
+                        dmem_rdata, dmem_wdata};
+        f_order     <= rst ? 64'd0 : f_order + f_wb_valid;
+    end
+
+    assign rvfi_valid = f_wb_valid;
+    assign rvfi_order = f_order;
+    assign {rvfi_trap, rvfi_insn, rvfi_pc_rdata, rvfi_pc_wdata, rvfi_rs1_addr, rvfi_rs1_rdata,
+            rvfi_rs2_addr, rvfi_rs2_rdata, rvfi_mem_addr, rvfi_mem_rmask, rvfi_mem_wmask,
+            rvfi_mem_rdata, rvfi_mem_wdata} = f_wb;
+    assign rvfi_rd_addr  = wb_rd_we ? wb_rd : 5'd0;
+    assign rvfi_rd_wdata = rvfi_rd_addr != 5'd0 ? wb_data : 32'd0;
+    assign rvfi_halt = 1'b0;          // the core never stops
+    assign rvfi_intr = 1'b0;          // no interrupts; a trap's next pc is the handler
+    assign rvfi_mode = 2'd3;          // machine mode
+    assign rvfi_ixl  = 2'd1;          // 32 bits
 `endif
 endmodule

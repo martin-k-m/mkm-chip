@@ -4,7 +4,7 @@
 PY := python3 tools
 N ?= 200
 
-.PHONY: all setup tests random mutants programs synth plot clean
+.PHONY: all setup tests random mutants programs synth plot formal formal-bugs clean
 all: tests random programs mutants synth
 
 setup:
@@ -21,5 +21,9 @@ synth:
 	$(PY)/synth.py
 plot:
 	$(PY)/plot.py
+formal:
+	$(PY)/formal.py design
+formal-bugs:
+	$(PY)/formal.py bugs
 clean:
 	rm -rf build
