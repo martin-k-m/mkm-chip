@@ -45,7 +45,6 @@ module tb_soc;
             line_in = 0; #(BIT);
             for (k = 0; k < 8; k = k + 1) begin line_in = value[k]; #(BIT); end
             line_in = stop; #(BIT);
-            if (!stop) #(BIT * 3);               // stays low for a while: still one error
             line_in = 1;
         end
     endtask
@@ -57,8 +56,10 @@ module tb_soc;
         if (ledg_n !== 1'b0 || ledr_n !== 1'b1) $display("BAD LEDs after the greeting");
         send("r", 1); send("v", 1); send("3", 1); send("2", 1); send("z", 1);
         quiet;
-        send("k", 0);                        // bad stop bit: no byte, one answer "?"
+        line_in = 0; #(BIT * 13);            // a break: no byte, one answer "?"
+        line_in = 1;
         quiet;
+        send("k", 0);                        // bad stop bit: "?", and the byte right behind it is fine
         send("{", 1);
         quiet;
         btn_n = 0; #20000 btn_n = 1;         // reset button

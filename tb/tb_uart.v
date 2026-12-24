@@ -193,29 +193,75 @@ module tb_uart;
         end
     endtask
 
-    // ---- test 3b: a low stop bit or a break is one error and no byte ---------
-    // The line stays low for `low` clocks after the data bits, then goes high for good.
-    // Where the line goes high must not matter: no low level of an old frame may count
-    // as the start bit of a new one.
-    task test_line_held_low(input integer bit_clks, input integer low);
+    // ---- test 3b: a low stop bit in the middle of traffic, or before an idle line --
+    // Only the frame with the low stop bit may be lost. `gap` high clocks follow every
+    // frame. A byte of 0 with a low stop bit is a break: see test 3c.
+    task drive_exact(input [7:0] b, input stop_level, input integer gap);
+        integer i;
         begin
-            reset_dut;
-            drive_frame(8'h6B, bit_clks, 1'b0);
-            rx_drive = 1'b0; wait_clks(low - bit_clks);
-            @(negedge clk); rx_drive = 1'b1;
-            wait_clks(24 * CPB);
-            check(got_n == 0, "a line held low delivers no byte, also not later");
-            check(err_n == 1, "a line held low raises frame_err once");
-            drive_frame(8'hC3, CPB, 1'b1);
-            wait_clks(2 * CPB);
-            check(got_n == 1 && got[0] == 8'hC3, "a good frame after it is received");
+            rx_from_tx = 1'b0;
+            rx_drive = 1'b0; repeat (CPB) @(negedge clk);
+            for (i = 0; i < 8; i = i + 1) begin rx_drive = b[i]; repeat (CPB) @(negedge clk); end
+            rx_drive = stop_level; repeat (CPB) @(negedge clk);
+            if (gap > 0) begin rx_drive = 1'b1; repeat (gap) @(negedge clk); end
         end
     endtask
 
-    task test_no_byte_after_a_low_stop_bit;
+    task test_low_stop_bit_in_traffic(input integer gap, input integer step);
+        integer v, wrong, extra;
+        begin
+            wrong = 0; extra = 0;
+            for (v = 1; v < 256; v = v + step) begin
+                reset_dut;
+                @(negedge clk);
+                drive_exact(8'hA6, 1'b1, gap);
+                drive_exact(v[7:0], 1'b0, gap);          // the bad one
+                drive_exact(~v[7:0], 1'b1, gap);
+                drive_exact(8'h35, 1'b0, gap);           // and another
+                drive_exact(v[7:0], 1'b1, gap);
+                drive_exact(8'h00, 1'b1, gap);
+                rx_drive = 1'b1; wait_clks(12 * CPB);
+                if (!(got[0] === 8'hA6 && got[1] === ~v[7:0] && got[2] === v[7:0] && got[3] === 8'h00)) wrong = wrong + 1;
+                if (got_n != 4 || err_n != 2) extra = extra + 1;
+            end
+            check(wrong == 0, "every good frame around a low stop bit is received");
+            check(extra == 0, "and nothing else: no byte that was not sent, one error for each");
+        end
+    endtask
+
+    task test_low_stop_bit_then_idle;
+        integer v, low, wrong;
+        begin
+            for (low = CPB; low <= CPB + CPB / 4; low = low + (CPB + 7) / 8) begin
+                wrong = 0;
+                for (v = 0; v < 256; v = v + 1) begin
+                    reset_dut;
+                    @(negedge clk);
+                    drive_exact(v[7:0], 1'b0, 0);
+                    repeat (low - CPB) @(negedge clk);
+                    rx_drive = 1'b1; wait_clks(12 * CPB);
+                    if (got_n != 0 || err_n != 1) wrong = wrong + 1;
+                end
+                check(wrong == 0, "a low stop bit before an idle line gives one error and no byte");
+            end
+        end
+    endtask
+
+    // ---- test 3c: a break: the line is low for a whole frame or longer ----------
+    // One error, no byte, wherever the line goes high again.
+    task test_break;
         integer low;
         begin
-            for (low = CPB; low <= 12 * CPB; low = low + (CPB + 7) / 8) test_line_held_low(CPB, low);
+            for (low = 10 * CPB; low <= 32 * CPB; low = low + (CPB + 7) / 8) begin
+                reset_dut;
+                @(negedge clk); rx_drive = 1'b0; repeat (low) @(negedge clk);
+                rx_drive = 1'b1; wait_clks(24 * CPB);
+                check(got_n == 0, "a break delivers no byte, also not later");
+                check(err_n == 1, "a break raises frame_err once");
+                drive_frame(8'hC3, CPB, 1'b1);
+                wait_clks(2 * CPB);
+                check(got_n == 1 && got[0] == 8'hC3, "a good frame after a break is received");
+            end
         end
     endtask
 
@@ -372,7 +418,12 @@ module tb_uart;
         test_tx_ignores_valid_while_busy;
         test_all_bytes;
         test_frame_error_and_recovery;
-        test_no_byte_after_a_low_stop_bit;
+        test_low_stop_bit_in_traffic(0, 1);      // back to back, every byte but 0
+        test_low_stop_bit_in_traffic(1, 13);
+        test_low_stop_bit_in_traffic(CPB / 2, 13);
+        test_low_stop_bit_in_traffic(CPB, 13);
+        test_low_stop_bit_then_idle;
+        test_break;
         test_glitch_rejected;
         test_idle_line;
         test_back_to_back;
@@ -386,7 +437,7 @@ module tb_uart;
 
     // a hung testbench must not hang the machine
     initial begin
-        #400000000;
+        #800000000;
         $display("FAILED: testbench timed out (CPB=%0d)", CPB);
         $finish;
     end

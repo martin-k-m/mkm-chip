@@ -43,8 +43,8 @@ def tag(name):
 
 GREETING = "Hello from RV32I\nprimes: " + " ".join(
     str(n) for n in range(2, 60) if all(n % d for d in range(2, n))) + "\n> "
-# What tb/tb_soc.v sends: "rv32z", a broken byte, "{", reset, then "abc" with nobody reading.
-EXPECTED = GREETING + "RV32Z" + "?" + "{" + GREETING + "!C"
+# What tb/tb_soc.v sends: "rv32z", a break, a broken byte with "{" right behind it, reset, then "abc" with nobody reading.
+EXPECTED = GREETING + "RV32Z" + "?" + "?{" + GREETING + "!C"
 
 
 def program(name):
