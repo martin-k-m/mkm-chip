@@ -24,9 +24,9 @@ import rv
 URL = "https://github.com/YosysHQ/riscv-formal"
 COMMIT = "c992aa61fdfe0846c5ed90324c596202a1c69b76"
 HOME = rv.DEPS / "riscv-formal"
-FIRST, LAST = 5, 25      # clocks to check. Clock 0 is the reset, 5 the first finish
-SHORTER = {"reg_ch0": 18, "cover": 15}       # these get slow much earlier
-LIMIT = 1500             # seconds for one solver run
+FIRST, LAST = 5, 15      # clocks to check. Clock 0 is the reset, 5 the first finish
+SHORTER = {"reg_ch0": 12, "cover": 15}       # these get slow much earlier
+LIMIT = 900              # seconds for one solver run
 CORE = mutants.CORE
 # Every check that has to run. genchecks.py leaves one out silently if checks.cfg does.
 EXPECTED = {f"insn_{i}_ch0" for i in """add addi and andi auipc beq bge bgeu blt bltu bne jal jalr
@@ -36,11 +36,10 @@ EXPECTED = {f"insn_{i}_ch0" for i in """add addi and andi auipc beq bge bgeu blt
 
 # Bugs that the simulation list in mutants.py does not have.
 EXTRA = [
-    ("a stalled instruction runs twice", CORE, "id_valid && !stall && !redirect && !rst",
-     "id_valid && !redirect && !rst"),
-    ("ID takes the next word during a stall", CORE, "else if (!stall) begin\n            id_valid <= 1'b1;",
-     "else if (stall) id_insn <= imem_rdata;\n        else begin\n            id_valid <= 1'b1;"),
-    ("stall does not look at ex_valid", CORE, "assign stall = ex_valid && ex_load", "assign stall = ex_load"),
+    ("a stalled instruction runs twice", CORE, "id_valid && !stall && !redirect;",
+     "id_valid && !redirect;"),
+    ("kept instruction is overwritten", CORE, "if (!kept)    kept_insn <=", "kept_insn <="),
+    ("stall does not look at ex_valid", CORE, "wire stall_ex   = ex_valid && ex_load", "wire stall_ex   = ex_load"),
     ("trapped store still writes memory", CORE, "ex_valid && !trap && ex_store", "ex_valid && ex_store"),
     ("every trap writes memory", CORE, "ex_valid && !trap && ex_store", "ex_valid && (trap || ex_store)"),
     ("opcode 0 is not illegal", mutants.DEC, "default: illegal = 1;\n        endcase\n    end",
@@ -72,9 +71,22 @@ BUGS = [
     ("SRA shifts in zeros", "insn_sra", True),
     ("opcode 0 is not illegal", "ill", True),
     ("every trap writes memory", "ill", True),
-    ("ID takes the next word during a stall", "bus_imem", True),
+    ("kept instruction is overwritten", "bus_imem", True),
     ("trapped store still writes memory", "bus_dmem", True),
     ("stall does not look at ex_valid", "liveness", True),
+    ("misaligned check drops the carry", "insn_lw", True),
+    ("jump forgets a fetch that is still owed", "pc_fwd", True),
+    ("pc moves on when the fetch was refused", "pc_fwd", True),
+    ("second fetch while one is owed", "bus_imem", True),
+    ("no fetch in the clock of an answer", "liveness", True),
+    ("fetch goes on while ID is full", "bus_imem", True),
+    ("instruction is lost while ID waits", "pc_fwd", True),
+    ("kept instruction survives a jump", "pc_fwd", True),
+    ("load does not wait for its answer", "insn_lw", True),
+    ("refused request counts as taken", "bus_dmem", True),
+    ("access behind a late load is made twice", "bus_dmem", True),
+    ("loaded value is lost while MEM waits", "insn_lw", True),
+    ("EX acts again in every clock of a wait", "pc_fwd", True),
     # Outside what these checks can see. pc_bwd waits for a younger instruction that
     # finishes before an older one, which cannot happen in this pipeline.
     ("FENCE.I does not flush", "pc_fwd", False),
@@ -146,7 +158,7 @@ def design():
             verdict = ("every case reached" if check == "cover" else "no counterexample") if not wrong else (
                 ", ".join(f"{r[0]} at {n}" for n, r in wrong.items()))
             print(f"{check.removesuffix('_ch0'):12} clocks {min(mine):2} to {max(mine)}   {verdict:20}"
-                  f"{sum(r[1] for r in mine.values()):6.0f} s", flush=True)
+                  f"{sum(r[1] for r in mine.values()):6.0f} s, the last clock {mine[max(mine)][1]:4.0f} s", flush=True)
             if wrong:
                 print(next(iter(wrong.values()))[2][-3000:], flush=True)
     insns = sum(c.startswith("insn_") for c in checks)

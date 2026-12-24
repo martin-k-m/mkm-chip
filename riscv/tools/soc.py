@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""The small computer of fpga/soc.v: simulate it, synthesize it, time it.
+
+  soc.py sim             the Verilog source runs sw/soc/hello.c, serial line decoded
+  soc.py bugs            planted bugs in fpga/soc.v that this simulation must catch
+  soc.py gates           the same test on the netlist that yosys made for the iCE40
+  soc.py timing [seeds]  place and route for the UP5K with nextpnr, several seeds
+
+Nothing here touches a real FPGA. Clock speeds are estimates by nextpnr.
+"""
+import functools
+import json
+import re
+import shutil
+import statistics
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import rv
+
+OUT = rv.BUILD / "soc"
+SOC = rv.ROOT / "fpga/soc.v"
+SERIAL = [rv.ROOT.parent / "rtl/uart_tx.v", rv.ROOT.parent / "rtl/uart_rx.v"]
+WORDS, MHZ = 1024, 12
+
+# name: values of these parameters. "kept" is the default in the Verilog.
+PARAMETERS = ("PREDICT", "LOAD_USE", "ALIGN_ADDER")
+VARIANTS = {
+    "before": (1, 1, 0),        # the first version
+    "kept": (1, 1, 1),          # its critical path shortened
+    "late load": (1, 2, 1),     # one step further: loaded values go through the registers first
+    "no predictor": (0, 1, 1),  # what the branch predictor costs
+}
+
+
+def tag(name):
+    return "".join(map(str, VARIANTS[name]))
+
+
+GREETING = "Hello from RV32I\nprimes: " + " ".join(
+    str(n) for n in range(2, 60) if all(n % d for d in range(2, n))) + "\n> "
+# What tb/tb_soc.v sends: "rv32z", a broken byte, "{", reset, then "abc" with nobody reading.
+EXPECTED = GREETING + "RV32Z" + "?" + "{" + GREETING + "!C"
+
+
+def hello():
+    """Compile the program and write the RAM contents."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    elf = rv.build_elf([rv.ROOT / "sw/crt0.S", rv.ROOT / "sw/soc/hello.c"], OUT / "hello.elf",
+                       script=rv.ROOT / "sw/soc.ld", flags=["-O2", "-fno-tree-loop-distribute-patterns"])
+    words = elf.with_suffix(".hex").read_text().split()
+    assert len(words) <= WORDS
+    elf.with_suffix(".hex").write_text("\n".join(words + ["00000000"] * (WORDS - len(words))) + "\n")
+
+
+def listen(sources, out, *flags):
+    """Run tb/tb_soc.v. Returns None, or a text about what is wrong."""
+    rv.run(["iverilog", "-g2012", "-Wno-timescale", *flags, "-s", "tb_soc", "-o", out,
+            rv.ROOT / "tb/tb_soc.v", *sources])
+    log = rv.run(["vvp", "-n", out], cwd=rv.ROOT)
+    text = bytes(int(h, 16) if re.fullmatch("[0-9a-f]+", h) else 0
+                 for h in re.findall(r"^RX (\S+)", log, re.M)).decode("latin-1")
+    bad = re.findall(r"^(?:BAD|TIMEOUT).*", log, re.M)
+    if text != EXPECTED:
+        bad.append(f"received {text!r}")
+    return "; ".join(bad) or None
+
+
+def report(name, wrong):
+    print(f"{name}: {'FAIL ' + wrong if wrong else f'{len(EXPECTED)} bytes received, all as expected'}")
+    return bool(wrong)
+
+
+def sim():
+    failed = False
+    for name, values in VARIANTS.items():
+        wrong = listen([SOC, *SERIAL, *rv.RTL], OUT / f"sim-{tag(name)}",
+                       *(f"-Ptb_soc.{p}={v}" for p, v in zip(PARAMETERS, values)))
+        failed |= report(f"source, {name}", wrong)
+    print(GREETING)
+    return failed
+
+
+BUGS = [
+    ("a store does not wait for the sender", "!(at_data && is_store) || tx_ready", "1'b1"),
+    ("a load from the serial port also sends", "dmem_req && at_data && is_store", "dmem_req && at_data"),
+    ("a received byte is not forgotten", "if (io_read && at_data)  rx_full <= 1'b0;", ""),
+    ("a lost byte is not reported", "rx_lost <= 1'b1;", ";"),
+    ("a store to the serial port also goes to RAM", "dmem_req && is_ram && dmem_wstrb[b]",
+     "dmem_req && dmem_wstrb[b]"),
+    ("byte stores write the whole word", "dmem_wstrb[b])\n", "dmem_wstrb != 0)\n"),
+    ("a load gets the instruction word", "from_ram ? ram_d", "from_ram ? ram_i"),
+]
+
+
+def bugs():
+    missed = 0
+    for i, (name, old, new) in enumerate(BUGS):
+        text = SOC.read_text()
+        assert text.count(old) == 1, f"{name}: the text to change must appear once"
+        broken = OUT / f"bug{i}.v"
+        broken.write_text(text.replace(old, new))
+        wrong = listen([broken, *SERIAL, *rv.RTL], OUT / f"bug{i}")
+        missed += not wrong
+        print(f"{name:46}{'caught' if wrong else 'MISSED'}")
+    print(f"planted bugs caught: {len(BUGS) - missed} of {len(BUGS)}")
+    return bool(missed)
+
+
+def tool(name):
+    path = shutil.which(name)
+    if not path:
+        raise SystemExit(f"{name} is not on the PATH: pip install -r fpga/requirements.txt")
+    return Path(path)
+
+
+def synth(name):
+    """Map one variant to iCE40 cells. Returns the cell counts."""
+    base = OUT / f"soc-{tag(name)}"
+    chparam = " ".join(f"-chparam {p} {v}" for p, v in zip(PARAMETERS, VARIANTS[name]))
+    files = " ".join(str(f.relative_to(rv.ROOT.parent)) for f in [*rv.RTL, *SERIAL, SOC])
+    rel = base.relative_to(rv.ROOT.parent)
+    rv.run([tool("yowasp-yosys"), "-q", "-p",
+            f"read_verilog -defer -sv {files}; hierarchy -check -top soc {chparam} "
+            f"-chparam PROGRAM \"riscv/build/soc/hello.hex\"; "
+            f"synth_ice40 -device u -top soc -json {rel}.json; check -assert; "
+            f"write_verilog -noattr {rel}.v; tee -q -o {rel}.stat stat -json"], cwd=rv.ROOT.parent)
+    cells = json.loads(base.with_suffix(".stat").read_text())["design"]["num_cells_by_type"]
+    return {"lut4": cells["SB_LUT4"], "flip_flops": sum(n for t, n in cells.items() if "DFF" in t),
+            "block_ram": cells["SB_RAM40_4K"]}
+
+
+def gates():
+    synth("kept")
+    share = tool("yowasp-yosys").parent.parent
+    models = next(share.glob("lib/python3*/site-packages/yowasp_yosys/share/ice40/cells_sim.v"))
+    return report("iCE40 netlist", listen([OUT / f"soc-{tag('kept')}.v", models], OUT / "sim-gates",
+                                          "-DGATES", "-DNO_ICE40_DEFAULT_ASSIGNMENTS"))
+
+
+@functools.lru_cache(maxsize=None)
+def immediate_bits(name):
+    """For the netlist of one variant: a function from a net name to the number of
+    bits of ex_imm that the net depends on, through LUTs and carries only. The names
+    in a mapped netlist say little; this shows what a path runs through. Steps with
+    1, 2, 3, 4, 5 bits are the shifter: one more bit of the shift amount each time."""
+    module = json.loads((OUT / f"soc-{tag(name)}.json").read_text())["modules"]["soc"]
+    nets, driver = module["netnames"], {}
+    for cell in module["cells"].values():
+        if cell["type"] in ("SB_LUT4", "SB_CARRY"):
+            ways = cell["port_directions"]
+            inputs = [b for p, bits in cell["connections"].items() if ways[p] == "input" for b in bits]
+            for p, bits in cell["connections"].items():
+                if ways[p] == "output":
+                    driver.update((b, inputs) for b in bits)
+    imm, known = set(nets["core.ex_imm"]["bits"]), {}
+
+    def needs(bit):
+        if bit not in known:
+            known[bit] = frozenset().union(*map(needs, driver[bit])) if bit in driver else frozenset({bit} & imm)
+        return known[bit]
+
+    def count(net):
+        m = re.fullmatch(r"(.*)\[(\d+)\]", net)
+        if net in nets:
+            bit = nets[net]["bits"][0]
+        elif m and m[1] in nets:
+            bit = nets[m[1]]["bits"][int(m[2]) - nets[m[1]].get("offset", 0)]
+        else:
+            return None                           # a net that nextpnr made
+        return len(needs(bit))
+    return count
+
+
+def place(name, seed):
+    """Place and route once. Returns Fmax and the slowest path between two clock edges."""
+    out = OUT / f"pnr-{tag(name)}-{seed}"
+    rv.run([tool("yowasp-nextpnr-ice40"), "-q", "--up5k", "--package", "sg48", "--freq", MHZ, "--timing-allow-fail",
+            "--seed", seed, "--json", f"build/soc/soc-{tag(name)}.json", "--pcf", "fpga/icebreaker.pcf",
+            "--asc", out.relative_to(rv.ROOT).with_suffix(".asc"),
+            "--report", out.relative_to(rv.ROOT).with_suffix(".json"),
+            "--log", out.relative_to(rv.ROOT).with_suffix(".log")], cwd=rv.ROOT)
+    data = json.loads(out.with_suffix(".json").read_text())
+    (clock, fmax), = data["fmax"].items()
+    path = next(p["path"] for p in data["critical_paths"]
+                if clock in p["from"] and clock in p["to"])
+    parts = {k: sum(s["delay"] for s in path if (s["type"] == "routing") == (k == "wires"))
+             for k in ("cells", "wires")}
+    return {"seed": seed, "fmax": round(fmax["achieved"], 2),
+            "from": f"{path[0]['from']['cell']}.{path[0]['from']['port']}",
+            "to": f"{path[-1]['to']['cell']}.{path[-1]['to']['port']}",
+            "imm_bits": [immediate_bits(name)(s["net"]) for s in path if s["type"] == "routing"],
+            "luts": sum(s["type"] == "logic" for s in path),
+            "cells_ns": round(parts["cells"], 1), "wires_ns": round(parts["wires"], 1),
+            "logic_cells": data["utilization"]["ICESTORM_LC"]["used"]}
+
+
+def timing(seeds):
+    results = {}
+    with ThreadPoolExecutor(rv.JOBS) as pool:
+        sizes = dict(zip(VARIANTS, pool.map(synth, VARIANTS)))
+        runs = {n: [pool.submit(place, n, s) for s in range(1, seeds + 1)] for n in VARIANTS}
+        for name, jobs in runs.items():
+            results[name] = dict(sizes[name], runs=[j.result() for j in jobs])
+    (OUT / "timing.json").write_text(json.dumps(results, indent=1) + "\n")
+    print(f"iCE40 UP5K sg48, nextpnr estimate over {seeds} seeds, clock needed: {MHZ} MHz")
+    print(f"{'variant':12}{'LUT4':>6}{'cells':>7}{'FF':>5}{'BRAM':>6}{'median':>9}{'min':>7}{'max':>7}  MHz")
+    for name, r in results.items():
+        f = [x["fmax"] for x in r["runs"]]
+        print(f"{name:12}{r['lut4']:>6}{r['runs'][0]['logic_cells']:>7}{r['flip_flops']:>5}{r['block_ram']:>6}"
+              f"{statistics.median(f):>9.2f}{min(f):>7.2f}{max(f):>7.2f}")
+    for name, r in results.items():
+        x = sorted(r["runs"], key=lambda x: x["fmax"])[len(r["runs"]) // 2]
+        print(f"\ncritical path, {name}, seed {x['seed']}: {x['luts']} LUT or carry steps, "
+              f"{x['cells_ns']} ns in cells, {x['wires_ns']} ns in wires\n  from {x['from'][:110]}\n  to   {x['to'][:110]}"
+              f"\n  immediate bits each step depends on: {' '.join(map(str, x['imm_bits']))}")
+    recorded = json.loads((rv.ROOT / "fpga/timing.json").read_text())
+    same = all(r["lut4"] == recorded[n]["lut4"] and r["runs"] == recorded[n]["runs"][:seeds]
+               for n, r in results.items())
+    print(f"\nthe same as fpga/timing.json: {'yes' if same else 'NO'}")
+    slow = [x["seed"] for x in results["kept"]["runs"] if x["fmax"] < MHZ]
+    if slow:
+        print(f"FAIL: seeds {slow} miss {MHZ} MHz")
+    return bool(slow)
+
+
+if __name__ == "__main__":
+    what = sys.argv[1] if len(sys.argv) > 1 else "sim"
+    hello()
+    if what == "timing":
+        sys.exit(timing(int(sys.argv[2]) if len(sys.argv) > 2 else 10))
+    sys.exit({"sim": sim, "bugs": bugs, "gates": gates}[what]())

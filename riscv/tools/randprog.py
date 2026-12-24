@@ -40,6 +40,8 @@ handler:
     csrr x30, mepc
     addi x30, x30, 4
     csrw mepc, x30
+    la   x29, fromhost
+    sw   x0, 0(x29)
     mret
     .section .tohost, "aw", @progbits
     .globl tohost, fromhost

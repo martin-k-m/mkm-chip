@@ -1,19 +1,33 @@
 // Functional coverage: counts how often each hazard case really happened.
 // It only watches signals inside the core. COVER prints "COV <name> <count>"
 // at the end. NEVER is the opposite: a case that must stay at zero.
+// Both look only at clocks in which the pipeline moves (`go`), so a wait does
+// not count one instruction many times. COVER_ANY and NEVER_ANY look at every
+// clock; they are for the memory handshake.
 `define COVER(name, cond) \
+    integer name = 0; \
+    always @(posedge clk) if (!rst && go && (cond)) name = name + 1; \
+    final $display(`"COV name %0d`", name);
+`define NEVER(name, cond) \
+    integer name = 0; \
+    always @(posedge clk) if (!rst && go && (cond)) name = name + 1; \
+    final $display(`"NEVER name %0d`", name);
+
+`define COVER_ANY(name, cond) \
     integer name = 0; \
     always @(posedge clk) if (!rst && (cond)) name = name + 1; \
     final $display(`"COV name %0d`", name);
-`define NEVER(name, cond) \
+`define NEVER_ANY(name, cond) \
     integer name = 0; \
     always @(posedge clk) if (!rst && (cond)) name = name + 1; \
     final $display(`"NEVER name %0d`", name);
 
 module coverage (input wire clk, input wire rst);
+    wire go = !tb_core.dut.freeze;
+
     // ---- what is in EX --------------------------------------------------
     reg u1, u2;                                    // EX really reads rs1 / rs2
-    always @(posedge clk) begin u1 <= tb_core.dut.id_use_rs1; u2 <= tb_core.dut.id_use_rs2; end
+    always @(posedge clk) if (go) begin u1 <= tb_core.dut.id_use_rs1; u2 <= tb_core.dut.id_use_rs2; end
 
     wire ex      = tb_core.dut.ex_valid;
     wire e_br    = ex && tb_core.dut.ex_branch;
@@ -32,7 +46,7 @@ module coverage (input wire clk, input wire rst);
     wire w2 = u2 && tb_core.dut.fwd_wb_rs2 && !tb_core.dut.fwd_mem_rs2;
     // The register file bypass is used in ID, so remember it for one clock.
     reg b1, b2;
-    always @(posedge clk) begin
+    always @(posedge clk) if (go) begin
         b1 <= tb_core.dut.id_use_rs1 && tb_core.dut.regfile.byp1 && tb_core.dut.id_rs1 != 0;
         b2 <= tb_core.dut.id_use_rs2 && tb_core.dut.regfile.byp2 && tb_core.dut.id_rs2 != 0;
     end
@@ -79,7 +93,7 @@ module coverage (input wire clk, input wire rst);
     `COVER(from_wb_csr,   use_w && wop == 7'h73)
     `COVER(from_wb_load,  use_w && wop == 7'h03)
     reg b_link;                                    // a return address (JAL, JALR)
-    always @(posedge clk) b_link <= is_link(wop);
+    always @(posedge clk) if (go) b_link <= is_link(wop);
     `COVER(from_bypass_link, ex && (i1 || i2) && b_link)
 
     `COVER(from_mem_link, use_m && is_link(mop))   // possible once a jump is predicted
@@ -119,6 +133,7 @@ module coverage (input wire clk, input wire rst);
     `COVER(stall_rs1_only,    st && h1 && !h2)
     `COVER(stall_rs2_only,    st && !h1 && h2)
     `COVER(stall_rs1_and_rs2, st && h1 && h2)
+    `COVER(stall_load_in_mem, st && tb_core.dut.stall_mem)   // only with LOAD_USE = 2
     `COVER(stall_for_alu,        st && !tb_core.dut.id_branch && !tb_core.dut.id_load && !tb_core.dut.id_store
                                     && !tb_core.dut.id_jalr && !tb_core.dut.id_csr)
     `COVER(stall_for_branch,     st && tb_core.dut.id_branch)
@@ -170,26 +185,69 @@ module coverage (input wire clk, input wire rst);
     `COVER(trap_ecall,            tr && cause == 11)
 
     // ---- every load and store in every byte lane --------------------------
-    wire       ml = tb_core.dut.mem_load;
+    // Stores are seen in MEM, loads in WB, where their data arrives.
+    wire       ml = tb_core.dut.wb_load;
+    wire [2:0] lf = tb_core.dut.wb_f3;
+    wire [1:0] ll = tb_core.dut.wb_result[1:0];
     wire       ms = tb_core.dut.mem_store;
     wire [2:0] mf = tb_core.dut.mem_f3;
     wire [1:0] lane = tb_core.dut.mem_result[1:0];
     wire       neg = tb_core.dut.load_data[31];
-    `COVER(lb_lane0,  ml && mf == 0 && lane == 0)  `COVER(lb_lane1,  ml && mf == 0 && lane == 1)
-    `COVER(lb_lane2,  ml && mf == 0 && lane == 2)  `COVER(lb_lane3,  ml && mf == 0 && lane == 3)
-    `COVER(lbu_lane0, ml && mf == 4 && lane == 0)  `COVER(lbu_lane1, ml && mf == 4 && lane == 1)
-    `COVER(lbu_lane2, ml && mf == 4 && lane == 2)  `COVER(lbu_lane3, ml && mf == 4 && lane == 3)
-    `COVER(lh_lane0,  ml && mf == 1 && lane == 0)  `COVER(lh_lane2,  ml && mf == 1 && lane == 2)
-    `COVER(lhu_lane0, ml && mf == 5 && lane == 0)  `COVER(lhu_lane2, ml && mf == 5 && lane == 2)
-    `COVER(lw_word,   ml && mf == 2)
-    `COVER(lb_negative, ml && mf == 0 && neg)      `COVER(lh_negative, ml && mf == 1 && neg)
+    `COVER(lb_lane0,  ml && lf == 0 && ll == 0)  `COVER(lb_lane1,  ml && lf == 0 && ll == 1)
+    `COVER(lb_lane2,  ml && lf == 0 && ll == 2)  `COVER(lb_lane3,  ml && lf == 0 && ll == 3)
+    `COVER(lbu_lane0, ml && lf == 4 && ll == 0)  `COVER(lbu_lane1, ml && lf == 4 && ll == 1)
+    `COVER(lbu_lane2, ml && lf == 4 && ll == 2)  `COVER(lbu_lane3, ml && lf == 4 && ll == 3)
+    `COVER(lh_lane0,  ml && lf == 1 && ll == 0)  `COVER(lh_lane2,  ml && lf == 1 && ll == 2)
+    `COVER(lhu_lane0, ml && lf == 5 && ll == 0)  `COVER(lhu_lane2, ml && lf == 5 && ll == 2)
+    `COVER(lw_word,   ml && lf == 2)
+    `COVER(lb_negative, ml && lf == 0 && neg)      `COVER(lh_negative, ml && lf == 1 && neg)
     `COVER(sb_lane0,  ms && mf == 0 && lane == 0)  `COVER(sb_lane1,  ms && mf == 0 && lane == 1)
     `COVER(sb_lane2,  ms && mf == 0 && lane == 2)  `COVER(sb_lane3,  ms && mf == 0 && lane == 3)
     `COVER(sh_lane0,  ms && mf == 1 && lane == 0)  `COVER(sh_lane2,  ms && mf == 1 && lane == 2)
     `COVER(sw_word,   ms && mf == 2)
 
+    // ---- the memory handshake ---------------------------------------------
+    wire if_owed = tb_core.dut.if_busy && !tb_core.imem_rvalid;   // no answer yet
+    wire refused_i = tb_core.imem_req && !tb_core.imem_ready;
+    wire refused_d = tb_core.dmem_req && !tb_core.dmem_ready;
+    wire wdata = tb_core.dut.wait_data;
+    wire frz   = tb_core.dut.freeze;
+    `COVER_ANY(predicted_fetch_refused,      refused_i && tb_core.dut.pred_taken)
+    `COVER_ANY(guess_changes_while_refused,  refused_i && tb_core.dut.train && tb_core.dut.ex_idx == tb_core.dut.if_idx)
+    `COVER_ANY(training_waits_for_memory,    frz && ctl)
+    `COVER_ANY(fetch_refused,                refused_i)
+    `COVER_ANY(fetch_answer_late,            if_owed)
+    `COVER_ANY(jump_while_fetch_is_owed,     rd && !tr && if_owed)
+    `COVER_ANY(trap_while_fetch_is_owed,     tr && if_owed)
+    `COVER_ANY(jump_in_the_clock_of_answer,  rd && tb_core.dut.if_busy && tb_core.imem_rvalid)
+    `COVER_ANY(jump_while_fetch_is_refused,  rd && refused_i)
+    `COVER_ANY(jump_in_the_clock_of_request, rd && tb_core.dut.if_taken)
+    `COVER_ANY(old_fetch_dropped,            tb_core.imem_rvalid && tb_core.dut.if_drop)
+    `COVER_ANY(jump_throws_away_kept,        rd && tb_core.dut.kept)
+    `COVER_ANY(kept_for_two_clocks,          tb_core.dut.kept && tb_core.dut.id_stay)
+    `COVER_ANY(load_refused,                 refused_d && tb_core.dut.mem_load)
+    `COVER_ANY(store_refused,                refused_d && tb_core.dut.mem_store)
+    `COVER_ANY(load_answer_late,             wdata)
+    `COVER_ANY(load_late_and_access_behind,  wdata && tb_core.dut.mem_access)
+    `COVER_ANY(answer_kept_while_mem_waits,  frz && !wdata && ml)
+    `COVER_ANY(jump_waits_for_memory,        frz && ex && tb_core.dut.jump)
+    `COVER_ANY(csr_waits_for_memory,         frz && e_csr)
+    `COVER_ANY(ecall_waits_for_memory,       frz && ex && tb_core.dut.ex_ecall)
+    `COVER_ANY(mret_waits_for_memory,        frz && ex && tb_core.dut.ex_mret)
+    `COVER_ANY(fence_i_waits_for_store,      frz && ex && tb_core.dut.ex_fence_i && tb_core.dut.mem_store)
+    `COVER_ANY(wait_during_load_use,         frz && tb_core.dut.stall)
+    `COVER_ANY(fetch_arrives_while_frozen,   frz && tb_core.imem_rvalid && !tb_core.dut.if_drop)
+
+    // The rules of the port: one unanswered read, and never an answer lost.
+    `NEVER_ANY(fetch_while_one_is_owed,  tb_core.imem_req && if_owed)
+    `NEVER_ANY(access_while_one_is_owed, tb_core.dmem_req && wdata)
+    `NEVER_ANY(fetch_while_id_is_full,   tb_core.imem_req && tb_core.dut.id_stay)
+    // Nothing can jump until the first instruction after the last jump is there.
+    `NEVER_ANY(second_jump_while_dropping, rd && if_owed && tb_core.dut.if_drop)
+    `NEVER_ANY(unknown_handshake,        ^{tb_core.imem_req, tb_core.dmem_req, frz} === 1'bx)
+
     // ---- must never happen -----------------------------------------------
-    `NEVER(forward_from_load_in_mem, ex && (m1 || m2) && ml)
-    `NEVER(load_redirects_without_trap_or_guess, tb_core.dut.stall && rd && !tr && !pt)
+    `NEVER(forward_from_load_in_mem, ex && (m1 || m2) && tb_core.dut.mem_load)
+    `NEVER(load_redirects_without_trap_or_guess, tb_core.dut.stall_ex && rd && !tr && !pt)
     `NEVER(store_in_a_trapped_instruction, tb_core.dut.mem_trap && (ms || tb_core.dut.mem_rd_we))
 endmodule
