@@ -7,6 +7,8 @@ on:
       - "riscv/formal/**"
       - "riscv/tools/formal.py"
       - "riscv/tools/mutants.py"
+      - "riscv/tools/rv.py"
+      - "riscv/Makefile"
       - ".github/workflows/riscv-formal.yml"
   pull_request:
     paths: *paths

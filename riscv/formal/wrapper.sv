@@ -22,6 +22,15 @@ module rvfi_wrapper (
         `RVFI_CONN32
     );
 
+`ifdef CHECK_TRAP_WRITES
+    // Our own rule, part of bus_dmem. riscv-formal looks at the writes of a trapped
+    // instruction only for the all-zero word (ill), so not for a misaligned store.
+    always @* if (!reset && rvfi_valid && rvfi_trap) begin
+        trap_writes_no_memory:   assert (rvfi_mem_wmask == 4'd0);
+        trap_writes_no_register: assert (rvfi_rd_addr == 5'd0);
+    end
+`endif
+
 `ifdef RISCV_FORMAL_BUS
     // Port 1 is the data memory, port 0 the instruction memory.
     assign rvfi_bus_valid = {dmem_re || dmem_wstrb != 4'd0, 1'b1};

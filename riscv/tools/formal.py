@@ -28,6 +28,11 @@ FIRST, LAST = 5, 25      # clocks to check. Clock 0 is the reset, 5 the first fi
 SHORTER = {"reg_ch0": 18, "cover": 15}       # these get slow much earlier
 LIMIT = 1500             # seconds for one solver run
 CORE = mutants.CORE
+# Every check that has to run. genchecks.py leaves one out silently if checks.cfg does.
+EXPECTED = {f"insn_{i}_ch0" for i in """add addi and andi auipc beq bge bgeu blt bltu bne jal jalr
+    lb lbu lh lhu lui lw or ori sb sh sll slli slt slti sltiu sltu sra srai srl srli sub sw xor xori""".split()} | {
+    "reg_ch0", "pc_fwd_ch0", "pc_bwd_ch0", "causal_ch0", "unique_ch0", "liveness_ch0", "ill_ch0",
+    "bus_imem_ch0", "bus_dmem_ch0", "cover"}
 
 # Bugs that the simulation list in mutants.py does not have.
 EXTRA = [
@@ -37,6 +42,7 @@ EXTRA = [
      "else if (stall) id_insn <= imem_rdata;\n        else begin\n            id_valid <= 1'b1;"),
     ("stall does not look at ex_valid", CORE, "assign stall = ex_valid && ex_load", "assign stall = ex_load"),
     ("trapped store still writes memory", CORE, "ex_valid && !trap && ex_store", "ex_valid && ex_store"),
+    ("every trap writes memory", CORE, "ex_valid && !trap && ex_store", "ex_valid && (trap || ex_store)"),
     ("opcode 0 is not illegal", mutants.DEC, "default: illegal = 1;\n        endcase\n    end",
      "7'b0000000: ;\n            default: illegal = 1;\n        endcase\n    end"),
 ]
@@ -65,6 +71,7 @@ BUGS = [
     ("SH always writes the low half", "insn_sh", True),
     ("SRA shifts in zeros", "insn_sra", True),
     ("opcode 0 is not illegal", "ill", True),
+    ("every trap writes memory", "ill", True),
     ("ID takes the next word during a stall", "bus_imem", True),
     ("trapped store still writes memory", "bus_dmem", True),
     ("stall does not look at ex_valid", "liveness", True),
@@ -126,6 +133,8 @@ def clocks(check):
 def design():
     folders = {n: generate("rv32_core", n) for n in range(FIRST, LAST + 1)}
     checks = sorted((p.stem for p in folders[LAST].glob("*.sby")), key=lambda c: (c != "reg_ch0", c.startswith("insn_"), c))
+    if set(checks) != EXPECTED:
+        sys.exit(f"formal: the list of checks is wrong, missing or extra: {sorted(EXPECTED ^ set(checks))}")
     runs = bad = 0
     with ThreadPoolExecutor(rv.JOBS) as pool:
         jobs = {c: {n: pool.submit(solve, folders[n], c, n) for n in clocks(c)} for c in checks}
@@ -143,7 +152,7 @@ def design():
     insns = sum(c.startswith("insn_") for c in checks)
     print(f"formal: {len(checks) - bad} of {len(checks)} checks pass ({insns} instructions, {len(checks) - insns} "
           f"others), {runs} solver runs. Bounded: nothing is said about later clocks")
-    return not bad and insns == 37
+    return not bad
 
 
 def bugs():

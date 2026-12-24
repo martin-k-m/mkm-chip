@@ -337,9 +337,6 @@ module rv32_core #(
     wire [170:0] f_ex = {trap, ex_insn, ex_pc, redirect ? redirect_pc : ex_pred_next,
                          ex_use_rs1 ? {ex_rs1, rs1} : 37'd0,
                          ex_use_rs2 ? {ex_rs2, rs2} : 37'd0};
-    // A trapped instruction reports no memory access. If it makes one anyway,
-    // the memory on the bus and the reported one differ, and bus_dmem fails.
-    wire         f_mem_trap = f_mem[170];
 
     always @(posedge clk) begin
         ex_use_rs1  <= id_use_rs1;
@@ -347,8 +344,7 @@ module rv32_core #(
         f_mem_valid <= ex_valid && !rst;
         f_wb_valid  <= f_mem_valid && !rst;
         f_mem       <= f_ex;
-        f_wb        <= {f_mem, dmem_addr[31:2], 2'b00,
-                        {4{dmem_re && !f_mem_trap}}, f_mem_trap ? 4'd0 : dmem_wstrb,
+        f_wb        <= {f_mem, dmem_addr[31:2], 2'b00, {4{dmem_re}}, dmem_wstrb,
                         dmem_rdata, dmem_wdata};
         f_order     <= rst ? 64'd0 : f_order + f_wb_valid;
     end
