@@ -265,7 +265,7 @@ def attack_phase(new, clocks, rng, scale):
 
 
 def attack_drift(new, clocks, rng, scale):
-    """Back to back frames with a sender at the limits that README states."""
+    """Frames with 3 pause bits from a sender at the limits that README states."""
     low, high = {12: (-1.00, 1.75), 16: (-1.50, 2.25), 25: (-1.50, 2.25)}[clocks]
     for percent in (low, high):
         period = round(clocks * CLOCK * (1 + percent / 100))
@@ -275,7 +275,7 @@ def attack_drift(new, clocks, rng, scale):
             case.hold(1, rng.randrange(period))
             for frame in frames:
                 case.send(canref.c_encode(frame, 0), period=period)
-                case.hold(1, rng.choice([2, 3]) * period + rng.randrange(-CLOCK, CLOCK))
+                case.hold(1, 3 * period + rng.randrange(-CLOCK, CLOCK))
             case.idle(12)
             case.checks.append(expect_rx([good(f) for f in frames]))
 
@@ -464,13 +464,43 @@ def suite(exe, clocks, scale, quiet=False):
     return out
 
 
+def third_bit(exe, clocks):
+    """The next frame starts in the third pause bit: how far off may that sender's clock be?"""
+    steps, cases = range(-8, 9), []                # quarters of a percent
+    for step in steps:
+        rng = random.Random(f"third {clocks}")
+        period = round(clocks * CLOCK * (1 + step / 400))
+        for _ in range(100):
+            case = Case(len(cases), step, clocks)
+            frames = [compare.random_frame(rng) for _ in range(3)]
+            case.hold(1, rng.randrange(period))
+            for frame in frames:
+                case.send(canref.c_encode(frame, 0), period=period)
+                case.hold(1, 2 * period)
+            case.idle(12)
+            case.checks.append(expect_rx([good(f) for f in frames]))
+            cases.append(case)
+    bad = {label for label, _ in run_cases(exe, cases)}
+    low = high = 0
+    while low - 1 in steps and low - 1 not in bad:
+        low -= 1
+    while high + 1 in steps and high + 1 not in bad:
+        high += 1
+    print(f"  start in the third pause bit: all frames right from {low / 4:+.2f} % to {high / 4:+.2f} % (tried -2 to +2)")
+    return 0 not in bad and low <= -2 and high >= 2
+
+
 def main():
     total = failed = 0
     for clocks, scale in ((16, 3), (12, 1), (25, 1)):
         print(f"{clocks} clocks per bit")
-        for count, failures in suite(compile_tb(clocks), clocks, scale).values():
+        exe = compile_tb(clocks)
+        for count, failures in suite(exe, clocks, scale).values():
             total += count
             failed += len(failures)
+        if not third_bit(exe, clocks):
+            print("  FAILED: less than 0.5 % each way")
+            failed += 1
     print(f"adversarial: {total} cases, {failed} failed")
     if failed:
         sys.exit(1)

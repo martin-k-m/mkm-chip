@@ -41,8 +41,8 @@ module tb_adv;
     integer         fin, fout, got, ps, level, n;
     reg             prev_tx = 1;
 
-    function [63:0] now(input dummy);
-        now = $rtoi($realtime * 1000.0 + 0.5);
+    function real now(input dummy);             // ps. $time would be in ns, $rtoi has 32 bits
+        now = $realtime * 1000.0;
     endfunction
 
     // inputs of the node change on the falling edge only
@@ -56,13 +56,13 @@ module tb_adv;
 
     always @(posedge clk) begin
         if (va && ready && !rst) begin
-            $fdisplay(fout, "A %0d", now(0));
+            $fdisplay(fout, "A %0.0f", now(0));
             head = (head + 1) % 256;
         end
-        if (done) $fdisplay(fout, "T %0d %b", now(0), acked);
-        if (ok)   $fdisplay(fout, "V %0d %h %b %b %h %h", now(0), rid, rext, rrtr, rdlc, rdata);
-        if (err)  $fdisplay(fout, "E %0d %0d", now(0), code);
-        if (tx !== prev_tx) $fdisplay(fout, "K %0d %b", now(0), tx);
+        if (done) $fdisplay(fout, "T %0.0f %b", now(0), acked);
+        if (ok)   $fdisplay(fout, "V %0.0f %h %b %b %h %h", now(0), rid, rext, rrtr, rdlc, rdata);
+        if (err)  $fdisplay(fout, "E %0.0f %0d", now(0), code);
+        if (tx !== prev_tx) $fdisplay(fout, "K %0.0f %b", now(0), tx);
         prev_tx = tx;
     end
 
@@ -81,7 +81,7 @@ module tb_adv;
         repeat (4) @(negedge clk);
         while ($fscanf(fin, " %c", op) == 1) begin
             case (op)
-                "M": begin got = $fscanf(fin, "%d", n); $fdisplay(fout, "M %0d %0d", n, now(0)); end
+                "M": begin got = $fscanf(fin, "%d", n); $fdisplay(fout, "M %0d %0.0f", n, now(0)); end
                 "L": begin got = $fscanf(fin, "%d %d", ps, level); line = level; #(ps / 1000.0); end
                 "R": begin got = $fscanf(fin, "%d", level); rst = level; end
                 "F": head = tail;
