@@ -1,6 +1,6 @@
 # mkm-chip
 
-A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. It also has an asynchronous FIFO that carries bytes from a fast system clock to the transmitter's clock, and a check of that FIFO's safety properties with a formal solver. Written to learn digital design and to be able to explain every line.
+A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register generator in Verilog and SystemVerilog, checked by testbenches that must catch planted bugs. Written to learn digital design and to be able to explain every line.
 
 **Everything here ran in simulation (Icarus Verilog), in yosys and in a formal solver (z3). Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
 
