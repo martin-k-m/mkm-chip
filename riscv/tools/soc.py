@@ -117,14 +117,14 @@ def tool(name):
     return Path(path)
 
 
-def synth(name, top="soc"):
+def synth(name, top="soc", yosys=None):
     """Map one variant to iCE40 cells. Returns the cell counts. The top module is
     soc, core_pins (the core between registers) or rv32_core itself."""
     base = OUT / f"{top}-{tag(name)}"
     chparam = " ".join(f"-chparam {p} {v}" for p, v in zip(PARAMETERS, VARIANTS[name]))
     files = " ".join(str(f.relative_to(rv.ROOT.parent)) for f in [*rv.RTL, *SERIAL, SOC, rv.ROOT / "fpga/core_pins.v"])
     rel = base.relative_to(rv.ROOT.parent)
-    rv.run([tool("yowasp-yosys"), "-q", "-p",
+    rv.run([yosys or tool("yowasp-yosys"), "-q", "-p",
             f"read_verilog -defer -sv {files}; hierarchy -check -top {top} {chparam} "
             + "-chparam PROGRAM \"riscv/build/soc/hello.hex\"" * (top == "soc") +
             f"; synth_ice40 -device u -top {top} -json {rel}.json; check -assert; "
