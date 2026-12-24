@@ -10,6 +10,12 @@
 //                 edge after our sample point  -> the sender is early, step forward
 // Bit stuffing makes sure that a falling edge comes at least every 10 bits.
 //
+// Two rules of CAN 2.0 keep noise from moving the counter far:
+//   one synchronization per bit: after one, no other until the next sample point
+//   resync only after a recessive sample point
+// One exception for the hard sync: if the bus did not stay dominant for HOLD clocks, it
+// was a spike, and the next falling edge may still be the start bit.
+//
 // `cur` is the phase of this clock after the correction. `bit_start` and `sample` are
 // high for one clock per bit. The two flip-flops on rx delay every edge and every
 // sample by the same 2 clocks, so they do not move the sample point inside the bit.
@@ -31,14 +37,20 @@ module can_bit_timing #(
     localparam [W-1:0] SJW    = CLKS_PER_BIT / 8;
     localparam [W-1:0] LAST   = CLKS_PER_BIT - 1;
 
+    localparam [W-1:0] HOLD   = (CLKS_PER_BIT / 8 > 1) ? CLKS_PER_BIT / 8 : 2;
+
     reg         sync0, sync1, prev;
+    reg         synced;      // there was a synchronization after the last sample point
+    reg         last;        // the bus at the last sample point
+    reg [W-1:0] held;        // dominant clocks since a hard sync, stops at HOLD
     reg [W-1:0] phase;
     reg [W-1:0] cur;
 
     wire falling = prev & ~sync1 & sync_en;
-    wire hard    = falling & hard_en;
-    wire late    = falling & ~hard_en & (phase <= SAMPLE);
-    wire early   = falling & ~hard_en & (phase > SAMPLE);
+    wire may     = ~synced & last;
+    wire hard    = (held != HOLD) & falling & hard_en;
+    wire late    = falling & may & ~hard_en & (phase <= SAMPLE);
+    wire early   = falling & may & ~hard_en & (phase > SAMPLE);
     wire wrap    = early & (phase > LAST - SJW);   // close enough: the next bit starts now
 
     always @* begin
@@ -62,11 +74,26 @@ module can_bit_timing #(
             sync1 <= 1'b1;
             prev  <= 1'b1;
             phase <= {W{1'b0}};
+            synced <= 1'b0;
+            last   <= 1'b1;
+            held   <= {W{1'b0}};
         end else begin
             sync0 <= rx;
             sync1 <= sync0;
             prev  <= sync1;
             phase <= (cur == LAST) ? {W{1'b0}} : cur + 1'b1;
+            if (sample) begin
+                synced <= 1'b0;
+                last   <= sync1;
+                held   <= {W{1'b0}};
+            end else begin
+                if (hard | late | early)
+                    synced <= 1'b1;
+                if (hard)
+                    held <= {{W-1{1'b0}}, 1'b1};
+                else if (held != {W{1'b0}} && held != HOLD)
+                    held <= sync1 ? {W{1'b0}} : held + 1'b1;
+            end
         end
     end
 endmodule
