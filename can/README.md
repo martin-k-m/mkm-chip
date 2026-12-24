@@ -1,10 +1,10 @@
-# can: a CAN 2.0 frame transmitter and receiver
+# can: a CAN 2.0 frame transmitter and receiver with arbitration
 
-A node for the CAN bus in Verilog. It sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. It is the first step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
+Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. **It is not a CAN controller:** error frames and error counters are missing, so do not put it on a bus with other nodes. It is a step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
 
 **It ran in simulation (Icarus Verilog) and in yosys. It was not put on an FPGA or a chip, and it never saw a real CAN bus or a real CAN controller.** Built with Claude Code (Opus 5.6) as a coding assistant.
 
-Most of the work is the checking. Every bit is compared with a second implementation: the C encoder and decoder of [mkm-can](https://github.com/martin-k-m/mkm-can), written earlier for another project. CI fetches it at a pinned commit and does not change it.
+Most of the work is the checking. Every bit is compared with a second implementation: the C encoder and decoder of [mkm-can](https://github.com/martin-k-m/mkm-can), written earlier for another project. Its bus simulator says who wins arbitration. CI fetches it at a pinned commit and does not change it.
 
 ## Results
 
@@ -16,17 +16,20 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | Verilog receives | 16,713 bit strings: 7,613 damaged on purpose, 1,200 with dominant bits soon after the frame. Result, bit position and ACK pulse are as expected for all | `make compare` |
 | of these, judged by mkm-can's strict decoder | 12,059: it says 7,134 good, 2,276 CRC, 2,306 stuff and 343 form errors. The Verilog says the same | `make compare` |
 | Two Verilog nodes on one bus, clocks 0.4 % apart | 1,400 frames received and acknowledged | `make compare` |
-| A request to send while another node starts a frame | 700 rounds. In 485 the node received and acknowledged that frame first and then sent its own. In 215 it was first | `make compare` |
+| Two or three nodes ask to send within 40 bits, clocks and delays up to the limits below | 5,200 rounds, 4,018 of them with two or three nodes in the first arbitration. Winner, order, contents and every bit on the bus are as mkm-can's bus simulator says. 8,428 times a node lost, and each time it received the winner's frame and then sent its own | `make bus` |
+| of these, start bit taken over from a faster node | 709 times | `make bus` |
+| Start bits played by the testbench around a request, also in the third pause bit | 700 rounds, winner as mkm-can says | `make compare` |
+| The sender reads one of its own bits wrong, each bit of 12 frames | 959 rounds. It stops at that bit, or takes it for lost arbitration where CAN says so | `make bus` |
 | Good frames get through while two bit rates differ by (400 frames per step of 0.25 %, no delay) | 16 and 25 clocks per bit: -1.50 % to +2.25 %. 12 clocks: -1.00 % to +1.75 %. **This is not an oscillator tolerance**, see below | `make tolerance` |
-| Three Verilog nodes, each with its own clock and delay, some bits read wrong by one node only | 1,500 frames, 1,474 receivers with a wrong bit. Every node reports what it must | `make bus` |
+| One sender and two receivers, own clocks and delays, some bits read wrong by one node only | 1,500 frames, 1,522 receivers with a wrong bit. Every node reports what it must | `make bus` |
 | Short spikes inside a frame, away from the sample point | 500 frames, nothing lost | `make bus` |
-| Planted bugs | 37 of 38 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
-| Size of the node, yosys iCE40 estimate | 627 LUT4 and 298 flip-flops, no latches | `make synth` |
-| of that, each part mapped alone | sender 196 LUT4 and 138 flip-flops, receiver 397 and 147, bit timing 41 and 13 | `make synth` |
+| Planted bugs | 51 of 52 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
+| Size of the node, yosys iCE40 estimate | 724 LUT4 and 302 flip-flops, no latches | `make synth` |
+| each part mapped alone | protocol 440 LUT4 and 152 flip-flops, serializer 151 and 28, bit timing 129 and 22 | `make synth` |
 
 The size is a mapping estimate. There was no place and route and no timing analysis.
 
-**Why an outside reference.** 22 of the 37 caught bugs pass when the node only talks to a copy of itself. A wrong CRC polynomial is one of them: both sides are wrong in the same way and agree.
+**Why an outside reference.** 36 of the 51 caught bugs pass when the node only talks to a copy of itself. A wrong CRC polynomial is one of them: both sides are wrong in the same way and agree.
 
 **What mkm-can does not check.** It gives a verdict for one frame, and for a stuff error also the bit. These things rest only on `follow()`, a small decoder in Python written for this folder: the bit where a CRC error, a form error or a good frame is reported, the ACK pulse, and when the next frame may start. `follow()` can share a wrong idea with the Verilog.
 
@@ -49,9 +52,9 @@ The planted bugs also showed three cases that no test covered: a start bit in th
 | `rtl/can_node.v` | all together, with the buffer for one frame to send and two pins for a transceiver |
 | `tb/tb_can.v` | plays vectors from a file and logs what happens. It judges nothing |
 | `tb/tb_bus.v`, `tools/bus.py` | three nodes on one bus, each with its own clock, delay and wrong bits |
-| `tools/canref.py` | mkm-can through ctypes, and `follow()`, a small decoder in Python |
+| `tools/canref.py` | mkm-can's encoder, decoder and bus simulator through ctypes, and `follow()`, a small decoder in Python |
 | `tools/compare.py` | makes the vectors and compares |
-| `tools/mutants.py` | plants 38 bugs, one at a time |
+| `tools/mutants.py` | plants 52 bugs, one at a time |
 
 **Synchronization.** A CAN frame carries no clock. The receiver counts clocks inside each bit and reads the line once per bit, in these tests at three quarters. A sender's clock is always a little different, so the counter is corrected at each falling edge, because a bit starts there:
 
@@ -73,7 +76,25 @@ Bit stuffing makes this work. After five equal bits the sender adds the opposite
 | 24 (500 kbit/s from 12 MHz) | 1 | 1 + 13 + 5 + 5 | 4 | 4.5 clocks | 0.81 % |
 | 96 (125 kbit/s from 12 MHz) | 4 | 1 + 13 + 5 + 5 | 4 | 24 clocks | 0.81 % |
 
-`make tolerance` runs all three with that delay and with the clocks as far apart as the formula allows. No frame is lost. The first losses come at 1.75 % between two nodes. The test sends good frames only, so it does not check the first condition, which is about error flags.
+`make tolerance` runs all three with that delay and with the clocks as far apart as the formula allows. No frame is lost. The first losses come at 1.75 % between two nodes. The test sends good frames only. There are no error flags yet, so nothing after an error is covered.
+
+**Arbitration.** A dominant bit wins over a recessive one. Every node that sends compares the bus with its own bit at each sample. If it sent recessive and reads dominant while the id is on the bus, a frame with a lower id is there too. The node then sends nothing more. It is a receiver from this same bit on, because its state machine and its CRC have followed the bus all the time. Its own frame stays in the buffer and goes out after the next pause. `make demo` shows it:
+
+```
+node 0 wants to send id 0x2c5, node 1 wants to send id 0x2c1
+
+node 0 TX ▁▁▁▁▁▁▁▁▔▔▔▔▁▁▁▁▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▁▁▁▁▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+node 1 TX ▁▁▁▁▁▁▁▁▔▔▔▔▁▁▁▁▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▔▔▔▔▁▁▁▁▔▔▔▔▁▁▁▁▁▁▁▁▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▁▁▁▁▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▔
+bus       ▁▁▁▁▁▁▁▁▔▔▔▔▁▁▁▁▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▔▔▔▔▁▁▁▁▔▔▔▔▁▁▁▁▁▁▁▁▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▁▁▁▁▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▁▁▁▁▁▁▁▁▔
+                                              ^ bit 9: node 0 sends recessive, reads dominant and stops
+```
+
+Four rules around it:
+
+- After the id every difference is a bit error, and the sender stops. Sent dominant and read recessive is always an error, also for an ACK.
+- A recessive stuff bit in the id that is read dominant is a stuff error, not lost arbitration.
+- If a frame waits and another node's start bit is read first, the node takes it as its own and sends the first id bit next. The same holds in the third pause bit.
+- A node also syncs while it sends. It ignores only a late edge while it sends dominant itself, because that is usually its own edge coming back.
 
 **Stuff bits.** They cover everything from the start bit to the last CRC bit. A stuff bit counts as the first bit of the next run. If the last CRC bit ends a run of five, one more stuff bit follows. The CRC does not include stuff bits.
 
@@ -112,9 +133,10 @@ Needs `make`, `gcc`, `git`, `python3`, `iverilog` and `yosys`.
 ```sh
 make deps       # fetch mkm-can at the pinned commit
 make compare    # both directions and two nodes
-make bus        # three nodes, own clocks and delays
+make bus        # three nodes, own clocks and delays, arbitration
+make demo       # two nodes start together and one goes quiet
 make tolerance  # how far may the bit rates differ?
-make mutants    # 38 planted bugs
+make mutants    # 52 planted bugs
 make synth      # yosys cell counts
 make adversarial  # the attacks, then the planted bugs they must catch
 make formal     # two properties and their planted bugs; needs z3
@@ -122,12 +144,13 @@ make formal     # two properties and their planted bugs; needs z3
 
 ## Not done
 
-For the next milestone the sender must also change in three ways. It must keep syncing to the bus while it sends, at least during arbitration. It must join when another node starts in the third pause bit. It must keep the header and the data, because today they are shifted out and gone when a retry needs them.
-
-- **No arbitration.** Two nodes must not start at the same time. The sender does not compare the bus with what it sends, so it has no bit errors either. This is the next milestone.
-- No error frames, overload frames, error counters, error passive or bus-off. After an error the receiver only reports it and waits for the delimiter and the pause.
-- No automatic retry. `tx_acked` tells whether somebody acknowledged.
-- No registers, buffers, filters or interrupts, and no connection to the RISC-V core. A received frame stays on the outputs until the next start bit.
+- **No error frames, overload frames, error counters, error passive or bus-off.** After an error a node goes quiet and reports it. The other nodes are not told. A sender drops the frame (`tx_err`).
+- No retry after an error or a missing ACK, only after lost arbitration. `tx_acked` tells whether somebody acknowledged.
+- Two different frames with the same id at the same time are not tested. CAN forbids them.
+- mkm-can's simulator has no pause between frames. The test expects 3 recessive bits there, or 2 as seen by a slower node that reads a faster node's start bit in its third pause bit (43 times).
+- mkm-can's simulator lets all nodes start at the same bit. Which node was early enough to take part comes from the times in the testbench. At the limit, where it depends on the phase of a clock, both answers are accepted. That was so in a few rounds only, and `make bus` prints how many.
+- On an iCE40 all flip-flops start at 0, so the tx pin would be dominant from power-up to the first clock with reset. A board needs an answer to that.
+- No registers, receive buffer, filters or interrupts, and no connection to the RISC-V core. A received frame stays on the outputs until the next start bit.
 - The delay in the tests is one number for each node and direction. No model of a real cable, of transceivers or of metastability.
 - No CAN FD.
 - The two implementations are separate code, but they have the same author and the same kind of AI assistant. A shared wrong idea about CAN would not show. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller.
