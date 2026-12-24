@@ -34,7 +34,7 @@ The exact bits are at the top of [`can_regs.v`](../can/rtl/can_regs.v).
 
 **Sending.** The four words are a mailbox in front of the buffer that the node has already. So two frames can wait, and they leave in the order they were written. The node repeats a frame until it is out, also after a bus-off.
 
-**Receiving.** 16 frames wait in block RAM. If a 17th comes, it is lost, the others stay, and a status bit says so. The ISO-TP block size is 16 too: the sender stops after 16 frames and waits for permission. So a slow program cannot lose a frame of a message.
+**Receiving.** 16 frames wait in block RAM. If a 17th comes, it is lost, the others stay, and a status bit says so. The ISO-TP block size is 16 too: the sender stops after 16 frames and waits for permission. With only these two computers on the wire, and a program that empties the buffer before it gives the next permission, no frame of a message is lost. That is no guarantee on a bus with more nodes: there are no filters, so frames of others take places too, and a program that polls too late can lose one.
 
 **Bus-off.** The node never comes back by itself. The program asks for it with `COMMAND` 8. That is what CAN wants, because a broken node should not return without somebody deciding it.
 
@@ -62,17 +62,20 @@ Written here: the driver [`chipcan.c`](sw/can/chipcan.c), the program [`two.c`](
 
 ## Results
 
-From CI runs of 24 Dec 2026, simulated with Icarus Verilog. Both computers run the same program. One is told over its serial port to ask. It sends a message, the other one inverts every bit and sends it back, and the first one compares.
+From CI runs of 24 Dec 2026, and for `make two-errors` from a run by hand on the same day, after the program learned to give up. Simulated with Icarus Verilog. Both computers run the same program. One is told over its serial port to ask. It sends a message, the other one inverts every bit and sends it back, and the first one compares.
 
 | What | Result | Command |
 |---|---|---|
 | Messages of 5, 100, 600 and 4,095 bytes there and back, 100 bytes with pauses of 2 ms, and 100 bytes with B asking | all right at the first try, 1,528 frames. mkm-can's C decoder read each one from the wire, and Python put the messages together again | `make two` |
 | 4,095 bytes there and back | 1,246 frames in 308 ms of simulated time. Never more than 1 of the 16 places in the receive buffer was in use | `make two` |
-| 600 bytes, about 1 bit in 2,000 read wrong by A, B or both, 4 runs | 41 frames broken off, all messages arrive at the first try | `make two-errors` |
-| the same, 1 bit in 700, 6 runs | 208 frames broken off. 5 messages at the first try, 1 at the second | `make two-errors` |
-| the same, 1 bit in 250 for the first 60 ms, 4 runs | bus-off once in each run. All come back and the message arrives, at the first or the second try | `make two-errors` |
+| 600 bytes, about 1 bit in 2,000 read wrong by A, B or both, 4 runs | 43 frames broken off. 3 messages at the first try, 1 at the second | `make two-errors` |
+| the same, 1 bit in 700, 6 runs | 185 frames broken off, all messages arrive at the first try | `make two-errors` |
+| the same, 1 bit in 250 for the first 60 ms, 4 runs | bus-off once in each run. All come back and the message arrives, at the second or third try | `make two-errors` |
 | The wire of A is cut in the middle of a message until A is bus-off | the driver asks for the way back, the frame is still there, and the same message goes on. 2 of 2 | `make two-errors` |
 | The last bit of one frame is wrong for the sender only, so the receiver gets it twice | ISO-TP gives the message up, the program sends it again, the second try is good | `make two-errors` |
+| B is not there, or goes away in the middle of a message | A tries 8 times, prints `FAIL` and lights the red LED. Before, it hung without a word | `make two-errors` |
+| B comes 60 ms late | the third try is good | `make two-errors` |
+| A goes away during the answer, comes back and asks again | B says that it gave up, and answers the next question at the first try | `make two-errors` |
 | Planted bugs in `soc_can.v` and in the driver | 15 of 15 caught | `make two-bugs` |
 | The iCE40 netlist of both computers, 100 bytes there and back | as expected, all 32 frames decoded from the wire | `make two-gates` |
 | The registers alone, against a bare `can_node` | 782 checks, and 24 of 24 planted bugs caught | `make regs` in `../can` |
@@ -105,7 +108,9 @@ yosys 0.72 stops with a failed assertion when it takes the error code of `can_bs
 - Two computers. Arbitration between them happens only by chance. `../can` tests it with three nodes.
 - The receive buffer was filled to the last place only in the test of the registers, with 4 places, not 16. In the two computers one place was enough.
 - The program polls. There are no interrupts, and no filters: software sees every frame.
-- ISO-TP repeats nothing. `two.c` sends the whole message again if no good answer comes within 20 ms of silence, 8 times at most.
+- The core runs with `LOAD_USE = 2`. The formal checks of [README.md](README.md) run only with 1. The variant with 2 was only simulated: the official tests, the trap tests, 200 random programs against Spike, and everything on this page.
+- **Only one computer may ask at a time.** One that asks does not answer, so if both ask, both can fail. `two.c` does not notice that, and it was not tested.
+- ISO-TP repeats nothing. `two.c` does: 8 tries in all, then it prints `FAIL` and lights the red LED. A try ends when no frame moved for 20 ms, or after 50 ms and a quarter of a millisecond per byte. The hardware repeats a frame for ever if nobody acknowledges it, so `two.c` then resets the node to get rid of it. That also clears the error counters. A node that is bus-off is not reset, because that would cut its wait short.
 - A sender's "done" means that the last frame was given to the hardware. Only the answer proves that it arrived.
 - A jump into the constants or the big RAM does not trap, it lands in the program again. A load from the program area gives constants.
 - The driver, the registers, the testbench and the Python checks have one author and one AI assistant. The wire is read by mkm-can's decoder, which is older but from the same author. No controller by somebody else was on this wire.
