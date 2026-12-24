@@ -155,6 +155,12 @@ def play(sim, letters, tries=None, asker=0, limit=1000, wire=None, map_test=Fals
     seen = {k: int(v) for k, v in re.findall(r"(\S+)=(\d+)", (re.search(r"^SEEN.*", log, re.M) or [""])[0])}
     bad = re.findall(r"^(?:BAD|TIMEOUT).*", log, re.M)
     said = [re.findall(rf"^{who} (.*)", log, re.M) for who in "AB"]
+    lit = re.search(r"^LEDS A green=(.) red=(.) B green=(.) red=(.)", log, re.M).groups()
+    want = ["0"] * 4
+    if letters:
+        want[2 * asker] = "1"                      # the green LED of the one that asked
+    if list(lit) != want:
+        bad.append(f"the LEDs are {' '.join(lit)}, not {' '.join(want)}")
     if map_test:
         if said != [["MCNT"], ["MCNT"]]:
             bad.append(f"the computers said {said}")
