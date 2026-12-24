@@ -17,7 +17,7 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | of these, judged by mkm-can's strict decoder | 12,059: it says 7,134 good, 2,276 CRC, 2,306 stuff and 343 form errors. The Verilog says the same | `make compare` |
 | Two Verilog nodes on one bus, clocks 0.4 % apart | 1,400 frames received and acknowledged | `make compare` |
 | Two or three nodes ask to send within 40 bits, clocks and delays up to the limits below | 5,200 rounds, 4,018 of them with two or three nodes in the first arbitration. Winner, order, contents and every bit on the bus are as mkm-can's bus simulator says. 8,428 times a node lost, and each time it received the winner's frame and then sent its own | `make bus` |
-| of these, start bit taken over from a faster node | 709 times | `make bus` |
+| of these, a late request that joined a start bit already on the bus | 709 times | `make bus` |
 | Start bits played by the testbench around a request, also in the third pause bit | 700 rounds, winner as mkm-can says | `make compare` |
 | The sender reads one of its own bits wrong, each bit of 12 frames | 959 rounds. It stops at that bit, or takes it for lost arbitration where CAN says so | `make bus` |
 | Good frames get through while two bit rates differ by (400 frames per step of 0.25 %, no delay) | 16 and 25 clocks per bit: -1.50 % to +2.25 %. 12 clocks: -1.00 % to +1.75 %. **This is not an oscillator tolerance**, see below | `make tolerance` |
@@ -108,7 +108,7 @@ Four rules around it:
 
 `tb/tb_adv.v` drives the bus clock by clock. `make adversarial` runs glitches, spikes on the idle bus, start bits at every half clock, clock drift, cut frames, a stuck dominant line, random levels, reset at every bit, and requests back to back and during reception. Where the bus carries whole bits, `follow()` says what must be received.
 
-`make formal` proves two things with yosys and z3, by bounded search and induction: the sender never puts six equal bits in the stuffed region, and inside a frame two sample points are one bit +- SJW apart, whatever the line does. The second one failed before the rules above were added. It assumes `hard_en` is low. Nothing is proven about the receiver or the whole node.
+`make formal` proves two things with yosys and z3, by bounded search and induction: the sender never puts six equal bits in the stuffed region, and inside a frame two sample points are one bit +- SJW apart, whatever the line does. The second one failed before the rules above were added. It assumes `hard_en` is low, a prescaler of 1, and one fixed set of segments and SJW for each of 12, 16 and 25 clocks per bit, so the 96 clock timing with prescaler 4 is not covered. Nothing is proven about the receiver or the whole node.
 
 **Limits found.** At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit they are smaller on the fast side: -0.75 % to +2.00 % at 16 clocks per bit, -0.75 % to +1.75 % at 12, -1.25 % to +2.00 % at 25 (`make adversarial`, 100 runs of 3 frames per step).
 
