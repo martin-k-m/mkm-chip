@@ -1,0 +1,10 @@
+# For soc_can.v on an iCEBreaker v1.0. As in icebreaker.pcf, and two pins of the connector
+# PMOD 1A for a CAN transceiver with 3.3 V logic. Never wired up.
+set_io clk     35
+set_io uart_rx 6
+set_io uart_tx 9
+set_io btn_n   10
+set_io ledr_n  11
+set_io ledg_n  37
+set_io can_tx  4
+set_io can_rx  2
