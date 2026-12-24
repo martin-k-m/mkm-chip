@@ -98,7 +98,7 @@ TRAP_MUTANTS = [
     ("trap goes to mepc", CORE, "trap ? mtvec", "trap ? mepc"),
     ("misaligned jump does not trap", CORE, "bad_target   = jump && target[1]", "bad_target   = 1'b0"),
     ("branch traps although it is not taken", CORE, "bad_target   = jump &&", "bad_target   = (jump || ex_branch) &&"),
-    ("unknown CSR reads 0 and does not trap", CSR, "rdata = 32'd0; known = 1'b0;", "rdata = 32'd0;"),
+    ("unknown CSR reads 0 and does not trap", CSR, "known = event_counter;", ""),
     ("write to a read-only CSR does not trap", CSR, "(!known || (write_req && addr[11:10] == 2'b11))", "!known"),
     ("64-bit store is not illegal", DEC, "illegal = (f3 > 3'b010);", "illegal = (f3 > 3'b011);"),
     ("CSRRC sets the bits", CSR, "(rdata & ~operand)", "(rdata | operand)"),
