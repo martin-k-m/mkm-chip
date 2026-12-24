@@ -60,12 +60,12 @@ A trap never has to cancel a load or a store. All traps are found in EX, and dat
 | Official riscv-tests, `rv32ui-p` | 43 of 43, without waits and with 40 % random waits, for all five variants below | `make tests` |
 | 1,000 random programs against Spike, and 200 for each other variant | all match, once with block RAM timing and once with random waits (3.0 clocks per instruction) | `make random N=1000` |
 | Clock counts of the same programs, block RAM timing | every clock matches the Python model of pipeline and predictor | `make random N=1000` |
-| Source of the small computer | 157 bytes over the serial line, all as expected: greeting, echo, a broken byte, a lost byte, the reset button | `make soc` |
+| Source of the small computer | 158 bytes over the serial line, all as expected: greeting, echo, a break, a broken byte with a good one right behind it, a lost byte, the reset button | `make soc` |
 | Bad addresses on the small computer: 8 loads, stores and jumps | each traps with the right cause, nothing is sent, the received byte is still there | `make soc` |
 | A trap in a program without a handler | the red LED, and the program does not start again | `make soc` |
 | A second reset in the middle of 100 random programs | all match Spike if the memory keeps its reset rule | `make reset` |
 | Planted bugs in `fpga/soc.v` | 7 of 7 caught | `make soc` |
-| The iCE40 netlist, same test | the same 157 bytes | `make soc-gates` |
+| The iCE40 netlist, same test | the same 158 bytes | `make soc-gates` |
 
 The testbench memory gives unknown values (x) in every clock without `rvalid`. With waits, it refuses requests and delays answers at random, in 10, 30 or 60 % of the cases.
 

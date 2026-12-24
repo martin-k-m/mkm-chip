@@ -6,7 +6,11 @@
 - **No baud rate generator.** Bit time is an integer number of clocks (`CLKS_PER_BIT`). A rate that is not an integer divisor of the clock (for example 115200 baud from a 100 MHz clock is 868.06 clocks) is rounded, which is 0.007 % error here but can be more at other clocks.
 - **No receive FIFO, no interrupt.** The receiver gives one byte as a one-clock pulse. A consumer that is not ready at that clock loses the byte. `uart_tx` takes one byte at a time; `uart_tx_fifo` puts a 16 byte FIFO in front of it.
 - **Receiver sampling is a single sample per bit** at the middle. No majority vote over three samples, so one noise spike at that clock flips a bit.
-- **A line stuck low** (a break, or a cable pulled out with a pull-down) produces one framing error. Then the receiver waits until the line is high again. It does arm itself at reset even if the line is low.
+- **A break** (the line is low for a whole frame or longer, or a cable is pulled out with a pull-down) produces one framing error and no byte. Then the receiver waits until the line is high again. It does arm itself at reset even if the line is low.
+- **A low stop bit is guesswork.** With no gap, a low stop bit and the start bit of the next frame look the same as a line that is held low. No receiver can tell them apart. This one goes by the data bits:
+  - Not all 0: it expects another frame. In back-to-back traffic only the bad frame is lost. The price: if the line really was held low from the middle of a byte and goes high again within the next frame, one junk byte comes out. If it stays low longer, there are two framing errors and no byte.
+  - All 0: it takes it for a break. The price: a real byte 0 with a low stop bit and no gap behind it also costs the frames after it, until the receiver finds a start bit again. In simulation that was about 7 of the next 34 frames, and some junk bytes.
+- **After a low stop bit with no gap there is no edge to measure from,** so clock errors add up over two frames. At 100 clocks per bit, in 50 random streams for each width, the next frame was read right for senders with 96 to 100 clocks. From 101 clocks on it was lost.
 - **The input synchronizer is two flip-flops.** Whether that is enough depends on the clock and the chip. Simulation cannot show it.
 - **Reset is synchronous and active high** and needs a clock. `ready` stays high during reset.
 - **`uart_tx` sends back-to-back frames 10 bit times plus one clock apart**, not exactly 10. The no-gap case is driven by the testbench itself.
