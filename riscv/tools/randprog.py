@@ -4,7 +4,8 @@ Few registers are used and the last ones written are read again soon, so
 almost every instruction depends on one just before it. Every program ends:
 branches go forward, except loops with a counter that nothing else touches.
 
-Fixed registers: x31 data pointer, x28 loop counter, x29 and x30 trap handler.
+Fixed registers: x31 data pointer, x28 loop counter, x29 and x30 trap handler,
+x27 where to go on after a jump to an address without memory.
 """
 import random
 
@@ -23,9 +24,12 @@ _start:
     la   x30, handler
     csrw mtvec, x30
     csrw mscratch, x0
+    csrw minstreth, x0
+    csrw minstret, x0
     la   x31, data
 """
-# The handler looks at the cause, then returns to the next instruction.
+# The handler looks at the cause, then returns to the next instruction. After an
+# instruction access fault there is none, so it goes to the address in x27.
 TAIL = """
 finish:
     la   x30, tohost
@@ -39,7 +43,13 @@ handler:
     csrr x29, mstatus
     csrr x30, mepc
     addi x30, x30, 4
-    csrw mepc, x30
+    csrr x29, mcause
+    addi x29, x29, -1
+    bnez x29, 1f
+    mv   x30, x27
+1:  csrw mepc, x30
+    la   x29, fromhost
+    sw   x0, 0(x29)
     mret
     .section .tohost, "aw", @progbits
     .globl tohost, fromhost
@@ -47,6 +57,40 @@ handler:
 tohost:   .dword 0
 fromhost: .dword 0
 """
+
+# Addresses of CSRs that this core does not have, and Spike as it is started here neither.
+NO_CSR = (0x7c0, 0xfff, 0xc00, 0xc02, 0xc80, 0x100, 0x180, 0x302, 0x306, 0x7b0, 0xb01, 0xb20, 0xb81, 0xba0, 0x723)
+
+
+def nowhere(r):
+    """An address without memory, here and on Spike (which has devices below 0x20000000)."""
+    return r.choice((0x7fffffc0, 0x80020000, 0xffffff00, r.randrange(0x20000000, 0x7fffff00, 4),
+                     r.randrange(0x80020000, 0xffffff00, 4)))
+
+
+def illegal(r, fields):
+    """A word that is no RV32I, Zicsr or Zifencei instruction. fields: random rd, rs1, rs2."""
+    f3, f7 = r.getrandbits(3), r.getrandbits(7)
+    return r.choice((
+        lambda: r.choice((0, 0xffffffff)),
+        lambda: r.choice([w for w in (r.getrandbits(16) for _ in range(20)) if w & 3 != 3]),    # compressed
+        lambda: r.getrandbits(25) << 7 | r.choice([n for n in range(3, 128, 4) if n not in OPCODES]),
+        lambda: 0x67 | r.randint(1, 7) << 12 | r.getrandbits(12) << 20 | fields,                # JALR
+        lambda: 0x63 | r.choice((2, 3)) << 12 | f7 << 25 | fields,                              # branch
+        lambda: 0x03 | r.choice((3, 6, 7)) << 12 | f7 << 25 | fields,                           # load
+        lambda: 0x23 | r.randint(3, 7) << 12 | f7 << 25 | fields,                               # store
+        lambda: 0x13 | 1 << 12 | r.randint(1, 127) << 25 | fields,                              # SLLI
+        lambda: 0x13 | 5 << 12 | r.choice([n for n in range(128) if n not in (0, 32)]) << 25 | fields,
+        lambda: 0x33 | f3 << 12 | r.choice([n for n in range(128) if n not in (0, 32)]) << 25 | fields,
+        lambda: 0x40000033 | r.choice((1, 2, 3, 4, 6, 7)) << 12 | fields,
+        lambda: 0x0f | r.randint(2, 7) << 12 | f7 << 25 | fields,                               # FENCE
+        lambda: 0x73 | 4 << 12 | f7 << 25 | fields,                                             # SYSTEM
+        lambda: r.choice((0x10200073, 0x00200073, 0x7b200073, 0x12000073)),                     # SRET, URET, DRET, SFENCE.VMA
+        lambda: r.choice((0x00000073, 0x00100073, 0x30200073, 0x10500073)) | r.randint(1, 31) << r.choice((7, 15)),
+    ))()
+
+
+OPCODES = {0x37, 0x17, 0x6f, 0x67, 0x63, 0x03, 0x23, 0x13, 0x33, 0x0f, 0x73}
 
 
 class Program:
@@ -200,9 +244,17 @@ class Program:
 
     def csr(self):
         r, pick = self.rng, self.rng.random()
-        if pick < 0.6:
+        if pick < 0.4:
             a = self.rs()
             self.emit(f"{r.choice(('csrrw', 'csrrs', 'csrrc'))} {self.rd()}, mscratch, {a}")
+        elif pick < 0.5:                          # minstret, minstreth: also counts, so Spike must agree
+            a = self.rs()
+            self.emit(f"{r.choice(('csrrw', 'csrrs', 'csrrc'))} {self.rd()}, {r.choice(('0xb02', '0xb82'))}, {a}")
+        elif pick < 0.65:                         # those, or one that reads 0
+            n = r.randint(3, 31)
+            self.emit(f"csrr {self.rd()}, {r.choice((0xb02, 0xb02, 0xb82, 0x310, 0xb00 + n, 0xb80 + n, 0x320 + n)):#x}")
+        elif pick < 0.7:                          # mcycle: Spike has no clock, so do not look at it
+            self.emit(f"csrw {r.choice(('0xb00', '0xb80'))}, {self.rs()}")
         elif pick < 0.8:
             self.emit(f"{r.choice(('csrrwi', 'csrrsi', 'csrrci'))} {self.rd()}, mscratch, {r.randrange(32)}")
         elif pick < 0.9:
@@ -214,28 +266,37 @@ class Program:
     def trap(self):
         """Something that traps, often with a dependent instruction behind it."""
         r = self.rng
-        kind = r.randrange(6)
+        kind = r.choice((0, 1, 1, 1, 2, 3, 4, 5, 6, 7))
         rd = self.rd()
         fields = r.getrandbits(5) << 7 | r.getrandbits(5) << 15 | r.getrandbits(5) << 20
         if kind == 0:
             self.emit(r.choice(("ecall", "ebreak")))
         elif kind == 1:                           # not RV32I
-            word = r.choice((
-                0, 0xffffffff,
-                0x02000033 | r.getrandbits(3) << 12 | fields,       # multiply, divide
-                0x40004033 | fields, 0x00002063 | fields,           # bad funct7, bad branch
-                0x00003003 | fields, 0x00006003 | fields,           # 64-bit loads
-                0x00003023 | fields, 0x02001013 | fields,           # 64-bit store, shift by 32
-                0x0000000b | fields, 0x00004073 | fields))          # custom opcode, bad SYSTEM
-            self.emit(f".word {word:#x}")
+            self.emit(f".word {illegal(r, fields):#x}")
         elif kind == 2:                           # CSR that does not exist or is read-only
-            self.emit(f"{r.choice((f'csrr {rd}, 0x7c0', f'csrw mhartid, {self.rs()}', f'csrrsi {rd}, mhartid, 1'))}")
+            self.emit(f"{r.choice((f'csrr {rd}, {r.choice(NO_CSR):#x}', f'csrw {r.choice(NO_CSR):#x}, {self.rs()}', f'csrw mhartid, {self.rs()}', f'csrrsi {rd}, mhartid, 1'))}")
         elif kind == 3:
             op, off = r.choice((("lh", 1), ("lhu", 3), ("lw", 1), ("lw", 2), ("lw", 3)))
             self.emit(f"{op} {rd}, {4 * r.randrange(-64, 64) + off}(x31)")
         elif kind == 4:
             op, off = r.choice((("sh", 1), ("sh", 3), ("sw", 1), ("sw", 2), ("sw", 3)))
             self.emit(f"{op} {self.rs()}, {4 * r.randrange(-64, 64) + off}(x31)")
+        elif kind == 6:                           # a load or store where no memory is
+            a = r.choice(POOL)
+            self.emit(f"li x{a}, {nowhere(r):#x}")
+            for _ in range(r.choice((0, 0, 1))):
+                self.emit("addi x0, x0, 0")
+            if r.random() < 0.5:
+                self.emit(f"{r.choice(('lb', 'lbu', 'lh', 'lhu', 'lw'))} {rd}, {4 * r.randrange(8)}(x{a})")
+            else:
+                self.emit(f"{r.choice(('sb', 'sh', 'sw'))} {self.rs()}, {4 * r.randrange(8)}(x{a})")
+        elif kind == 7:                           # a jump to where no memory is
+            end, a = self.label(), r.choice(POOL)
+            self.emit(f"la x27, {end}")
+            self.emit(f"li x{a}, {nowhere(r):#x}")
+            self.emit(f"jalr {rd}, {4 * r.randrange(8)}(x{a})")
+            self.alu()
+            self.lines.append(f"{end}:")
         else:                                     # jump to an address that is not a multiple of 4
             end = self.label()
             how = r.randrange(3)
