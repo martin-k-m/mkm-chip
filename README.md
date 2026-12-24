@@ -98,7 +98,7 @@ One run on 22 Dec 2026, Icarus Verilog 12.0 and yosys 0.52 on Ubuntu under WSL2.
 | Binary pointers instead of Gray | passes with zero delay, fails with wire delay | `make fifo-mutation` |
 | FIFO of 16 x 8 bits, yosys estimate | 389 generic cells, 168 flip-flops (128 are the memory). iCE40 mapping: 168 flip-flops and 158 LUT4 (135 LUT4 in CI) | `make fifo-synth` |
 
-LUT counts depend on the yosys version. The same is true of `make synth` above: with yosys 0.33, CI prints 198 generic cells and 59 LUT4 for the receiver. No place and route and no timing analysis were run.
+LUT counts depend on the yosys version. The same is true of `make synth` above: with yosys 0.33, CI prints 242 generic cells, 35 LUT4 for the transmitter and 69 for the receiver. No place and route and no timing analysis were run.
 
 See [EXPLAIN.md](EXPLAIN.md#the-async-fifo) for how it works.
 

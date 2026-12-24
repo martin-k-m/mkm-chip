@@ -437,7 +437,7 @@ module tb_uart;
 
     // a hung testbench must not hang the machine
     initial begin
-        #800000000;
+        #400000000;
         $display("FAILED: testbench timed out (CPB=%0d)", CPB);
         $finish;
     end
