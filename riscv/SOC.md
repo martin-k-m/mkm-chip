@@ -96,7 +96,7 @@ iCE40 UP5K, nextpnr, 10 seeds each, everything with the branch predictor unless 
 | **kept** (`ALIGN_ADDER = 1`) | **13.1 MHz** | 12.9 to 13.4 | 2,741 | 917 | 26 | the same |
 | kept, and `LOAD_USE = 2` | 14.5 MHz | 14.0 to 14.8 | 2,658 | 917 | 26 | 1.00 to 1.42 |
 | kept, without the predictor | 13.9 MHz | 13.7 to 14.4 | 2,391 | 796 | 20 | 1.26 to 1.61 |
-| kept, without forwarding (`FORWARD = 0`) | 17.3 MHz | 16.7 to 17.8 | 2,495 | 917 | 26 | 1.30 to 1.81 |
+| kept, without forwarding (`FORWARD = 0`) | 17.3 MHz | 16.7 to 17.8 | 2,495 | 917 | 26 | 1.30 to 1.87 |
 
 The core alone, between registers instead of memories (`fpga/core_pins.v`). The cell counts are the core without those registers:
 

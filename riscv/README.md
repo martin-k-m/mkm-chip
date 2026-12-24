@@ -23,7 +23,7 @@ Every number is from a CI run on 24 Dec 2026 (UTC), with Icarus Verilog, GCC 15.
 | Planted bugs | 46 of 46 caught, 9 of them in the predictor and 12 in the memory handshake | `make mutants` |
 | Bounded formal check with riscv-formal | no counterexample for the 37 RV32I instructions up to clock 15 after reset with memories that wait as they like, and up to clock 25 with block RAM timing. Of the 46 bugs above, 34 were tried here and 32 caught; 12 were not tried. 6 new ones were all caught. [Details](#bounded-formal-check) | `make formal`, `make formal-bugs` |
 | CPI on six C programs | 1.00 to 1.27 with the predictor, 1.26 to 1.61 without | `make programs` |
-| Size of the core, yosys estimate | 10,696 generic cells, 2,565 of them flip-flops. iCE40 mapping: 2,431 LUT4, 708 flip-flops, 10 block RAMs | `make synth`, `make timing` |
+| Size of the core, yosys estimate | 10,696 generic cells, 2,565 of them flip-flops. iCE40 mapping: 2,431 LUT4, 708 flip-flops, 10 block RAMs | `make timing` (`make synth` uses another yosys and counts slightly differently) |
 | Core alone on an iCE40 UP5K | 13.7 MHz (median of 10 seeds, 13.3 to 14.3), an estimate by nextpnr | `make timing` |
 | Small computer on an iCE40 UP5K | 13.1 MHz (median of 10 seeds, 12.9 to 13.4), an estimate by nextpnr. The board's clock is 12 MHz | `make timing` |
 | The iCE40 netlist in simulation | prints its text and echoes over the serial line | `make soc-gates` |
@@ -55,7 +55,7 @@ Each can be switched off with a parameter of `rtl/rv32_core.v`. `FORWARD = 0` ma
 |---|---|---|---|---|---|---|
 | the core as it is | 2,431 | 708 | 10 | 13.7 MHz | 13.1 MHz | 1.00 to 1.27 |
 | without the predictor | 2,162 | 587 | 4 | 15.3 MHz | 13.9 MHz | 1.26 to 1.61 |
-| without forwarding | 2,243 | 708 | 10 | 16.2 MHz | 17.3 MHz | 1.30 to 1.81 |
+| without forwarding | 2,243 | 708 | 10 | 16.2 MHz | 17.3 MHz | 1.30 to 1.87 |
 
 - **Predictor:** 269 LUT4, 121 flip-flops and 6 block RAMs. In the small computer the clock could be 6 % faster without it. It saves 18 to 32 % of the clocks, so it wins.
 - **Forwarding:** 188 LUT4. In the small computer the clock could be 32 % faster without it. The six programs then need 19 to 80 % more clocks. If each version ran at its own Fmax, forwarding would win clearly on four programs (7 to 27 % less time), tie on `list`, and lose on `sieve` (11 % more time). The board's clock is fixed at 12 MHz, and there forwarding always wins.
@@ -317,7 +317,7 @@ make plot             # draws the figures again (after make programs)
 - The predictor has 16 entries, direct mapped, with no return address stack and no global history. A return from a function called in two places is often guessed wrong. Only one size was measured.
 - The timing model and the predictor have the same author. It is a second implementation, not an outside reference.
 - RV32I with `Zicsr` and `Zifencei`, machine mode only. No interrupts, no M or C extension.
-- Not every machine-mode register of the specification is there: no `mstatush`, no counters such as `mcycle`, no memory protection. Reading one traps. `mtvec` has one mode only: every trap goes to one address.
+- Not every machine-mode register of the specification is there: no `mstatush`, no counters such as `mcycle`, no memory protection. The specification requires `mstatush`, `mcycle`, `minstret` and the `mhpmcounter` registers in RV32 machine mode, even if they only read zero. This core traps on them instead, so it does not fully follow the specification there. `mtvec` has one mode only: every trap goes to one address.
 - The core traps on misaligned loads and stores. The official test `ma_data` passes with the software handler above, which is linked in for that test only.
 - Spike is compared after the run, from two logs. It is the same check as lockstep, but it does not stop the simulation at the first difference.
 - The formal checks are bounded: 15 clocks after reset with waits, 25 with block RAM timing. The register check stops at 14 and 18. They are no proof either.
