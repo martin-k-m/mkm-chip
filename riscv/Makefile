@@ -1,25 +1,68 @@
-# RV32I core: every check has one target. See README.md for what each one proves.
+# RV32I core: every check has one target. See README.md for what each one checks.
+#   make demo       the small computer end to end, with numbers. Needs iverilog;
+#                   yosys and nextpnr-ice40 add the netlist and the estimates
 #   make setup      fetch the RISC-V compiler, riscv-tests and Spike into deps/
 #   make all        everything below, in order
+#   make soc        the small computer of fpga/soc.v in simulation (SOC.md)
+#   make soc-gates  the same test on the iCE40 netlist
+#   make timing     place and route for the UP5K: size and clock speed of the small
+#                   computer and of the core alone, over several seeds
+# The last two need: pip install -r fpga/requirements.txt
 PY := python3 tools
 N ?= 200
+SEEDS ?= 10
 
-.PHONY: all setup tests random mutants programs synth plot clean
-all: tests random programs mutants synth
+.PHONY: all demo setup tests random reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean
+all: tests traps random reset programs mutants trap-bugs synth soc
 
+demo:
+	@$(PY)/demo.py
 setup:
 	bash tools/setup.sh
 tests:
 	$(PY)/run_riscv_tests.py
 random:
 	$(PY)/random_compare.py $(N)
+reset:
+	$(PY)/reset.py
 programs:
 	$(PY)/programs.py
 mutants:
 	$(PY)/mutants.py
+traps:
+	$(PY)/traps.py
+trap-bugs:
+	$(PY)/traps.py bugs
 synth:
 	$(PY)/synth.py
 plot:
 	$(PY)/plot.py
+formal:
+	$(PY)/formal.py design
+formal-ram:
+	$(PY)/formal.py ram
+formal-bugs:
+	$(PY)/formal.py bugs
+formal-traps:
+	$(PY)/formal.py traps
+formal-traps-ram:
+	$(PY)/formal.py traps-ram
+formal-trap-bugs:
+	$(PY)/formal.py trap-bugs
+soc:
+	$(PY)/soc.py sim
+	$(PY)/soc.py faults
+	$(PY)/soc.py bugs
+soc-gates:
+	$(PY)/soc.py gates
+timing:
+	$(PY)/soc.py timing $(SEEDS)
+# A board (BRINGUP.md). Seed 1 is one of the seeds that make 12 MHz.
+BIN ?= build/soc/soc.bin
+bitstream:
+	$(PY)/soc.py timing 1
+	yowasp-icepack build/soc/pnr-111-1.asc build/soc/soc.bin
+flash:
+	openFPGALoader -b ice40_generic $(BIN)
 clean:
 	rm -rf build
