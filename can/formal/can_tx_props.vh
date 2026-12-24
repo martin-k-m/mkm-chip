@@ -14,9 +14,12 @@
     reg [3:0] g_count = 4'd1;
     wire [3:0] g_run = g_first ? 4'd1 : (line == g_bit) ? g_count + 4'd1 : 4'd1;
 
+    // After five equal bits one more bit belongs to the region, also after the last CRC bit.
+    wire [3:0] g_now = g_in ? g_run : g_count;
+
     always @(posedge clk) begin
         g_first <= ~rst & accept;
-        g_in    <= ~rst & (accept | (bit_start & (stuffed | send_stuff)));
+        g_in    <= ~rst & (accept | (bit_start & (stuffed | (state == S_CRC_DELIM & g_now == 4'd5))));
         if (g_in) begin
             g_bit   <= line;
             g_count <= g_run;
@@ -37,7 +40,7 @@
         assert (!g_first || g_in);
         if (in_region) begin
             assert (run >= 3'd1 && run <= 3'd5);
-            assert (run == (g_in ? g_run : g_count));
+            assert (run == g_now);
             assert (last == (g_in ? line : g_bit));
         end
     end

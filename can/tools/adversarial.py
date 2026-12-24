@@ -183,10 +183,10 @@ ONES = (0x7F0, 0, 0, 1, (0xFF,))
 
 
 def attack_glitch_start(new, clocks, rng, scale):
-    """A spike of 1 or 2 clocks inside the start bit of a frame."""
+    """A spike of up to SJW clocks (1 clock at least) inside the start bit of a frame."""
     sample = clocks * 3 // 4
     for frame in (PLAIN, ONES):
-        for width in (1, 2):
+        for width in range(1, max(1, clocks // 8) + 1):
             for first in range(1, sample - width):
                 case = new(f"start bit, {width} clock spike at clock {first}")
                 case.send(canref.c_encode(frame, 0), glitches=[(0, first, width)])
@@ -490,6 +490,56 @@ def third_bit(exe, clocks):
     return 0 not in bad and low <= -2 and high >= 2
 
 
+TIME, TX, RX = "rtl/can_bit_timing.v", "rtl/can_tx.v", "rtl/can_rx.v"
+
+# (name, file, text that is there exactly once, replacement)
+MUTANTS = [
+    ("timing: a second resync in one bit", TIME, "may     = ~synced & last;", "may     = last;"),
+    ("timing: resync after a dominant sample", TIME, "may     = ~synced & last;", "may     = ~synced;"),
+    ("timing: a second hard sync inside the start bit", TIME, "(held != HOLD) & falling", "falling"),
+    ("timing: a 1 clock spike locks the hard sync", TIME, "(CLKS_PER_BIT / 8 > 1) ? CLKS_PER_BIT / 8 : 2;", "1;"),
+    ("sender: reset leaves the line as it is", TX,
+     "            line      <= 1'b1;\n        end else if (accept)", "        end else if (accept)"),
+    ("sender: reset does not stop the frame", TX,
+     "state     <= S_IDLE;\n            count     <= 6'd0;", "count     <= 6'd0;"),
+    ("sender: the run of the frame before stays", TX,
+     "last      <= 1'b0;\n            run       <= 3'd1;", "last      <= 1'b0;"),
+    ("sender: the CRC of the frame before stays", TX, ".clear(accept)", ".clear(rst)"),
+    ("sender: starts while another frame is on the bus", TX, "~busy & bus_idle & bit_start", "~busy & bit_start"),
+    ("receiver: no wait for 11 recessive bits after reset", RX,
+     "state       <= S_WAIT;\n            count", "state       <= S_IDLE;\n            count"),
+    ("receiver: a dominant bit does not restart the delimiter", RX,
+     "if (!bit_val) begin\n                            count <= 6'd7;",
+     "if (!bit_val) begin\n                            count <= count;"),
+]
+
+
+def mutants():
+    """Every planted bug must make at least one attack fail."""
+    clean = suite(compile_tb(16), 16, 1, quiet=True)
+    if any(failures for _, failures in clean.values()):
+        sys.exit("adversarial mutants: the design itself fails")
+    missed = []
+    for name, path, old, new in MUTANTS:
+        copy = os.path.join(BUILD, "adv_mutant")
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(os.path.join(ROOT, "rtl"), os.path.join(copy, "rtl"))
+        with open(os.path.join(copy, path)) as f:
+            text = f.read()
+        if text.count(old) != 1:
+            sys.exit(f"{name}: text found {text.count(old)} times")
+        with open(os.path.join(copy, path), "w") as f:
+            f.write(text.replace(old, new))
+        out = suite(compile_tb(16, copy, "adv_mutant_tb"), 16, 1, quiet=True)
+        seen = [f"{attack} {len(failures)}" for attack, (_, failures) in out.items() if failures]
+        print(f"{name:56} {', '.join(seen) or 'MISSED'}", flush=True)
+        if not seen:
+            missed.append(name)
+    print(f"adversarial mutants: {len(MUTANTS) - len(missed)} of {len(MUTANTS)} planted bugs caught")
+    if missed:
+        sys.exit(f"missed: {missed}")
+
+
 def main():
     total = failed = 0
     for clocks, scale in ((16, 3), (12, 1), (25, 1)):
@@ -507,4 +557,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    mutants() if sys.argv[1:] == ["mutants"] else main()

@@ -63,6 +63,16 @@ Bit stuffing makes this work. After five equal bits the sender adds the opposite
 
 **After an error.** The receiver waits for 8 recessive bits in a row, the delimiter, and then for the pause of 3 bits. A dominant third pause bit is already a start bit. Only after reset does it wait for 11 recessive bits.
 
+**Noise.** CAN 2.0 has two rules that this follows: one synchronization per bit, and no resync after a dominant sample point. A hard sync may be taken again only if the bus did not stay dominant long enough (2 clocks, or 1/8 of a bit if that is more), so a spike on an idle bus does not hide the start bit after it.
+
+## Adversarial tests and formal checks
+
+`tb/tb_adv.v` drives the bus clock by clock. `make adversarial` runs glitches, spikes on the idle bus, start bits at every half clock, clock drift, cut frames, a stuck dominant line, random levels, reset at every bit, and requests back to back and during reception. Where the bus carries whole bits, `follow()` says what must be received.
+
+`make formal` proves two things with yosys and z3, by bounded search and induction: the sender never puts six equal bits in the stuffed region, and inside a frame two sample points are `CLKS_PER_BIT` +- SJW clocks apart, whatever the line does. The second one failed before the rules above were added. It assumes `hard_en` is low. Nothing is proven about the receiver or the whole node.
+
+**Limits found.** At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit the limits are printed by `make adversarial`.
+
 ## Where it differs from mkm-can on purpose
 
 mkm-can's decoder is strict. It accepts only what its own encoder can produce. The Verilog follows CAN 2.0 for receivers in five places:
@@ -87,6 +97,8 @@ make compare    # both directions and two nodes
 make tolerance  # how far may the bit rates differ?
 make mutants    # 38 planted bugs
 make synth      # yosys cell counts
+make adversarial  # the attacks, then the planted bugs they must catch
+make formal     # two properties and their planted bugs; needs z3
 ```
 
 ## Not done
@@ -97,7 +109,7 @@ For the next milestone the sender must also change in three ways. It must keep s
 - No error frames, overload frames, error counters, error passive or bus-off. After an error the receiver only reports it and waits for the delimiter and the pause.
 - No automatic retry. `tx_acked` tells whether somebody acknowledged.
 - No registers, buffers, filters or interrupts, and no connection to the RISC-V core. A received frame stays on the outputs until the next start bit.
-- The bit timing is simpler than in a real controller. The sample point is fixed. The rules "only one sync per bit" and "only after a recessive sample" are missing, so noise inside a frame could move the counter more than it should. Short pulses were tested only on an idle bus.
+- The bit timing is simpler than in a real controller. The sample point is fixed, and there is one sample per bit.
 - No model of wire delay, transceivers or metastability.
 - No CAN FD.
 - The two implementations are separate code, but they have the same author and the same kind of AI assistant. A shared wrong idea about CAN would not show. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller.

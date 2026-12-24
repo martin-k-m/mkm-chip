@@ -24,6 +24,7 @@ synth:
 	python3 tools/synth.py
 adversarial: deps
 	python3 tools/adversarial.py
+	python3 tools/adversarial.py mutants
 formal:
 	python3 tools/formal.py
 	python3 tools/formal.py bugs

@@ -20,7 +20,7 @@ WORK = os.path.join(ROOT, "build", "formal")
 
 # name: (top, sources, properties, parameter values, bmc steps, induction length)
 CHECKS = {
-    "tx": ("can_tx", ["can_tx", "can_crc15"], "can_tx_props", [None], 30, 4),
+    "tx": ("can_tx", ["can_tx", "can_crc15"], "can_tx_props", [None], 60, 4),
     "timing": ("can_bit_timing", ["can_bit_timing"], "can_timing_props", [12, 16, 25], 60, 60),
 }
 
@@ -30,6 +30,7 @@ BUGS = [
     ("sender does not count the stuff bit in the next run", "tx",
      "run  <= 3'd1;\n        end else if (bit_start & busy)", "run  <= 3'd0;\n        end else if (bit_start & busy)"),
     ("sender: no stuff bit after the last CRC bit", "tx", "(stuffed | (state == S_CRC_DELIM))", "stuffed"),
+    ("two synchronizations in one bit", "timing", "may     = ~synced & last;", "may     = last;"),
     ("a late edge moves the sample point by the whole error", "timing",
      "(phase > SJW) ? phase - SJW : {W{1'b0}}", "{W{1'b0}}"),
 ]
