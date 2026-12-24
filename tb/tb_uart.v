@@ -193,6 +193,32 @@ module tb_uart;
         end
     endtask
 
+    // ---- test 3b: a low stop bit or a break is one error and no byte ---------
+    // The line stays low for `low` clocks after the data bits, then goes high for good.
+    // Where the line goes high must not matter: no low level of an old frame may count
+    // as the start bit of a new one.
+    task test_line_held_low(input integer bit_clks, input integer low);
+        begin
+            reset_dut;
+            drive_frame(8'h6B, bit_clks, 1'b0);
+            rx_drive = 1'b0; wait_clks(low - bit_clks);
+            @(negedge clk); rx_drive = 1'b1;
+            wait_clks(24 * CPB);
+            check(got_n == 0, "a line held low delivers no byte, also not later");
+            check(err_n == 1, "a line held low raises frame_err once");
+            drive_frame(8'hC3, CPB, 1'b1);
+            wait_clks(2 * CPB);
+            check(got_n == 1 && got[0] == 8'hC3, "a good frame after it is received");
+        end
+    endtask
+
+    task test_no_byte_after_a_low_stop_bit;
+        integer low;
+        begin
+            for (low = CPB; low <= 12 * CPB; low = low + (CPB + 7) / 8) test_line_held_low(CPB, low);
+        end
+    endtask
+
     // ---- test 4: a glitch on an idle line is not a start bit ----------------
     task test_glitch_rejected;
         begin
@@ -346,6 +372,7 @@ module tb_uart;
         test_tx_ignores_valid_while_busy;
         test_all_bytes;
         test_frame_error_and_recovery;
+        test_no_byte_after_a_low_stop_bit;
         test_glitch_rejected;
         test_idle_line;
         test_back_to_back;
