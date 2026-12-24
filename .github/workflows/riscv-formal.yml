@@ -1,0 +1,46 @@
+name: riscv-formal
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "riscv/rtl/**"
+      - "riscv/formal/**"
+      - "riscv/tools/formal.py"
+      - "riscv/tools/mutants.py"
+      - "riscv/tools/rv.py"
+      - "riscv/Makefile"
+      - ".github/workflows/riscv-formal.yml"
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  formal:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [formal, formal-ram, formal-bugs, formal-traps, formal-traps-ram, formal-trap-bugs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install yosys, sby and the solvers (OSS CAD Suite, fixed version, checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          file=oss-cad-suite-linux-x64-20261223.tgz
+          curl -sSfLO "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-23/$file"
+          echo "61ba759820e44f4d9abe73251e4625e977bcba0f0541a8f0b4e77c05ee4ab4db  $file" | sha256sum -c -
+          tar xzf "$file"
+          echo "$RUNNER_TEMP/oss-cad-suite/bin" >> "$GITHUB_PATH"
+      - run: yosys --version && sby --version && bitwuzla --version
+      - run: make ${{ matrix.target }}
+      # Every counterexample as a waveform, to open in GTKWave.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.target }}-traces
+          path: riscv/deps/riscv-formal/cores/*/checks/*/engine_0/trace*.vcd
+          if-no-files-found: ignore

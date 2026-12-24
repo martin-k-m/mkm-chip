@@ -3,6 +3,16 @@
 //   +tohost=<hex>   address the program stores to when it is done
 //   +trace=<file>   optional: one line per finished instruction
 //   +max=<n>        give up after n clocks
+//   +wait=<n>       optional: in n of 100 clocks a memory port refuses a request,
+//                   and in n of 100 cases an answer comes 1 to 4 clocks later
+//   +seed=<n>       optional: seed for those waits
+//   +reset=<n>      optional: a second reset after n clocks, then the program starts
+//                   again from a fresh memory image and the trace says RESET
+//   +resetlen=<n>   how many clocks it lasts, default 1
+//   +keepmem        the memory is not part of that reset: it still answers old reads
+// A load, a store or a finished instruction outside the 128 KiB of RAM ends the run
+// with OUTSIDE. A fetch from there is no error, because the core fetches ahead of
+// jumps. It gets a word that would do harm if it ran: sw x0, 0(x31).
 // The testbench makes no judgement. The Python tools read what it prints.
 `timescale 1ns/1ps
 module tb_core;
@@ -15,30 +25,79 @@ module tb_core;
 
     wire [31:0] imem_addr, dmem_addr, dmem_wdata;
     wire [3:0]  dmem_wstrb;
-    wire        dmem_re;
+    wire        imem_req, dmem_req;
+    reg         imem_ready = 1, dmem_ready = 1, imem_rvalid = 0, dmem_rvalid = 0;
+    reg  [31:0] imem_rdata, dmem_rdata;
     wire        t_valid, t_trap, t_rd_we, t_load;
     wire [31:0] t_pc, t_insn, t_rd_data, t_addr, t_wdata;
     wire [4:0]  t_rd;
     wire [3:0]  t_wstrb;
 
-    // One memory for code and data. Reads answer in the same clock.
+    // One memory for code and data. Without +wait it behaves like block RAM:
+    // always ready, and a read answers in the next clock. The read data is
+    // unknown (x) in every clock without rvalid, so nobody can use it by luck.
     reg [31:0] mem [0:WORDS-1];
     wire imem_ok = (imem_addr - BASE) < 4 * WORDS;
     wire dmem_ok = (dmem_addr - BASE) < 4 * WORDS;
     wire [14:0] dword = dmem_addr[16:2];
-    wire [31:0] imem_rdata = imem_ok ? mem[imem_addr[16:2]] : 32'd0;
-    wire [31:0] dmem_rdata = dmem_ok ? mem[dword] : 32'hxxxx_xxxx;
 
-    integer b;
-    always @(posedge clk)
-        for (b = 0; b < 4; b = b + 1)
-            if (dmem_wstrb[b]) mem[dword][8*b +: 8] <= dmem_wdata[8*b +: 8];
+    // Each port answers in order from a queue. One entry is enough for a core that
+    // keeps to one open read. After a reset without the memory there can be more.
+    integer waits = 0, seed = 1, now = 0, b;
+    reg     keepmem = 0;
+    reg [31:0] iq [0:15], dq [0:15];
+    integer    iq_due [0:15], dq_due [0:15], ihead = 0, itail = 0, dhead = 0, dtail = 0;
+    function integer delay(input integer unused);
+        delay = ($unsigned($random(seed)) % 100 < waits) ? 1 + $unsigned($random(seed)) % 4 : 0;
+    endfunction
 
-    rv32_core #(.RESET_PC(BASE), .PREDICT(PREDICT)) dut (
+    always @(posedge clk) begin
+        now = now + 1;
+        imem_ready  <= !(waits > 0 && $unsigned($random(seed)) % 100 < waits);
+        dmem_ready  <= !(waits > 0 && $unsigned($random(seed)) % 100 < waits);
+        imem_rvalid <= 0; imem_rdata <= 32'hxxxx_xxxx;
+        dmem_rvalid <= 0; dmem_rdata <= 32'hxxxx_xxxx;
+        if (rst && !keepmem) begin
+            ihead = itail; dhead = dtail;
+        end else begin
+            if (imem_req && imem_ready) begin
+                iq[itail % 16]     = imem_ok ? mem[imem_addr[16:2]] : 32'h000f_a023;
+                iq_due[itail % 16] = now + delay(0);
+                itail = itail + 1;
+            end
+            if (ihead != itail && iq_due[ihead % 16] <= now) begin
+                imem_rvalid <= 1; imem_rdata <= iq[ihead % 16];
+                ihead = ihead + 1;
+            end
+            if (dmem_req && dmem_ready) begin
+                if (fd != 0) $fwrite(fd, "BUS %h %h %h\n", dmem_addr, dmem_wstrb, dmem_wdata);
+                if (dmem_ok !== 1'b1) begin
+                    $display("OUTSIDE data access at %h, strobes %b", dmem_addr, dmem_wstrb);
+                    $finish;
+                end else if (dmem_wstrb == 0) begin
+                    dq[dtail % 16]     = mem[dword];
+                    dq_due[dtail % 16] = now + delay(0);
+                    dtail = dtail + 1;
+                end else
+                    for (b = 0; b < 4; b = b + 1)
+                        if (dmem_wstrb[b]) mem[dword][8*b +: 8] <= dmem_wdata[8*b +: 8];
+            end
+            if (dhead != dtail && dq_due[dhead % 16] <= now) begin
+                dmem_rvalid <= 1; dmem_rdata <= dq[dhead % 16];
+                dhead = dhead + 1;
+            end
+        end
+    end
+
+    parameter LOAD_USE = 1, ALIGN_ADDER = 1, FORWARD = 1;
+    rv32_core #(.RESET_PC(BASE), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD),
+                .RAM_BITS(17), .IO_BITS(0)) dut (
         .clk(clk), .rst(rst),
-        .imem_addr(imem_addr), .imem_rdata(imem_rdata),
-        .dmem_addr(dmem_addr), .dmem_re(dmem_re), .dmem_wstrb(dmem_wstrb),
-        .dmem_wdata(dmem_wdata), .dmem_rdata(dmem_rdata),
+        .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
+        .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),
+        .dmem_req(dmem_req), .dmem_addr(dmem_addr), .dmem_wstrb(dmem_wstrb),
+        .dmem_wdata(dmem_wdata), .dmem_ready(dmem_ready),
+        .dmem_rvalid(dmem_rvalid), .dmem_rdata(dmem_rdata),
         .t_valid(t_valid), .t_trap(t_trap), .t_pc(t_pc), .t_insn(t_insn),
         .t_rd_we(t_rd_we), .t_rd(t_rd), .t_rd_data(t_rd_data), .t_load(t_load),
         .t_wstrb(t_wstrb), .t_addr(t_addr), .t_wdata(t_wdata)
@@ -48,18 +107,32 @@ module tb_core;
 
     reg [1023:0] hex, trace;
     reg [31:0]   tohost;
-    integer      i, fd, max, cycles, finished;
+    integer      i, fd, max, cycles, finished, again, resetlen;
     initial begin
         for (i = 0; i < WORDS; i = i + 1) mem[i] = 32'd0;
         if (!$value$plusargs("hex=%s", hex)) $fatal(1, "+hex is missing");
         if (!$value$plusargs("tohost=%h", tohost)) $fatal(1, "+tohost is missing");
         if (!$value$plusargs("max=%d", max)) max = 200000;
+        if (!$value$plusargs("wait=%d", waits)) waits = 0;
+        if (!$value$plusargs("seed=%d", seed)) seed = 1;
         fd = 0;
         if ($value$plusargs("trace=%s", trace)) fd = $fopen(trace, "w");
         $readmemh(hex, mem);
         cycles = 0; finished = 0;
         repeat (3) @(posedge clk);
         #1 rst = 0;
+        if ($value$plusargs("reset=%d", again)) begin
+            keepmem = $test$plusargs("keepmem");
+            if (!$value$plusargs("resetlen=%d", resetlen)) resetlen = 1;
+            repeat (again) @(posedge clk);
+            #1 rst = 1;
+            repeat (resetlen) @(posedge clk);
+            #1 for (i = 0; i < WORDS; i = i + 1) mem[i] = 32'd0;
+            $readmemh(hex, mem);
+            cycles = 0; finished = 0;
+            if (fd != 0) $fwrite(fd, "RESET\n");
+            rst = 0;
+        end
     end
 
     // +pipe prints what is in every stage in every clock, for tools/plot.py.
@@ -73,6 +146,10 @@ module tb_core;
 
     always @(posedge clk) if (!rst) begin
         cycles <= cycles + 1;
+        if (t_valid && !t_trap && ((t_pc - BASE) < 4 * WORDS) !== 1'b1) begin
+            $display("OUTSIDE instruction at %h", t_pc);
+            $finish;
+        end
         if (t_valid) begin
             finished <= finished + 1;
             if (fd != 0)
