@@ -12,6 +12,7 @@ import collections
 import multiprocessing
 import os
 import random
+import re
 import subprocess
 import sys
 
@@ -20,6 +21,7 @@ from canref import BUILD, ROOT
 from compare import CLOCK_PS, CODES, RTL, data_word, expected_frame, finish, logged_frame, random_frame, rivals
 
 NODES = 3
+MAYBE = None
 IDLE_NODE = (0, 0, 0, 0, ())                     # a frame that is never sent
 
 
@@ -124,8 +126,11 @@ def clock(rng, spread):
 
 
 def bits_text(wire):
-    """The bits from the first dominant one to the last dominant one. The rest is an idle bus."""
-    return "".join(map(str, wire)).strip("1")
+    """The bits from the first dominant one to the last dominant one. The rest is an idle bus.
+
+    MAYBE stands for a recessive bit that a node may miss. The result is a regular expression.
+    """
+    return "".join("1?" if bit is MAYBE else str(bit) for bit in wire).strip("1")
 
 
 def reported(results):
@@ -187,7 +192,7 @@ def round_differences(have, expected):
     for n in expected[1]:
         if events[n] != expected[0].get(n, []):
             problems.append(f"node {n}: got {events[n]}, wanted {expected[0].get(n, [])}")
-        if heard[n] != bits_text(expected[1][n]):
+        if not re.fullmatch(bits_text(expected[1][n]), heard[n]):
             problems.append(f"node {n}: read {heard[n]}, wanted {bits_text(expected[1][n])}")
     return problems
 
@@ -262,7 +267,9 @@ def follow_queue(requests, first, on):
                     events[n].append(("lost", None))
                     lost += 1
                 events[n].append(("ok", expected_frame(frame)))
-        wire += ([1] * 3 if wire else []) + canref.c_encode(frame, 1)
+        # A faster node ends its pause of 3 bits earlier. Its start bit can come in the third pause
+        # bit of a slower node, and there it is a good start bit too.
+        wire += ([1, 1, MAYBE] if wire else []) + canref.c_encode(frame, 1)
         taking_part -= set(senders)
         for n in requests:
             if n not in first:
@@ -335,6 +342,8 @@ def check_arbitration(exe, timing, count, rng, stats):
                 stats["arbitrations lost, and the frame of the winner received"] += lost
                 stats["nodes that took part without a start bit of their own"] += sum(
                     times[n] > times["start"] + nodes[n].in_ps + 3 * nodes[n].period for n in first)
+                stats["start bits read in the third pause bit"] += sum(
+                    len(bits_text(expected[1][n]).replace("?", "")) - len(have[1][n]) for n in on)
                 stats["rounds with only two nodes on the bus"] += len(on) == 2
                 stats["rounds with the same frame from two nodes"] += len(set(requests.values())) < len(requests)
                 stats["rounds where the phase of a clock decides who takes part"] += bool(maybe)
@@ -402,8 +411,10 @@ def is_stuff_bit(wire, bit):
 def check_bit_errors(exe, clocks, frames, rng, stats):
     """Every bit of these frames read wrong by the sender, one at a time."""
     rounds, want = [], []
-    for _ in range(frames):
+    for k in range(frames):
         sender, (tbit, nodes) = turns_round(rng, clocks, CLOCK_PS)
+        if k == 0:
+            nodes[sender].frame = (0x001, 0, 0, 1, (0x55,))      # with recessive stuff bits in the id
         for bit in range(len(canref.c_encode(nodes[sender].frame, 1))):
             copy = [Node(node.period, node.out_ps, node.in_ps, node.frame) for node in nodes]
             copy[sender].flip = bit
