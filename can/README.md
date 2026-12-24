@@ -34,8 +34,8 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | The bus stuck dominant for 6 to 400 bits | 600 rounds, all the same | `make errors` |
 | Planted bugs in the error handling | 42 of 42 caught, and 25 of 25 in the counters alone | `make errors-mutants`, `make fce` |
 | Planted bugs in the rest | 51 of 52 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
-| Size of the node, yosys iCE40 estimate | 922 LUT4 and 340 flip-flops, no latches | `make synth` |
-| each part mapped alone | protocol 506 LUT4 and 160 flip-flops, serializer 151 and 28, bit timing 129 and 22, error counters 103 and 30 | `make synth` |
+| Size of the node, yosys iCE40 estimate | 906 LUT4 and 341 flip-flops, no latches | `make synth` |
+| each part mapped alone | protocol 506 LUT4 and 160 flip-flops, serializer 151 and 28, bit timing 129 and 22, error counters 107 and 31 | `make synth` |
 
 The size is a mapping estimate. For place and route see "Clock speed".
 
@@ -51,12 +51,12 @@ The size is a mapping estimate. For place and route see "Clock speed".
 | Two and three nodes start together | 2,000 rounds. Our nodes won the first arbitration 1,163 times, the other core 837 times. All losers received the winner's frame and then sent their own |
 | the same 3,000 rounds bit by bit | every level, pin and counter is the same |
 | Every bit after the start bit of 5 frames, and 14 bits after each frame, read wrong by all nodes, by the sender or by one receiver | 1,452 rounds. Both designs sent flags in all of them, and the sender sent its frame again when it had to. No frame was lost. 118 times the other core gave out wrong data, see 1 below |
-| Those and more: random wrong bits, chosen places, error-passive nodes, a stuck bus, clocks up to 0.6 % off | 2,824 rounds. 2,332 are the same in every bit, pin and counter, 492 differ |
-| the same rounds, after changing the 7 places below in the other core | all 2,824 are the same |
+| Those and more: random wrong bits, chosen places, error-passive nodes, a stuck bus, clocks up to 0.6 % off | 2,944 rounds. 2,416 are the same in every bit, pin and counter, 528 differ |
+| the same rounds, after changing the 9 places below in the other core | all 2,944 are the same |
 | Bus-off of the other core | silent in 12 of 12 rounds. 9 were asked to come back and did, after 128 groups of 11 recessive bits. It then waits for 11 more before it sends. Our node does not |
 | Bugs planted in our sender and receiver alike, which two copies of our node would not notice | 4 of 4 seen |
 
-**Where the other core differs from CAN 2.0.** Each one was read in the [Bosch text](https://customdesignspros.github.io/wp-content/uploads/CAN-specification.pdf) first. Then a small change was made in a copy of the other core that lives only during the test. With all changes no round differs. With any one of them missing, some do. So these seven explain everything that was seen.
+**Where the other core differs from CAN 2.0.** Each one was read in the [Bosch text](https://customdesignspros.github.io/wp-content/uploads/CAN-specification.pdf) first. Then a small change was made in a copy of the other core that lives only during the test. With all changes no round differs. With any one of them missing, some do. So these nine explain everything that was seen. Two of them, 8 and 9, only showed up in a longer run with other random numbers, so there can be more that no round has met yet.
 
 | | The other core | Bosch CAN 2.0 |
 |---|---|---|
@@ -67,8 +67,10 @@ The size is a mapping estimate. For place and route see "Clock speed".
 | 5 | The same for the stuff bit right after RTR: it counts nothing | Part A, 8, rule 3, exception 2: only before the RTR bit. Part B does not say it |
 | 6 | For rule 6 it counts dominant bits during the passive flag, also when they are not in a row | Part B, 8, rule 6: 8 in a row after the flag |
 | 7 | An error-passive sender that reads a start bit in the last of its 8 suspend bits sends its id on top of it | Part B, 3.2.5: it becomes receiver |
+| 8 | If an overload frame breaks off the error frame that brings a counter to 128, it stays error active. So it sends again without the 8 suspend bits | Part B, 8, rule 9: error passive from 128 on |
+| 9 | A frame that breaks off at its last CRC bit is stored as a good one, if an overload frame then breaks off the error frame. The sender even receives its own frame that way | Part B, 5: valid only without an error |
 
-**What this does not show.** The rounds with wrong bits come from `errors.py`, and `noderef.py` says what is wanted there. The other core confirms it. The changes 2 to 7 were made by the same session that wrote our node, each from the text. The state error passive of the other core is not compared, because it changes only at the end of an error frame. After its bus-off a round is not compared any more, because an SJA1000 then needs its software. The rounds with clocks that are off compare the frames, not each bit.
+**What this does not show.** The rounds with wrong bits come from `errors.py`, and `noderef.py` says what is wanted there. The other core confirms it. The changes were made by the same session that wrote our node, each from the text. The other core changes its state error passive at the end of an error frame and not at the error, so that signal is not compared, but its flags and waiting times are. After its bus-off a round is not compared any more, because an SJA1000 then needs its software. The rounds with clocks that are off compare the frames, not each bit.
 
 ## Clock speed
 

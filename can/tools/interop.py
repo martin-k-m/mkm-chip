@@ -64,6 +64,12 @@ FIXES = [
      "B 3.2.5: if another station starts during these 8 bits, the waiting one becomes receiver",
      [("(~suspend | (susp_cnt == 3'h7))", "(~suspend)"),
       ("(~suspend | (sample_point & (susp_cnt == 3'h7)))", "(~suspend | (sample_point & sampled_bit & (susp_cnt == 3'h7)))")]),
+    ("error passive: when an overload frame breaks off the error frame that brings a counter to 128, it stays error active, and so it does not suspend",
+     "B 8, rule 9: a node is error passive when a counter is at 128 or more",
+     [("(error_frame_ended | go_error_frame | (~reset_mode)", "(error_frame_ended | go_error_frame | go_overload_frame | overload_frame_ended | (~reset_mode)")]),
+    ("receive buffer: a frame that breaks off at its last CRC bit is stored as a good one, if an overload frame breaks off the error frame",
+     "B 5: a frame is valid only if there is no error until the last but one bit",
+     [("go_rx_inter & id_ok & (~error_frame_ended) &", "go_rx_inter & id_ok & (~error_frame_ended) & (~overload_frame_ended) &")]),
 ]
 EVERY = tuple(range(len(FIXES)))
 
@@ -136,8 +142,8 @@ def sent_by(items):
 def difference(one, have):
     """The first difference to the reference, or None. For the other core: level, pin, both counters, and the frames received and sent.
 
-    Not compared for it: the state error passive, which it changes only at the end of an error frame (no rule sees that), and everything
-    after its bus-off, where it needs help from software.
+    Not compared for it: the state error passive itself, which it changes at the end of an error frame and not at the error, and everything after
+    its bus-off, where it needs help from software. What it does as a passive node is compared: its flags, and how long it waits.
     """
     if have["bus"]:
         return f"{one.label}: {have['bus'][:3]}"
@@ -213,12 +219,13 @@ def talk(job):
 
 # ------------------------------------------------------------------ errors
 
+CUT = "error frame broken off by an overload frame"
 EARLY = "start in the third pause bit or in suspend"
-# (check of errors.py, or EARLY, parts)
+# (check of errors.py, or EARLY or CUT, parts)
 CHECKS = (("one wrong bit", 5), ("wrong bits at random", 4), ("wrong bits at a chosen place", 2), ("own clocks", 2),
           ("counters and wrong bits at random", 2), ("chosen place, error-passive nodes", 2), ("stuff bits around RTR", 1), ("lone node", 1),
-          ("broken transmitter", 1), ("stuck bus", 2), (EARLY, 3))
-SHORT = (EARLY, "wrong bits at random", "wrong bits at a chosen place", "chosen place, error-passive nodes", "stuff bits around RTR")     # to try each change
+          ("broken transmitter", 1), ("stuck bus", 2), (EARLY, 3), (CUT, 2))
+SHORT = (EARLY, CUT, "wrong bits at random", "wrong bits at a chosen place", "chosen place, error-passive nodes", "stuff bits around RTR")     # to try each change
 
 
 def counters_the_other_core_takes(rng, original=errors.some_counters):
@@ -255,12 +262,32 @@ def early_starts(rng, count):
         yield Round(f"start bit in {place}, bit {skip + 1}, round {k}", frames, wrong, delays=errors.delays(rng), counters=counters)
 
 
+def cut_error_frames(rng, count):
+    """The sender reads a bit wrong, and then a dominant bit is read in the last bit of the error delimiter. That calls for an overload
+    frame. Half of the first errors are at the last CRC bit. The transmit counter of the sender starts close to 128 or at 0."""
+    for k in range(count):
+        frame, sender = random_frame(rng), rng.choice([0, 1, 1])
+        size = len(canref.c_encode(frame, 1))
+        first = size - rng.choice([11, 12]) if k % 2 else rng.randrange(1, size - 12)     # 11 bits follow the CRC, or a stuff bit is there too
+        who, state = rng.choice([(1, 1, 1), (1, 0, 0), (0, 1, 0)]), {"hit": False}
+
+        def wrong(at, nodes, wire, first=first, sender=sender, who=who, state=state):
+            if at == first:
+                return tuple(int(n == sender) for n in range(NODES))
+            if at < first or state["hit"] or not any(node.where == "delimiter 8" for node in nodes):
+                return (0, 0, 0)
+            state["hit"] = True
+            return who
+        yield Round(f"{CUT}, first error at bit {first} of {size}, round {k}", [frame if n == sender else None for n in range(NODES)], wrong,
+                    delays=errors.delays(rng), counters=tuple((rng.choice([0, rng.randint(118, 127)]) if n == sender else 0, 0) for n in range(NODES)))
+
+
 def with_errors(job):
     """Play the same rounds on every simulation in `exes`."""
     name, part, exes = job
     stats = collections.Counter()
-    if name == EARLY:
-        rounds = list(early_starts(random.Random(f"interop {name} {part}"), 60))
+    if name in (EARLY, CUT):
+        rounds = list({EARLY: early_starts, CUT: cut_error_frames}[name](random.Random(f"interop {name} {part}"), 60))
     else:
         rounds, _ = errors.rounds_for(name, 1000 + part, True, collections.Counter())
     out = {}
