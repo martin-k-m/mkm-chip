@@ -86,7 +86,7 @@ Before the predictor, a return address (from `jal`) could never be forwarded: a 
 
 **6. A bounded formal check.** Random programs only find what they happen to try. riscv-formal turns the core into logic and asks a solver for any program that breaks a rule. Example: `reg` picks one register and one instruction, remembers the last value written to that register, and compares it with the value the instruction used in EX. If forwarding or the stall is wrong, the solver can build a program that shows it. Take away the load-use stall and it needs only two instructions, a load and its user.
 
-The solver looks at a fixed number of clocks after the reset. The pipeline is five stages deep and every planted bug that is caught shows by clock 9, so 25 clocks leave some room. But that is an argument, not a proof. The tables and the gaps are in the [README](README.md#bounded-formal-check).
+The solver looks at a fixed number of clocks after the reset. The pipeline is five stages deep and every planted bug that is caught shows by clock 10, so 15 clocks with waits, or 25 with block RAM timing, leave some room. But that is an argument, not a proof. The tables and the gaps are in the [README](README.md#bounded-formal-check).
 
 ## Weak points
 
