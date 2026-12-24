@@ -4,7 +4,8 @@
   soc_can.py sim             messages of 5, 100, 600 and 4095 bytes there and back. Every frame on the wire
                              is decoded with mkm-can's C decoder and put together again in Python
   soc_can.py errors          the same with wrong bits, with a cut wire until bus-off, and with a frame that
-                             arrives twice
+                             arrives twice, and without a partner
+  soc_can.py partner         only the part of `errors` where one computer is missing or goes away
   soc_can.py bugs            planted bugs in the Verilog around the CAN node and in the C driver
   soc_can.py gates           two copies of the netlist that yosys made for the iCE40
   soc_can.py timing [seeds]  place and route for the UP5K with nextpnr
@@ -32,7 +33,7 @@ NODE = [CAN / f"rtl/can_{n}.v" for n in ("crc15", "btl", "txser", "bsp", "fce", 
 SW = rv.ROOT / "sw/can"
 DRIVER = SW / "chipcan.c"
 LENGTHS = {"a": 5, "b": 100, "c": 600, "d": 4095, "e": 100}
-BIT_NS, BLOCK = 2000, 16
+BIT_NS, BLOCK, TRIES = 2000, 16, 8
 ID_ASK, ID_ANSWER = 0x7E0, 0x7E8
 
 
@@ -143,6 +144,14 @@ def build(name, text, data, top=TOP, regs=REGS):
     return out
 
 
+def listen_to(sim, *options):
+    """Run once. Returns the log, the lines of A and of B, and the LEDs: green and red of A, then of B."""
+    log = rv.run(["vvp", "-n", sim, *options])
+    said = [re.findall(rf"^{who} (.*)", log, re.M) for who in "AB"]
+    lit = re.search(r"^LEDS A green=(.) red=(.) B green=(.) red=(.)", log, re.M).groups()
+    return log, said, "".join(lit)
+
+
 def play(sim, letters, tries=None, asker=0, limit=1000, wire=None, map_test=False, **disturb):
     """Run once. Returns (what is wrong or None, the numbers of the SEEN line). `tries` is how often each message
     may be sent."""
@@ -151,16 +160,12 @@ def play(sim, letters, tries=None, asker=0, limit=1000, wire=None, map_test=Fals
         options.append(f"+letters={letters}")
     if wire:
         options.append(f"+wire={wire}")
-    log = rv.run(["vvp", "-n", sim, f"+limit={limit}", f"+asker={asker}", *options])
+    log, said, lit = listen_to(sim, f"+limit={limit}", f"+asker={asker}", *options)
     seen = {k: int(v) for k, v in re.findall(r"(\S+)=(\d+)", (re.search(r"^SEEN.*", log, re.M) or [""])[0])}
     bad = re.findall(r"^(?:BAD|TIMEOUT).*", log, re.M)
-    said = [re.findall(rf"^{who} (.*)", log, re.M) for who in "AB"]
-    lit = re.search(r"^LEDS A green=(.) red=(.) B green=(.) red=(.)", log, re.M).groups()
-    want = ["0"] * 4
-    if letters:
-        want[2 * asker] = "1"                      # the green LED of the one that asked
-    if list(lit) != want:
-        bad.append(f"the LEDs are {' '.join(lit)}, not {' '.join(want)}")
+    want = "0000" if not letters else "0010" if asker else "1000"      # the green LED of the one that asked
+    if lit != want:
+        bad.append(f"the LEDs are {lit}, not {want}")
     if map_test:
         if said != [["MCNT"], ["MCNT"]]:
             bad.append(f"the computers said {said}")
@@ -212,9 +217,41 @@ def sim():
     return failed
 
 
-def errors():
+def partner():
+    """One computer is missing or goes away. The other one must say so and go on."""
     two = build("two", *program("two"))
+
+    def line(word, length):
+        return f"{word} {length:08x} {zlib.adler32(message(length)):08x}"
+
+    end = r" tries ([0-9a-f]{8}) bus-off 00000000"
+    # name, options, what A says, what B says, the LEDs, how many tries A may need
+    cases = [
+        ("100 bytes, B is not there", ("+letters=b", "+down=1", "+limit=400"),
+         ["ready", line("FAIL", 100) + end], [], "0100", (TRIES, TRIES)),
+        ("600 bytes, B goes away in the middle", ("+letters=c", "+down=1", "+after=40", "+limit=500"),
+         ["ready", line("FAIL", 600) + end], ["ready"], "0100", (TRIES, TRIES)),
+        ("100 bytes, B comes 60 ms late", ("+letters=b", "+down=1", "+ms=60", "+limit=400"),
+         ["ready", line("good", 100) + end], ["ready", line("took", 100)], "1000", (2, TRIES)),
+        ("A goes away during the answer, then asks again",
+         ("+letters=cb", "+down=0", "+after=120", "+ms=60", "+limit=400"),
+         ["ready", "ready", line("good", 100) + end], ["ready", line("gave up", 600), line("took", 100)], "1000", (1, 1)),
+    ]
     failed = False
+    with ThreadPoolExecutor(rv.JOBS) as pool:
+        for (name, _, *want, leds, (least, most)), (log, said, lit) in zip(
+                cases, pool.map(lambda c: listen_to(two, *c[1]), cases)):
+            good = lit == leds and "TIMEOUT" not in log and all(
+                len(a) == len(b) and all(map(re.fullmatch, a, b)) for a, b in zip(want, said))
+            tries = int(re.fullmatch(".*" + end, said[0][-1])[1], 16) if good else 0
+            wrong = None if good and least <= tries <= most else f"{'no end, ' * ('TIMEOUT' in log)}said {said}, LEDs {lit}"
+            failed |= report(name, wrong, f": tries {tries}")
+    return failed
+
+
+def errors():
+    failed = partner()
+    two = build("two", *program("two"))
     # Average distance of the wrong bits, when they end, seeds. A transmitter counts 8 up for a broken frame and 1
     # down for a good one. So with more than one broken frame in nine it must end in bus-off. One wrong bit in 250
     # does that, and nothing gets through until it is calm again.
@@ -368,4 +405,4 @@ if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "sim"
     if what == "timing":
         sys.exit(timing(int(sys.argv[2]) if len(sys.argv) > 2 else 10))
-    sys.exit({"sim": sim, "errors": errors, "bugs": bugs, "gates": gates}[what]())
+    sys.exit({"sim": sim, "errors": errors, "partner": partner, "bugs": bugs, "gates": gates}[what]())

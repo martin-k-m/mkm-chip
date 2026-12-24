@@ -11,6 +11,7 @@
 //   +calm=MS      no more wrong bits after so many ms
 //   +cut=N        after N frames A can no longer pull the wire low, until 200 us after it is bus-off
 //   +twice=N      in frame N after the start A reads the last bit wrong, so that B gets that frame twice
+//   +down=0 or 1  A or B is held in reset, from the start or +after=N frames, for +ms=MS
 //   +wire=FILE    every change of the wire: time in ns, level
 //   +limit=MS     give up after so many ms
 `timescale 1ns/1ps
@@ -27,6 +28,7 @@ module tb_two;
     wire [1:0] line_out, green_n, red_n, tx;
     reg  [1:0] flip = 2'b00;
     reg        cut = 0;
+    reg  [1:0] button = 2'b11;
     // 100 ns from a node to the wire and 100 ns back: transceivers, and some metres of cable.
     wire       wire_a, wire_b, seen;
     assign #100 wire_a = tx[0] | cut;
@@ -39,14 +41,14 @@ module tb_two;
 `else
     soc_can #(.PROGRAM(TEXT), .CONSTANTS(DATA)) a (
 `endif
-        .clk(clk_a), .btn_n(1'b1), .uart_rx(line_in[0]), .uart_tx(line_out[0]),
+        .clk(clk_a), .btn_n(button[0]), .uart_rx(line_in[0]), .uart_tx(line_out[0]),
         .ledg_n(green_n[0]), .ledr_n(red_n[0]), .can_rx(seen ^ flip[0]), .can_tx(tx[0]));
 `ifdef GATES
     soc_can b (
 `else
     soc_can #(.PROGRAM(TEXT), .CONSTANTS(DATA)) b (
 `endif
-        .clk(clk_b), .btn_n(1'b1), .uart_rx(line_in[1]), .uart_tx(line_out[1]),
+        .clk(clk_b), .btn_n(button[1]), .uart_rx(line_in[1]), .uart_tx(line_out[1]),
         .ledg_n(green_n[1]), .ledr_n(red_n[1]), .can_rx(seen ^ flip[1]), .can_tx(tx[1]));
 
     // ---- the serial ports ----------------------------------------------------
@@ -78,7 +80,8 @@ module tb_two;
         if ($value$plusargs("asker=%d", asker)) ;
         if ($value$plusargs("limit=%d", limit)) ;
         if ($value$plusargs("letters=%s", letters)) ;
-        wait (lines[0] > 0 && lines[1] > 0);         // both said that they are ready
+        // Both said that they are ready, or the one that is down from the start cannot.
+        wait ((lines[0] > 0 || (down == 0 && after == 0)) && (lines[1] > 0 || (down == 1 && after == 0)));
         for (n = 7; n >= 0; n = n - 1) begin
             letter = letters[8*n +: 8];
             if (letter != 0) begin
@@ -103,6 +106,18 @@ module tb_two;
             $finish;
         end
     endtask
+
+    integer down = 2, after = 0, down_ms = 1000;
+    initial if ($value$plusargs("down=%d", down)) begin
+        if ($value$plusargs("after=%d", after)) ;
+        if ($value$plusargs("ms=%d", down_ms)) ;
+`ifndef GATES
+        wait (frames >= after);
+`endif
+        button[down] = 0;
+        repeat (down_ms) #1_000_000;
+        button[down] = 1;
+    end
 
     // ---- the wire --------------------------------------------------------------
     reg [8*200-1:0] name;
