@@ -276,7 +276,7 @@ module rv32_core #(
         .write_req(ex_f3[1:0] == 2'd1 || ex_rs1 != 5'd0),
         .rdata(csr_rdata), .illegal(csr_illegal),
         .trap(trap), .trap_cause(trap_cause), .trap_pc(ex_pc), .trap_val(trap_val),
-        .mret(ex_go && ex_mret), .mtvec(mtvec), .mepc(mepc)
+        .mret(ex_go && ex_mret), .retire(ex_go && !trap), .mtvec(mtvec), .mepc(mepc)
     );
 
     // Traps. An illegal instruction wins, because its other fields mean nothing.
