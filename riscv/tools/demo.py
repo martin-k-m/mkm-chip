@@ -149,6 +149,8 @@ def demo():
     if fmax:
         row("Fmax", f"{statistics.median(fmax):.1f} MHz, median of {len(fmax)} seeds "
             f"({min(fmax):.1f} to {max(fmax):.1f}); the board clock is {soc.MHZ} MHz")
+        if statistics.median(fmax) < soc.MHZ:
+            row("", "BELOW the board clock with these tools (the README has the pinned ones)")
     else:
         middle = statistics.median(r["fmax"] for r in recorded["runs"])
         row("Fmax", f"not run here. Recorded in fpga/timing.json: {middle:.1f} MHz, median of {len(recorded['runs'])} seeds")
