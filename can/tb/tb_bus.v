@@ -4,7 +4,7 @@
 //
 // A round is one line for the bus and one line for each node:
 //   bit time in ps, for the flips (the sender's), start gap in ps
-//   clock period, delay to the wire, delay from the wire (ps), request? (0/1), when (ps),
+//   clock period, delay to the wire, delay from the wire (ps), request (0: none, 1: yes, 2: node is off), when (ps),
 //   id, ext, rtr, dlc, data, number of the bit to flip (-1: none),
 //   spikes: first one (ps after the first start bit), how many, length (ps), distance (ps)
 // The bits are counted from the first start bit on the wire. A round is over when all
@@ -26,7 +26,8 @@ module tb_bus;
 
     integer per [0:NODES-1], dout [0:NODES-1], din [0:NODES-1], when_ [0:NODES-1], flipbit [0:NODES-1];
     integer spike [0:NODES-1], spikes [0:NODES-1], spikelen [0:NODES-1], spikegap [0:NODES-1];
-    reg         want [0:NODES-1], ext [0:NODES-1], rtr [0:NODES-1];
+    reg  [1:0]  want [0:NODES-1];
+    reg         ext [0:NODES-1], rtr [0:NODES-1];
     reg  [28:0] id   [0:NODES-1];
     reg  [3:0]  dlc  [0:NODES-1];
     reg  [63:0] data [0:NODES-1];
@@ -45,7 +46,7 @@ module tb_bus;
 
     genvar g;
     generate for (g = 0; g < NODES; g = g + 1) begin : node
-        wire        ready, done, acked, valid, err;
+        wire        ready, done, acked, lost, failed, valid, err;
         wire [28:0] rid;
         wire        rext, rrtr;
         wire [3:0]  rdlc;
@@ -62,13 +63,18 @@ module tb_bus;
         can_node dut (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
             .clk(clk[g]), .rst(rst[g]), .rx(rx[g]), .tx(tx[g]),
             .tx_valid(req), .tx_ready(ready), .tx_id(id[g]), .tx_ext(ext[g]), .tx_rtr(rtr[g]),
-            .tx_dlc(dlc[g]), .tx_data(data[g]), .tx_done(done), .tx_acked(acked), .rx_valid(valid),
+            .tx_dlc(dlc[g]), .tx_data(data[g]), .tx_done(done), .tx_acked(acked), .tx_lost(lost), .tx_err(failed), .rx_valid(valid),
             .rx_id(rid), .rx_ext(rext), .rx_rtr(rrtr), .rx_dlc(rdlc), .rx_data(rdata),
             .rx_err(err), .rx_err_code(code));
 
         always @(posedge clk[g]) if (!rst[g]) begin
             if (valid) $fdisplay(fout, "R %0d %h %b %b %h %h", g, rid, rext, rrtr, rdlc, rdata);
             if (err)   $fdisplay(fout, "E %0d %0d", g, code);
+            if (lost)  $fdisplay(fout, "L %0d", g);
+            if (failed) begin
+                $fdisplay(fout, "X %0d %0d", g, code);
+                waiting[g] = 0;
+            end
             if (done) begin
                 $fdisplay(fout, "T %0d %b", g, acked);
                 waiting[g] = 0;
@@ -79,7 +85,7 @@ module tb_bus;
             end
         end
 
-        always @(posedge go) if (want[g]) begin
+        always @(posedge go) if (want[g] == 1) begin
             #(when_[g] / 1000.0) @(negedge clk[g]) req = 1;
             $fdisplay(fout, "Q %0d %0d", g, $rtoi(($realtime - t0) * 1000.0));
             @(posedge clk[g]);
@@ -108,7 +114,15 @@ module tb_bus;
         end
     end endgenerate
 
+    // the pins, four times per bit, for the picture of `make demo`
+    reg watch = 0;
+    always @(posedge first) while (watch && go) begin
+        #(tbit / 8000.0) $fdisplay(fout, "W %b %b", tx, bus);
+        #(tbit / 8000.0);
+    end
+
     initial begin
+        watch = $test$plusargs("WATCH");
         if (!$value$plusargs("IN=%s", in_name) || !$value$plusargs("OUT=%s", out_name)) begin
             $display("need +IN +OUT");
             $finish;
@@ -124,10 +138,13 @@ module tb_bus;
         #(14 * N * 10);
         while ($fscanf(fin, "%d %d", tbit, gap) == 2) begin
             for (n = 0; n < NODES; n = n + 1)
-                got = $fscanf(fin, "%d %d %d %b %d %h %b %b %h %h %d %d %d %d %d", per[n], dout[n], din[n], want[n], when_[n],
+                got = $fscanf(fin, "%d %d %d %d %d %h %b %b %h %h %d %d %d %d %d", per[n], dout[n], din[n], want[n], when_[n],
                               id[n], ext[n], rtr[n], dlc[n], data[n], flipbit[n], spike[n], spikes[n], spikelen[n], spikegap[n]);
             #(gap / 1000.0);
-            for (n = 0; n < NODES; n = n + 1) waiting[n] = want[n];
+            for (n = 0; n < NODES; n = n + 1) begin
+                waiting[n] = (want[n] == 1);
+                rst[n]     = (want[n] == 2);
+            end
             t0 = $time;
             #0.001 first = 0;
             go = 1;
@@ -142,6 +159,10 @@ module tb_bus;
             go = 0;
             #1 waiting = 0;
             $fdisplay(fout, "NEXT");
+            if (rst != 0) begin                       // a node that comes back must see 11 recessive bits
+                rst = 0;
+                #(14 * (tbit / 1000.0));
+            end
         end
         $fdisplay(fout, "END");
         $fclose(fout);

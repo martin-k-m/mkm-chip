@@ -36,6 +36,18 @@
     end
 
 `ifdef HELPERS
-    // One clock per quantum, so the prescaler never counts.
-    always @(posedge clk) if (!init) assert (prescaler == 8'd0);
+    // Facts that make the induction step close. One clock per quantum, so the prescaler never counts.
+    // `g_nominal` is what q says about the clocks since the last sample. It is exact until
+    // the one sync that is allowed, and off by at most SJW after it.
+    localparam integer SJW = CLKS_PER_BIT / 8;
+    wire [7:0] g_nominal = (q > sp) ? q - sp : q + CLKS_PER_BIT - sp;
+    always @(posedge clk) if (!init) begin
+        assert (prescaler == 8'd0);
+        assert (q <= last);
+        if (g_seen) begin
+            assert (g_since >= 8'd1);
+            assert (g_nominal <= g_since + (synced ? SJW : 0));
+            assert (g_since <= g_nominal + (synced ? SJW : 0));
+        end
+    end
 `endif

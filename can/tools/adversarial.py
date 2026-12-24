@@ -528,7 +528,7 @@ MUTANTS = [
     ("sender: reset does not stop the frame", BSP, "            is_tx       <= 1'b0;\n            tx_acked    <=", "            tx_acked    <="),
     ("sender: the run of the frame before stays", SER,
      "last  <= 1'b0;\n            run   <= 3'd1;", "last  <= 1'b0;"),
-    ("sender: starts while another frame is on the bus", BSP, "(state == S_IDLE) & pending & bit_val", "pending & bit_val"),
+    ("sender: starts while another frame is on the bus", BSP, "(state == S_IDLE) & pending;", "pending;"),
     ("receiver: no wait for 11 recessive bits after reset", BSP,
      "state       <= S_WAIT;\n            count", "state       <= S_IDLE;\n            count"),
     ("receiver: a dominant bit does not restart the delimiter", BSP,

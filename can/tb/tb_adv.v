@@ -36,7 +36,7 @@ module tb_adv;
     can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
         .clk(clk), .rst(rst), .rx(bus), .tx(tx),
         .tx_valid(va), .tx_ready(ready), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
-        .tx_data(data), .tx_done(done), .tx_acked(acked), .rx_valid(ok), .rx_id(rid),
+        .tx_data(data), .tx_done(done), .tx_acked(acked), .tx_lost(), .tx_err(), .rx_valid(ok), .rx_id(rid),
         .rx_ext(rext), .rx_rtr(rrtr), .rx_dlc(rdlc), .rx_data(rdata), .rx_err(err),
         .rx_err_code(code));
 

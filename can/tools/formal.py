@@ -21,7 +21,7 @@ WORK = os.path.join(ROOT, "build", "formal")
 # name: (top, sources, properties, parameter values, bmc steps, induction length)
 CHECKS = {
     "tx": ("can_txser", ["can_txser", "can_crc15"], "can_txser_props", [None], 60, 4),
-    "timing": ("can_btl", ["can_btl"], "can_timing_props", [12, 16, 25], 60, 60),
+    "timing": ("can_btl", ["can_btl"], "can_timing_props", [12, 16, 25], 60, 4),
 }
 
 # (name, check, text that is there exactly once, replacement)

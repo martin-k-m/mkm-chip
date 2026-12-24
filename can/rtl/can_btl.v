@@ -20,6 +20,10 @@
 // only one sync between two samples. One exception for the hard sync: if the bus did not stay
 // dominant for `hold` quanta, it was a spike, and the next edge may still be the start bit.
 //
+// A node also syncs while it sends, because in arbitration another node may take the lead. One edge
+// is left out: a late one while the node sends dominant itself. That can be its own edge, which
+// comes back with the delay of the bus. Following it would make every bit longer.
+//
 // The cfg_* inputs hold the value minus 1, like the registers of most CAN controllers.
 // `bit_start` and `sample` are high for one clock per bit. The two flip-flops on rx delay every
 // edge and every sample by the same 2 clocks. Seen from outside they are part of the delay that
@@ -32,7 +36,7 @@ module can_btl (
     input  wire [3:0] cfg_tseg2,
     input  wire [1:0] cfg_sjw,
     input  wire       rx,          // the bus, asynchronous: 0 dominant, 1 recessive
-    input  wire       sync_en,     // low while this node drives the bus itself
+    input  wire       driving,     // this node sends a dominant bit
     input  wire       hard_en,     // high when a dominant bit would be a start of frame
     output wire       bit_start,
     output wire       sample,
@@ -52,7 +56,7 @@ module can_btl (
     wire [5:0] last  = sp + {2'b00, cfg_tseg2};              // the last quantum of the bit
     wire [5:0] jump  = {4'b0000, cfg_sjw} + 6'd1;
     wire [2:0] hold  = (cfg_sjw == 2'd0) ? 3'd2 : jump[2:0];
-    wire       edge_ = tick & prev & ~sync1 & sync_en;
+    wire       edge_ = tick & prev & ~sync1 & ~(driving & (q <= sp));
     wire       may   = last_sample & ~synced;
     wire       hard  = edge_ & hard_en & (held != hold);
     wire       late  = edge_ & ~hard_en & may & (q <= sp);

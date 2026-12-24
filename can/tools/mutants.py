@@ -4,7 +4,8 @@
   send     bits on the bus against mkm-can's encoder
   receive  bit strings, good and damaged, against the decoders
   loop     two copies of the same broken node talk to each other
-  bus      three nodes with flipped bits and short spikes (bus.py)
+  bus      three nodes with wrong bits and short spikes (bus.py)
+  arbitration  two or three nodes that start together (bus.py)
   race     a request to send while another node starts a frame
 The loop column shows why an outside reference is needed: a node that is wrong in the same
 way on both sides understands itself.
@@ -37,7 +38,6 @@ MUTANTS = [
      "end\n                    S_ACK_DELIM: begin\n if (is_tx) tx_acked <= ~bit_val;\n"),
     ("sender: starts after 2 pause bits", BSP, "(state == S_IDLE) & pending",
      "((state == S_IDLE) | ((state == S_INTER) & field_end)) & pending"),
-    ("sender: starts although the bus just went low", BSP, "& pending & bit_val", "& pending"),
     ("both sides: CRC polynomial wrong in one bit", CRC, "15'h4599", "15'h4589"),
     ("both sides: end of frame one bit short", BSP, "count <= 6'd6;", "count <= 6'd5;"),
     ("receiver: stuff bits go into the CRC", BSP, "sample & stuffed & ~is_stuff", "sample & stuffed"),
@@ -63,10 +63,24 @@ MUTANTS = [
      "state       <= S_DELIM;\n            count       <= 6'd10;\n        end\n    endtask"),
     ("receiver: no delimiter after a dominant last bit", BSP, "bit_val ? S_INTER : S_DELIM", "S_INTER"),
     ("receiver: start bit in the third pause bit missed", BSP, "else         start_of_frame;", "else         state <= S_WAIT;"),
-    ("node: no sync while a request waits", NODE, "(tx & ~is_tx)", "(tx & ~is_tx & ~pending)"),
+    ("node: no sync while a request waits", NODE, ".driving(~tx)", ".driving(~tx | pending)"),
     ("node: acknowledges its own frame", BSP, "tx <= is_tx ? ser_bit : ~(send_start | send_ack);",
      "tx <= (is_tx ? ser_bit : ~send_start) & ~send_ack;"),
-    ("node: follows the edge of its own ACK", NODE, "(tx & ~is_tx)", "(~is_tx)"),
+    ("node: follows its own edges", TIME, " & ~(driving & (q <= sp))", ""),
+    ("arbitration: the loser goes on sending", BSP, "if (sent_1_read_0 & arbitration) begin", "if (1'b0) begin"),
+    ("arbitration: the loser forgets its own frame", NODE, "(tx_done | tx_err)", "(tx_done | tx_err | tx_lost)"),
+    ("arbitration: SRR and RTR do not count", BSP, "(state == S_ID_A) | (state == S_RTR_SRR)", "(state == S_ID_A)"),
+    ("arbitration: IDE does not count", BSP, "| (state == S_IDE) |", "|"),
+    ("arbitration: the second part of the id does not count", BSP, "(state == S_ID_B) | (state == S_RTR);", "(state == S_RTR);"),
+    ("arbitration: RTR of an extended frame does not count", BSP, "(state == S_ID_B) | (state == S_RTR);", "(state == S_ID_B);"),
+    ("arbitration: a wrong stuff bit counts as lost", BSP, "end else if (sample & is_stuff) begin",
+     "end else if (sample & is_stuff & ~(sent_1_read_0 & arbitration)) begin"),
+    ("arbitration: CRC not cleared before the next try", SER, ".clear(load)", ".clear(rst)"),
+    ("late join: only with a start bit of its own", BSP, "<= pending;\n", "<= pending & own_start;\n"),
+    ("late join: not in the third pause bit", BSP, "<= pending;\n", "<= pending & (state == S_IDLE);\n"),
+    ("late join: sends a start bit first", BSP, "is_tx ? ser_bit :", "is_tx ? ser_bit & ~(state == S_ID_A & count == 6'd10) :"),
+    ("bit error: sent recessive and read dominant is ignored", BSP, "(sent_1_read_0 & ~arbitration & (state != S_ACK))", "1'b0"),
+    ("bit error: sent dominant and read recessive is ignored", BSP, "sent_0_read_1 | (", "("),
     ("timing: no hard sync", TIME, "edge_ & hard_en & (held != hold);", "1'b0;"),
     ("timing: late edges ignored", TIME, "late  = edge_ &", "late  = 1'b0 &"),
     ("timing: early edges ignored", TIME, "early = edge_ &", "early = 1'b0 &"),
@@ -78,7 +92,7 @@ MUTANTS = [
 # Simulation has no metastability, so this one cannot be seen here.
 EXPECTED_MISS = {"timing: one flip-flop on the bus input"}
 
-CHECKS = ("send", "receive", "loop", "race", "bus")
+CHECKS = ("send", "receive", "loop", "race", "bus", "arbitration")
 
 
 def run(exe, bus_exe, frames, strings, want):
@@ -89,7 +103,9 @@ def run(exe, bus_exe, frames, strings, want):
             len(compare.check_loop(exe, frames[:60])),
             len(compare.check_race(exe, 16, 60, random.Random(3), stats)),
             len(bus.check_turns(bus_exe, 16, 100, random.Random(4), stats))
-            + len(bus.check_spikes(bus_exe, 16, 60, random.Random(5), stats))]
+            + len(bus.check_spikes(bus_exe, 16, 60, random.Random(5), stats))
+            + len(bus.check_bit_errors(bus_exe, 16, 2, random.Random(6), stats)[1]),
+            len(bus.check_arbitration(bus_exe, bus.SHORT, 200, random.Random(7), stats))]
 
 
 def work():
@@ -120,7 +136,7 @@ def try_mutant(number):
 def main():
     frames, strings, want = work()
     print(f"{len(frames)} frames to send, {len(strings)} bit strings to receive, 60 frames between two nodes, "
-          "60 races, 160 frames with three nodes")
+          "60 races, three nodes with wrong bits, 200 arbitrations")
     clean = run(compare.compile_tb(16), bus.compile_bus(bus.SHORT), frames, strings, want)
     print(f"{'the design as it is':60} {clean} differences", flush=True)
     if any(clean):
@@ -131,7 +147,7 @@ def main():
         for (name, *_), counts in zip(MUTANTS, pool.imap(try_mutant, range(len(MUTANTS)))):
             if isinstance(counts, int):
                 sys.exit(f"{name}: text found {counts} times")
-            seen = "  ".join(f"{word}: {'caught' if n else 'missed'}" for word, n in zip(CHECKS, counts))
+            seen = "  ".join(f"{word}: {'caught' if n else '-     '}" for word, n in zip(CHECKS, counts))
             print(f"{name:60} {seen}", flush=True)
             caught += any(counts)
             only_outside += any(counts) and not counts[2]

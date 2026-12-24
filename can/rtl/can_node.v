@@ -6,7 +6,9 @@
 // receive side.
 //
 // To send: hold tx_valid until tx_ready is high. Then the frame is in the buffer and stays there
-// until tx_done. The buffer holds one frame, and tx_ready is low while it is in use.
+// until tx_done or tx_err. The buffer holds one frame, and tx_ready is low while it is in use.
+// When the node loses arbitration (tx_lost), it receives the other frame and then tries again by
+// itself. After an error (tx_err) it does not: the frame is dropped.
 // A length code of 9 to 15 is sent as it is, with 8 data bytes, as CAN 2.0 allows.
 //
 // The cfg_* inputs set the bit timing, see can_btl. Hold them while the node is out of reset.
@@ -29,6 +31,8 @@ module can_node (
     input  wire [63:0] tx_data,     // byte 0 (sent first) in bits 7 to 0
     output wire        tx_done,
     output wire        tx_acked,
+    output wire        tx_lost,
+    output wire        tx_err,
 
     output wire        rx_valid,
     output wire [28:0] rx_id,
@@ -37,7 +41,7 @@ module can_node (
     output wire [3:0]  rx_dlc,
     output wire [63:0] rx_data,
     output wire        rx_err,
-    output wire [1:0]  rx_err_code
+    output wire [1:0]  rx_err_code  // valid with rx_err and with tx_err
 );
     wire bit_start, sample, bit_val, hard_en, is_tx, ser_load, ser_next, ser_bit;
 
@@ -52,7 +56,7 @@ module can_node (
     always @(posedge clk) begin
         if (rst) begin
             pending <= 1'b0;
-        end else if (tx_done) begin
+        end else if (tx_done | tx_err) begin
             pending <= 1'b0;
         end else if (tx_valid & tx_ready) begin
             pending <= 1'b1;
@@ -62,7 +66,7 @@ module can_node (
 
     can_btl u_btl (
         .clk(clk), .rst(rst), .cfg_brp(cfg_brp), .cfg_tseg1(cfg_tseg1), .cfg_tseg2(cfg_tseg2),
-        .cfg_sjw(cfg_sjw), .rx(rx), .sync_en(tx & ~is_tx), .hard_en(hard_en),
+        .cfg_sjw(cfg_sjw), .rx(rx), .driving(~tx), .hard_en(hard_en),
         .bit_start(bit_start), .sample(sample), .bit_val(bit_val));
 
     can_txser u_txser (
@@ -72,7 +76,8 @@ module can_node (
     can_bsp u_bsp (
         .clk(clk), .rst(rst), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
         .pending(pending), .ser_bit(ser_bit), .ser_load(ser_load), .ser_next(ser_next), .tx(tx),
-        .is_tx(is_tx), .tx_done(tx_done), .tx_acked(tx_acked), .hard_en(hard_en),
+        .is_tx(is_tx), .tx_done(tx_done), .tx_acked(tx_acked), .tx_lost(tx_lost),
+        .tx_err(tx_err), .hard_en(hard_en),
         .rx_valid(rx_valid), .rx_id(rx_id), .rx_ext(rx_ext), .rx_rtr(rx_rtr), .rx_dlc(rx_dlc),
         .rx_data(rx_data), .rx_err(rx_err), .rx_err_code(rx_err_code));
 endmodule
