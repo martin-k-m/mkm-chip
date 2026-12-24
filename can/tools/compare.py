@@ -145,8 +145,8 @@ def check_references(vectors, stats):
     """mkm-can and follow() must agree wherever follow() has no note. Returns the expected results."""
     want, problems = [], []
     for kind, wire in vectors:
-        results = canref.follow_all(wire)
-        want.append([result[:4] for result in results])
+        results, ready = canref.follow_all(wire)
+        want.append(([result[:4] for result in results], ready))
         stats["bit strings with more than one result"] += len(results) > 1
         verdict, at, frame, _, notes = results[0]
         start = wire.index(0)
@@ -178,17 +178,18 @@ def rx_lines(vectors, want, clocks, rng, spread, noise=True):
     1 clock further off than a resync can correct at once, with an otherwise exact bit time.
     """
     lines = []
-    for (_, wire), results in zip(vectors, want):
+    for (_, wire), (_, ready) in zip(vectors, want):
         period = round(clocks * CLOCK_PS * (1 + rng.uniform(-spread, spread)))
-        clean = len(results) == 1 and results[0][0] == "ok" and wire[-1] == 1
-        gap = rng.choice([2, 2, 3, 3, 4, 7, 15]) if clean else rng.randint(26, 32)       # time to find an error and wait 11 bits
-        glitch = 3 if noise and gap >= 14 and rng.random() < 0.3 else 0
+        # Often the next frame starts at the first bit where it may, also after an error.
+        extra = rng.choice([0, 0, 0, 1, 2, 5, 12])
+        gap = max(2, ready - len(wire)) + extra
+        glitch = 3 if noise and extra >= 5 and rng.random() < 0.3 else 0
         before_edge = [i for i in range(len(wire) - 1) if wire[i] == 1 and wire[i + 1] == 0]
         step_bit, step = -1, 0
         if noise and before_edge and rng.random() < 0.3:
             period = clocks * CLOCK_PS
             step_bit, step = rng.choice(before_edge), rng.choice([-1, 1]) * (clocks // 8 + 1) * CLOCK_PS
-        lines.append(f"{period} {gap} {rng.randrange(period)} {glitch} {step_bit} {step} {len(wire)} {''.join(map(str, wire))}")
+        lines.append(f"{period} {gap} {rng.choice([0, rng.randrange(period)])} {glitch} {step_bit} {step} {len(wire)} {''.join(map(str, wire))}")
     return lines
 
 
@@ -205,7 +206,7 @@ def check_rx(exe, clocks, vectors, want, rng, spread=0.005):
             events[words[1]].append((CODES.get(words[3], "?"), words[2], None))
         elif words[0] == "A":
             acks[words[1]].append((words[2], words[3]))
-    for k, ((kind, _), results) in enumerate(zip(vectors, want)):
+    for k, ((kind, _), (results, _)) in enumerate(zip(vectors, want)):
         expected = [(verdict, str(at), expected_frame(frame) if frame else None) for verdict, at, frame, _ in results]
         if events[str(k)] != expected:
             problems.append(f"rx: vector {k} ({kind}): got {events[str(k)]}, wanted {expected}")
@@ -230,6 +231,48 @@ def check_loop(exe, frames):
         return []
     first = next((i for i, (a, b) in enumerate(zip(log, want)) if a != b), min(len(log), len(want)))
     return [f"loop: line {first}: got {log[first:first + 1]}, wanted {want[first:first + 1]}"]
+
+
+# ------------------------------ a request while another node starts a frame
+
+def received(node, frame):
+    ident, ext, rtr, dlc, data = expected_frame(frame)
+    return f"R {node} {ident:08x} {ext} {rtr} {dlc:x} {data:016x}"
+
+
+def check_race(exe, clocks, count, rng, stats):
+    """Node a gets a request up to one bit before or after the testbench starts a frame.
+
+    If a has not started within the delay of its input flip-flops, it must receive and acknowledge
+    that frame and send its own afterwards. If a was first (or as good as), the testbench gives way:
+    two senders at once is arbitration, which is not there yet. Node b listens to everything.
+    """
+    lines, cases = [], []
+    for _ in range(count):
+        own, other = random_frame(rng), random_frame(rng)
+        wire = canref.c_encode(other, 0)
+        lines.append(f"{rng.randrange(2 * clocks * CLOCK_PS)} {rng.randrange(clocks * CLOCK_PS)} "
+                     f"{tx_line(own, len(wire))} {''.join(map(str, wire))}")
+        cases.append((own, other))
+    log = simulate(exe, "race", lines)
+    problems = [] if log[-1:] == ["END"] else ["race: no end of simulation"]
+    rounds, current = [], []
+    for line in log:
+        if line == "NEXT":
+            rounds.append(sorted(current))
+            current = []
+        else:
+            current.append(line)
+    if len(rounds) != count:
+        problems.append(f"race: {len(rounds)} rounds, wanted {count}")
+    for k, (got, (own, other)) in enumerate(zip(rounds, cases)):
+        waited = "P" in got
+        stats["waited" if waited else "first"] += 1
+        want = [received("b", own), "T a 1"]
+        want += ["P", "K 1", received("a", other), received("b", other)] if waited else ["C"]
+        if got != sorted(want):
+            problems.append(f"race: round {k}: got {got}, wanted {sorted(want)}")
+    return problems
 
 
 # --------------------------------------------------------------------- main
@@ -273,6 +316,12 @@ def main():
         found = check_loop(exe, frames)
         print(f"  two nodes: {looped} frames, clocks 0.4 % apart: {len(found)} differences", flush=True)
         problems += found
+
+        races = collections.Counter()
+        found = check_race(exe, clocks, looped // 2, rng, races)
+        print(f"  request while another node starts: {looped // 2} rounds, the node waited in {races['waited']} "
+              f"and was first in {races['first']}: {len(found)} differences", flush=True)
+        problems += found
     print("\nReceive side, all three together:")
     for key in sorted(stats):
         print(f"  {stats[key]:6} {key}")
@@ -301,7 +350,7 @@ def tolerance():
                 words = line.split()
                 if words[0] == "V":
                     frames[words[1]] = logged_frame(words[3:])
-            right[step] = sum(frames.get(str(k)) == expected_frame(w[0][2]) for k, w in enumerate(want))
+            right[step] = sum(frames.get(str(k)) == expected_frame(w[0][0][2]) for k, w in enumerate(want))
         print(f"{clocks} clocks per bit, right frames out of {len(vectors)}, sender's bit time off by:")
         print("  " + "  ".join(f"{step / 4:+.2f}%:{count}" for step, count in right.items()))
         low = high = 0

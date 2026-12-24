@@ -4,6 +4,8 @@
 //   +MODE=tx    node a sends frames. The log holds every bit on the bus.
 //   +MODE=rx    the testbench plays bit strings, each at its own speed. The log holds
 //               frames, errors and ACK pulses, with the number of the bit they came in.
+//   +MODE=race  node a gets a request to send close to the moment when the testbench starts
+//               a frame. Node b listens.
 //   +MODE=loop  nodes a and b, on clocks that differ by 0.4 %, send in turns.
 `timescale 1ns / 1ps
 module tb_can;
@@ -103,11 +105,11 @@ module tb_can;
 
     // -------------------------------------------------------------- loop
     integer waited;
-    always @(posedge clka) if (mode == "loop" && !rst) begin
+    always @(posedge clka) if ((mode == "loop" || mode == "race") && !rst) begin
         if (oka) $fdisplay(fout, "R a %h %b %b %h %h", ida, exa, rra, dla, daa);
         if (era) $fdisplay(fout, "E a %0d", eca);
     end
-    always @(posedge clkb) if (mode == "loop" && !rst) begin
+    always @(posedge clkb) if ((mode == "loop" || mode == "race") && !rst) begin
         if (okb) $fdisplay(fout, "R b %h %b %b %h %h", idb, exb, rrb, dlb, dab);
         if (erb) $fdisplay(fout, "E b %0d", ecb);
     end
@@ -159,6 +161,44 @@ module tb_can;
                 #(frac / 1000.0);
             end
             #(20 * N * 10);
+        end else if (mode == "race") begin
+            @(posedge clkb) #1 rst_b = 0;
+            while ($fscanf(fin, "%d %d %h %h %h %h %h %d %b", per, frac, id, ext, rtr, dlc, data, nb, v) == 9) begin
+                #(20 * N * 10 + frac / 1000.0);
+                fork
+                    begin                                    // the request, `per` ps from now
+                        #(per / 1000.0) @(negedge clka) va = 1;
+                        waited = 0;
+                        @(posedge clka);
+                        while (!rda && waited < 400 * N) begin waited = waited + 1; @(posedge clka); end
+                        #1 va = 0;
+                        while (!dna && waited < 800 * N) begin waited = waited + 1; @(posedge clka); end
+                        $fdisplay(fout, "T a %b", aka);
+                    end
+                    begin                                    // the other frame, one bit from now
+                        #(N * 10);
+                        if (txa) begin
+                            line = 0;
+                            #22;                             // the input flip-flops of node a need 2 clocks
+                        end
+                        if (!txa) begin
+                            line = 1;
+                            $fdisplay(fout, "C");
+                        end else begin
+                            $fdisplay(fout, "P");
+                            #(N * 10 - 22);
+                            for (i = 1; i < nb; i = i + 1) begin
+                                line = v[nb - 1 - i];
+                                #(N * 5);
+                                if (i == nb - 9) $fdisplay(fout, "K %b", !txa);   // node a's own ACK
+                                #(N * 5);
+                            end
+                            line = 1;
+                        end
+                    end
+                join
+                $fdisplay(fout, "NEXT");
+            end
         end else begin
             @(posedge clkb) #1 rst_b = 0;
             read_frame;

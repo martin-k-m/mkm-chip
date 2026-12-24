@@ -3,7 +3,7 @@
 1. mkm-can's C code (src/can.c, written earlier for another project and fetched at a pinned
    commit). Used as it is, through ctypes.
 2. follow(): a small decoder in Python. It exists because mkm-can is stricter than CAN 2.0
-   in four places. follow() takes the CAN 2.0 view there and writes a note. Where it writes
+   or different in a few places. follow() takes the CAN 2.0 view there and writes a note. Where it writes
    no note, both must agree. compare.py checks that.
 """
 import ctypes
@@ -17,7 +17,7 @@ BUILD = os.path.join(ROOT, "build")
 EXT, RTR = 1, 2                                  # CAN_FLAG_EXT, CAN_FLAG_RTR
 STATUS = {0: "ok", -4: "stuff", -5: "crc", -6: "form"}
 TRUNCATED = -3
-PAD = [1] * 24                                   # idle bus after a frame
+PAD = [1] * 40                                   # idle bus after a frame
 
 
 class Frame(ctypes.Structure):
@@ -120,27 +120,39 @@ class Bad(Exception):
     pass
 
 
-def follow_all(line):
-    """Every result a receiver must give for these bits, in order.
+def next_start(wire, at, delimiter):
+    """The first bit where a dominant level is a start bit, if the pause begins at bit `at`.
 
-    There can be more than one: damage can make 11 recessive bits in a row in the middle of a
-    frame. After an error that means "bus idle", so the next dominant bit is a new start bit.
+    After an error or an overload the pause comes after a delimiter of 8 recessive bits. The pause
+    has 3 bits. A dominant bit in the first two means overload, in the third it is a start bit.
+    """
+    while True:
+        run = 0
+        while delimiter and run < 8:
+            run = run + 1 if wire[at] else 0
+            at += 1
+        if 0 not in wire[at:at + 2]:
+            return at + 2
+        at += wire[at:at + 2].index(0) + 1
+        delimiter = True
+
+
+def follow_all(line):
+    """Every result a receiver must give for these bits, and the first bit where the next frame may start.
+
+    There can be more than one result: damage can make a delimiter and a pause in the middle of
+    a frame, and then the next dominant bit is a new start bit.
     """
     wire = line + PAD
     results, start = [], 0
     while 0 in wire[start:]:
         results.append(follow(wire, start))
         verdict, at = results[-1][:2]
-        if verdict == "ok" and wire[at + 1] == 1:
-            start = at + 4                       # last end-of-frame bit, then 2 bits of the pause
-            if 0 in wire[at + 2:start]:
-                raise ValueError("overload frame: not modelled")
-            continue
-        start = at + 1 if verdict != "ok" else at + 2
-        while start < len(wire) and wire[start:start + 11] != [1] * 11:
-            start += 1
-        start += 11
-    return results
+        if verdict == "ok":                      # known one bit before the end of the frame
+            start = next_start(wire, at + 2, delimiter=wire[at + 1] == 0)
+        else:
+            start = next_start(wire, at + 1, delimiter=True)
+    return results, start
 
 
 def follow(wire, start):
@@ -197,7 +209,9 @@ def follow(wire, start):
         good = take(15) == want
         unstuff()
         if fixed() == 0:                         # CRC delimiter
-            raise Bad("form" if good else "crc")
+            if not good:
+                notes.append("CRC and CRC delimiter both wrong")
+            raise Bad("form")
         if good:
             ack_at = pos
         fixed()                                  # ACK slot: either value is fine for a receiver
