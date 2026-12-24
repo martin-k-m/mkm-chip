@@ -39,7 +39,8 @@ OURS = (0, 2)
 # Where the other core differs from CAN 2.0: (name, rule, [(text that is there exactly once in its can_bsp.v, replacement)]).
 # "B 3.2.5" is Part B of the Bosch text, chapter 3.2.5.
 FIXES = [
-    ("receive buffer: the byte counter is not cleared when a frame breaks off in its data, so the next good frame has its bytes moved",
+    ("receive buffer: the byte counter is not cleared when a frame breaks off in its data or its CRC, so the next good frame has its bytes moved, "
+     "or comes out with the data of the broken frame",
      "B 5: a frame without an error is valid, and its data is what was sent",
      [("else if (sample_point & go_rx_crc_lim)", "else if ((sample_point & go_rx_crc_lim) | go_rx_id1)")]),
     ("role: it counts as the transmitter for too long: after it lost arbitration, and in a frame of another node that follows its own "
@@ -51,27 +52,35 @@ FIXES = [
      "B 3.2.5, note: a waiting node takes that bit as its start bit and sends its id next",
      [("else if (go_rx_idle | error_frame_ended)\n    arbitration_lost", "else if (go_rx_idle | error_frame_ended | go_rx_inter)\n    arbitration_lost")]),
     ("stuff bit in the id, sent recessive and read dominant: it takes that as lost arbitration too, and counts on as a receiver",
-     "B 8, rule 3, exception 2: this is a stuff error of a transmitter",
+     "B 8, rule 3, exception 2: this is a stuff error of a transmitter. The general text on arbitration (B 2) could be read the other way, but the "
+     "exception is the more specific rule",
      [("transmitter & sample_point & tx & arbitration_field & ~sampled_bit", "transmitter & sample_point & tx & arbitration_field & ~sampled_bit & ~bit_de_stuff")]),
     ("stuff bit right after RTR, sent recessive and read dominant: it counts nothing",
-     "A 8, rule 3, exception 2: only a stuff bit before the RTR bit counts nothing",
+     "A 7, rule 3, exception 2: only a stuff bit before the RTR bit counts nothing. This rests on Part A. Part B alone is not clear",
      [("arbitration_field & sample_point & tx & (~sampled_bit)))", "arbitration_field & ~rx_ide & sample_point & tx & (~sampled_bit)))")]),
     ("passive flag: it counts dominant bits for rule 6 before the flag is over, and also when they are not in a row",
      "B 8, rule 6: the 8th consecutive dominant bit after the passive flag. B 3.2.3: the flag ends after 6 equal bits",
      [("((error_cnt1 == 3'd7) | (overload_cnt1",
        "((node_error_passive & error_frame ? passive_cnt == 3'h6 : error_cnt1 == 3'd7) | (overload_cnt1")]),
-    ("suspend: if another node starts in the last of the 8 bits, it sends its own id on top of that frame",
+    ("suspend: if another node starts in the last of the 8 bits, it joins the arbitration with its own frame instead of receiving",
      "B 3.2.5: if another station starts during these 8 bits, the waiting one becomes receiver",
      [("(~suspend | (susp_cnt == 3'h7))", "(~suspend)"),
       ("(~suspend | (sample_point & (susp_cnt == 3'h7)))", "(~suspend | (sample_point & sampled_bit & (susp_cnt == 3'h7)))")]),
     ("error passive: when an overload frame breaks off the error frame that brings a counter to 128, it stays error active, and so it does not suspend",
      "B 8, rule 9: a node is error passive when a counter is at 128 or more",
-     [("(error_frame_ended | go_error_frame | (~reset_mode)", "(error_frame_ended | go_error_frame | go_overload_frame | overload_frame_ended | (~reset_mode)")]),
-    ("receive buffer: a frame that breaks off at its last CRC bit is stored as a good one, if an overload frame breaks off the error frame",
+     [("(error_frame_ended | go_error_frame | (~reset_mode)", "(error_frame_ended | go_error_frame | go_overload_frame | (~reset_mode)")]),
+    ("receive buffer: a sender that finds an error at its last CRC bit stores its own broken frame as a received one, if an overload frame breaks off "
+     "the error frame",
      "B 5: a frame is valid only if there is no error until the last but one bit",
      [("go_rx_inter & id_ok & (~error_frame_ended) &", "go_rx_inter & id_ok & (~error_frame_ended) & (~overload_frame_ended) &")]),
+    ("error passive: when dominant bits after an overload flag bring a counter to 128 (rule 6), it stays error active, and so it does not suspend",
+     "B 8, rules 6 and 9: a node is error passive when a counter is at 128 or more",
+     [("(~reset_mode) & reset_mode_q) & (~node_bus_off))", "(~reset_mode) & reset_mode_q | overload_frame_ended) & (~node_bus_off))")]),
 ]
 EVERY = tuple(range(len(FIXES)))
+# 8 and 10 are one missing step, that the state is not looked at again in an overload frame, met in two ways. Change 10 would repair 8 too. So to
+# show 8, change 10 is left out as well, and only rounds that differ then, but not with change 8 in place, count.
+ALSO_WITHOUT = {7: (9,)}
 
 # Bugs in our node, sender and receiver alike, so that two copies of it would agree: (name, [(file, text, replacement)])
 BUGS = [
@@ -219,13 +228,14 @@ def talk(job):
 
 # ------------------------------------------------------------------ errors
 
+RULE6 = "counter reaches 128 in an overload frame"
 CUT = "error frame broken off by an overload frame"
 EARLY = "start in the third pause bit or in suspend"
-# (check of errors.py, or EARLY or CUT, parts)
+# (check of errors.py, or EARLY, CUT or RULE6, parts)
 CHECKS = (("one wrong bit", 5), ("wrong bits at random", 4), ("wrong bits at a chosen place", 2), ("own clocks", 2),
           ("counters and wrong bits at random", 2), ("chosen place, error-passive nodes", 2), ("stuff bits around RTR", 1), ("lone node", 1),
-          ("broken transmitter", 1), ("stuck bus", 2), (EARLY, 3), (CUT, 2))
-SHORT = (EARLY, CUT, "wrong bits at random", "wrong bits at a chosen place", "chosen place, error-passive nodes", "stuff bits around RTR")     # to try each change
+          ("broken transmitter", 1), ("stuck bus", 2), (EARLY, 3), (CUT, 2), (RULE6, 1))
+SHORT = (EARLY, CUT, RULE6, "wrong bits at random", "wrong bits at a chosen place", "chosen place, error-passive nodes", "stuff bits around RTR")     # to try each change
 
 
 def counters_the_other_core_takes(rng, original=errors.some_counters):
@@ -282,12 +292,30 @@ def cut_error_frames(rng, count):
                     delays=errors.delays(rng), counters=tuple((rng.choice([0, rng.randint(118, 127)]) if n == sender else 0, 0) for n in range(NODES)))
 
 
+def overload_to_passive(rng, count):
+    """An error, an overload frame in the last bit of its delimiter, and then the bus stays dominant. The 14th dominant bit in a row counts 8 (rule 6)
+    and brings the transmit counter of the sender to 128 or more, inside the overload frame. Before its next try it must wait for the pause and 8 bits more."""
+    for k in range(count):
+        frame, sender = random_frame(rng), rng.choice([0, 1, 1])
+        first, length = rng.randrange(1, len(canref.c_encode(frame, 1)) - 12), rng.randrange(14, 21)
+        state = {"until": None}
+
+        def wrong(at, nodes, wire, first=first, sender=sender, length=length, state=state):
+            if at == first:
+                return tuple(int(n == sender) for n in range(NODES))
+            if state["until"] is None and nodes[sender].where == "delimiter 8":
+                state["until"] = at + length
+            return (int(state["until"] is not None and at <= state["until"] and wire),) * NODES
+        yield Round(f"{RULE6}, round {k}", [frame if n == sender else None for n in range(NODES)], wrong,
+                    delays=errors.delays(rng), counters=tuple((rng.randint(112, 119) if n == sender else 0, 0) for n in range(NODES)))
+
+
 def with_errors(job):
     """Play the same rounds on every simulation in `exes`."""
     name, part, exes = job
     stats = collections.Counter()
-    if name in (EARLY, CUT):
-        rounds = list({EARLY: early_starts, CUT: cut_error_frames}[name](random.Random(f"interop {name} {part}"), 60))
+    if name in (EARLY, CUT, RULE6):
+        rounds = list({EARLY: early_starts, CUT: cut_error_frames, RULE6: overload_to_passive}[name](random.Random(f"interop {name} {part}"), 60))
     else:
         rounds, _ = errors.rounds_for(name, 1000 + part, True, collections.Counter())
     out = {}
@@ -346,6 +374,27 @@ def bus_off(exe):
         elif len(lines) != off[-1] + 1:
             problems.append(f"{one.label}: came back without being asked")
     return groups, problems
+
+
+# ------------------------------------------------------------------ the receive buffer
+
+def old_data(exe):
+    """Fault 1 at its worst. The frame of node 0 breaks off in its CRC, and node 0 goes bus-off. So the next frame is another one, from node 2, with
+    another id and the same length. Judged by the frames alone: the other core gives out the new id with all the data of the broken frame."""
+    rng, rounds = random.Random("interop old data"), []
+    for k in range(20):
+        size, low = rng.randint(1, 4), rng.randrange(0x7F0)
+        first, second = ((ident, 0, 0, size, tuple(rng.randrange(256) for _ in range(size))) for ident in (low, rng.randrange(low + 1, 0x7FF)))
+        bit = len(canref.c_encode(first, 1)) - 22                # one of the first CRC bits
+        rounds.append(Round(f"old data {k}", [first, None, second], lambda at, _, __, bit=bit: (int(at == bit), 0, 0),
+                            counters=((250, 0), (0, 0), (0, 0)), delays=errors.delays(rng)))
+    seen = collections.Counter()
+    for one, have in zip(rounds, simulate(exe, rounds, "olddata", True)):
+        first, second = one.frames[0], one.frames[2]
+        got = frames_of(have[1])
+        seen["the new id with the data of the broken frame" if got == [expected_frame(second[:4] + first[4:])]
+             else "the new frame as it was sent" if got == [expected_frame(second)] else "something else"] += 1
+    return seen
 
 
 # ------------------------------------------------------------------ all
@@ -421,16 +470,28 @@ def check_errors(pool):
 def check_each(pool):
     """Is every change needed? Without it alone, rounds must differ."""
     bad = []
-    exe = build_all(pool, [dict(name="asis16", clocks=16)] + [dict(name=f"without{k}", clocks=16, fixes=tuple(n for n in EVERY if n != k)) for k in EVERY])
-    found = {k: [] for k in EVERY}
+    exe = build_all(pool, [dict(name="asis16", clocks=16), dict(name="fixed16", clocks=16, fixes=EVERY)] + [dict(name=f"without{k}", clocks=16, fixes=tuple(n for n in EVERY if n != k and n not in ALSO_WITHOUT.get(k, ()))) for k in EVERY])
+    found = {k: {name: [] for name in SHORT} for k in EVERY}
     for name, _, out in pool.imap(with_errors, [(name, 0, {k: exe[f"without{k}"]}) for name in SHORT for k in EVERY]):
         for k, problems in out.items():
-            found[k] += problems
+            found[k][name] = problems
+    for k, others in ALSO_WITHOUT.items():
+        for name in SHORT:
+            known = {text.split(": node")[0] for other in others for text in found[other][name]}
+            found[k][name] = [text for text in found[k][name] if text.split(": node")[0] not in known]
     print("Where the other core differs from CAN 2.0. All changes of FIXES are made but one:")
     for k, (what, rule, _) in enumerate(FIXES):
-        print(f"  {k + 1}. {what}\n     {rule}\n     without this change {len(found[k])} rounds differ, for example {found[k][0][:420] if found[k] else 'NONE'}")
-        if not found[k]:
+        all_of_it = [text for problems in found[k].values() for text in problems]
+        where = ", ".join(f"{len(problems)} of '{name}'" for name, problems in found[k].items() if problems)
+        print(f"  {k + 1}. {what}\n     {rule}\n     without this change {len(all_of_it)} rounds differ: {where or 'NONE'}")
+        if all_of_it:
+            print(f"     for example {all_of_it[0][:420]}")
+        else:
             bad.append(f"change {k + 1} is not needed")
+    before, after = dict(old_data(exe["asis16"])), dict(old_data(exe["fixed16"]))
+    print(f"A frame breaks off in its CRC and another one follows. The other core as it is gives out {before}, with the changes {after}")
+    if before != {"the new id with the data of the broken frame": 20} or after != {"the new frame as it was sent": 20}:
+        bad.append("old data: not as described")
     groups, problems = bus_off(exe["asis16"])
     print(f"Bus-off of the other core as it is: 12 rounds, {len(problems)} problems. Groups of 11 recessive bits until it was back: {dict(groups)}")
     return bad + problems

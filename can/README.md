@@ -51,24 +51,29 @@ The size is a mapping estimate. For place and route see "Clock speed".
 | Two and three nodes start together | 2,000 rounds. Our nodes won the first arbitration 1,163 times, the other core 837 times. All losers received the winner's frame and then sent their own |
 | the same 3,000 rounds bit by bit | every level, pin and counter is the same |
 | Every bit after the start bit of 5 frames, and 14 bits after each frame, read wrong by all nodes, by the sender or by one receiver | 1,452 rounds. Both designs sent flags in all of them, and the sender sent its frame again when it had to. No frame was lost. 118 times the other core gave out wrong data, see 1 below |
-| Those and more: random wrong bits, chosen places, error-passive nodes, a stuck bus, clocks up to 0.6 % off | 2,944 rounds. 2,416 are the same in every bit, pin and counter, 528 differ |
-| the same rounds, after changing the 9 places below in the other core | all 2,944 are the same |
+| Those and more: random wrong bits, chosen places, error-passive nodes, a stuck bus, clocks up to 0.6 % off | 3,004 rounds. 2,435 are the same in every bit, pin and counter, 569 differ |
+| the same rounds, after changing the 10 places below in the other core | all 3,004 are the same |
 | Bus-off of the other core | silent in 12 of 12 rounds. 9 were asked to come back and did, after 128 groups of 11 recessive bits. It then waits for 11 more before it sends. Our node does not |
 | Bugs planted in our sender and receiver alike, which two copies of our node would not notice | 4 of 4 seen |
 
-**Where the other core differs from CAN 2.0.** Each one was read in the [Bosch text](https://customdesignspros.github.io/wp-content/uploads/CAN-specification.pdf) first. Then a small change was made in a copy of the other core that lives only during the test. With all changes no round differs. With any one of them missing, some do. So these nine explain everything that was seen. Two of them, 8 and 9, only showed up in a longer run with other random numbers, so there can be more that no round has met yet.
+**Where the other core differs from CAN 2.0.** Each one was checked against the [Bosch text](https://customdesignspros.github.io/wp-content/uploads/CAN-specification.pdf). For each the test makes a small change in a copy of the other core that lives only during the test. With all changes no round differs. With any one of them missing, some do, except that change 10 would repair 8 too: both are one missing step, met in two ways. So 8 is shown with both left out. So these ten explain everything that was seen. Two of them, 8 and 9, only showed up in a longer run with other random numbers, and 10 was found in a review, so there can be more that no round has met yet.
 
 | | The other core | Bosch CAN 2.0 |
 |---|---|---|
-| 1 | When a frame breaks off in its data, a byte counter keeps its value. The next good frame then has its bytes in the wrong places in the receive buffer | Part B, 5: a frame without an error is valid |
+| 1 | When a frame breaks off in its data or its CRC, a byte counter keeps its value. The next good frame then has its bytes in the wrong places in the receive buffer. If the broken frame had 1 to 4 bytes and the next one has as many, all the data of the broken frame comes out under the new id. The test shows this in 20 of 20 rounds | Part B, 5: a frame without an error is valid |
 | 2 | It stays "transmitter" after it lost arbitration, and in a frame that follows its own without an idle bit. So it waits 8 bits as a receiver, takes a dominant last bit as an error, or counts on the wrong counter | Part B, 3.4: transmitter only of its own message, and only until it loses arbitration |
 | 3 | After a lost arbitration it does not join a frame that starts in the third pause bit | Part B, 3.2.5, note: it starts to send there |
-| 4 | A recessive stuff bit in the id that is read dominant also counts as lost arbitration | Part B, 8, rule 3, exception 2: a stuff error of a transmitter |
-| 5 | The same for the stuff bit right after RTR: it counts nothing | Part A, 8, rule 3, exception 2: only before the RTR bit. Part B does not say it |
+| 4 | A recessive stuff bit in the id that is read dominant also counts as lost arbitration | Part B, 8, rule 3, exception 2: a stuff error of a transmitter. The general text on arbitration (Part B, 2) says that such a unit has lost arbitration, so it could be read the other way. The exception is the more specific rule |
+| 5 | The same for the stuff bit right after RTR: it counts nothing | Part A, 7, rule 3, exception 2: only before the RTR bit. This rests on Part A. Part B alone is not clear here |
 | 6 | For rule 6 it counts dominant bits during the passive flag, also when they are not in a row | Part B, 8, rule 6: 8 in a row after the flag |
-| 7 | An error-passive sender that reads a start bit in the last of its 8 suspend bits sends its id on top of it | Part B, 3.2.5: it becomes receiver |
+| 7 | An error-passive sender that reads a start bit in the last of its 8 suspend bits joins the arbitration with its own frame | Part B, 3.2.5: it becomes receiver |
 | 8 | If an overload frame breaks off the error frame that brings a counter to 128, it stays error active. So it sends again without the 8 suspend bits | Part B, 8, rule 9: error passive from 128 on |
-| 9 | A frame that breaks off at its last CRC bit is stored as a good one, if an overload frame then breaks off the error frame. The sender even receives its own frame that way | Part B, 5: valid only without an error |
+| 9 | A sender that finds an error at its last CRC bit stores its own broken frame as a received one, if an overload frame then breaks off the error frame. Only the sender can do this | Part B, 5: valid only without an error |
+| 10 | If dominant bits after an overload flag bring a counter to 128, it stays error active. So it sends again after 11 bits and not after 19 | Part B, 8, rules 6 and 9 |
+
+**One more, from reading only.** Its `can_btl.v` allows a hard sync in all three pause bits. The Bosch addendum of 1997, point 5, names only the end of the pause. No round here shows a difference that comes from this.
+
+**A workaround in the testbench.** The other core takes 1 off its transmit counter when it first finds the bus free after its reset mode. Rounds that start with a counter above 0 would then be off by 1. So `tb/tb_interop.v` writes one more than wanted. This also hides the effect itself, and it is not one of the ten.
 
 **What this does not show.** The rounds with wrong bits come from `errors.py`, and `noderef.py` says what is wanted there. The other core confirms it. The changes were made by the same session that wrote our node, each from the text. The other core changes its state error passive at the end of an error frame and not at the error, so that signal is not compared, but its flags and waiting times are. After its bus-off a round is not compared any more, because an SJA1000 then needs its software. The rounds with clocks that are off compare the frames, not each bit.
 
