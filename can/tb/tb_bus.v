@@ -18,6 +18,7 @@ module tb_bus;
     localparam [4:0] CFG_TSEG1 = TSEG1 - 1;
     localparam [3:0] CFG_TSEG2 = TSEG2 - 1;
     localparam [1:0] CFG_SJW   = SJW - 1;
+    reg quiet_mode = 0;                              // +QUIET: no error flags, see can_bsp
     localparam integer NODES = 3;
 
     reg  [NODES-1:0] clk = 0, rst = {NODES{1'b1}}, flip = 0, out = {NODES{1'b1}}, rx = {NODES{1'b1}}, waiting = 0, spiking = 0;
@@ -51,7 +52,7 @@ module tb_bus;
         wire        rext, rrtr;
         wire [3:0]  rdlc;
         wire [63:0] rdata;
-        wire [1:0]  code;
+        wire [2:0]  code;
         reg         req = 0;
         reg [1023:0] heard = 0;                      // what this node read, from its first dominant bit on
         integer      nheard = 0;
@@ -60,7 +61,7 @@ module tb_bus;
         always @(tx[g])          out[g] <= #(dout[g] / 1000.0) tx[g];
         always @(bus or flip[g] or spiking[g]) rx[g] <= #(din[g] / 1000.0) bus ^ flip[g] ^ spiking[g];
 
-        can_node dut (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+        can_node dut (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode), .recover(1'b0), .tec(), .rec(), .passive(), .bus_off(),
             .clk(clk[g]), .rst(rst[g]), .rx(rx[g]), .tx(tx[g]),
             .tx_valid(req), .tx_ready(ready), .tx_id(id[g]), .tx_ext(ext[g]), .tx_rtr(rtr[g]),
             .tx_dlc(dlc[g]), .tx_data(data[g]), .tx_done(done), .tx_acked(acked), .tx_lost(lost), .tx_err(failed), .rx_valid(valid),
@@ -131,6 +132,7 @@ module tb_bus;
             $dumpfile("build/bus.vcd");
             $dumpvars(0, tb_bus);
         end
+        quiet_mode = $test$plusargs("QUIET");
         fin  = $fopen(in_name, "r");
         fout = $fopen(out_name, "w");
         for (n = 0; n < NODES; n = n + 1) begin per[n] = 10_000; dout[n] = 0; din[n] = 0; flipbit[n] = -1; spikes[n] = 0; end
@@ -150,7 +152,7 @@ module tb_bus;
             go = 1;
             quiet  = 0;
             waited = 0;
-            while ((waiting != 0 || quiet < 20 * 4) && waited < 4 * 2000) begin
+            while ((waiting != 0 || quiet < 20 * 4) && waited < 4 * 800) begin
                 #(tbit / 4000.0);
                 quiet  = bus ? quiet + 1 : 0;
                 waited = waited + 1;

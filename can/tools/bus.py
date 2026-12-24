@@ -212,7 +212,7 @@ def check_turns(exe, clocks, count, rng, stats, delay_ps=CLOCK_PS):
         if expected:
             rounds.append(one)
             want.append(expected)
-    return differences("turns", simulate(exe, rounds), want)
+    return differences("turns", simulate(exe, rounds, ("+QUIET",)), want)
 
 
 # --------------------------------------------------------------- short spikes
@@ -377,9 +377,9 @@ def bit_error_expected(sender, nodes, stats):
         wire[slot] = 0
     events = {n: reported(results) for n in receivers}
     view = flipped(wire, bit)
-    head = canref.c_encode(frame, 0, arbitration_only=True)
+    rtr = canref.rtr_bit(frame)
     stuff = is_stuff_bit(sent, bit)
-    if sent[bit] and bit < len(head) and not stuff:
+    if sent[bit] and bit <= rtr and not stuff:
         # Looks like lost arbitration. The rest of the frame never comes: a stuff error, as a receiver.
         own, again = canref.follow_all(view)
         if ready > again + 1:                    # `again` is the third pause bit, its own start comes after it
@@ -390,7 +390,7 @@ def bit_error_expected(sender, nodes, stats):
         view, wire = (bits[:again + 1] + [1] * (again + 1 - len(bits)) + good for bits in (view, wire))
         stats["looks like lost arbitration, sent again later"] += 1
     else:
-        kind = "stuff" if stuff and sent[bit] and bit < len(head) else "bit"
+        kind = "stuff" if stuff and sent[bit] and bit < rtr else "bit"
         events[sender] = [("stopped: " + kind, None)]
         stats[f"stopped with a {kind} error"] += 1
     return events, {sender: view, **{n: wire for n in receivers}}
@@ -422,7 +422,7 @@ def check_bit_errors(exe, clocks, frames, rng, stats):
             if expected:
                 rounds.append((tbit, copy))
                 want.append(expected)
-    return len(rounds), differences("bit errors", simulate(exe, rounds), want)
+    return len(rounds), differences("bit errors", simulate(exe, rounds, ("+QUIET",)), want)
 
 
 # -------------------------------------------------------------------- demo

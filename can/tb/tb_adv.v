@@ -17,6 +17,7 @@ module tb_adv;
     localparam [4:0] CFG_TSEG1 = TSEG1 - 1;
     localparam [3:0] CFG_TSEG2 = TSEG2 - 1;
     localparam [1:0] CFG_SJW   = SJW - 1;
+    reg quiet_mode = 0;                              // +QUIET: no error flags, see can_bsp
 
     reg clk = 0, rst = 1, line = 1;
     always #5 clk = ~clk;
@@ -30,10 +31,10 @@ module tb_adv;
     wire [28:0] rid;
     wire [3:0]  rdlc;
     wire [63:0] rdata;
-    wire [1:0]  code;
+    wire [2:0]  code;
     wire        bus = tx & line;
 
-    can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+    can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode), .recover(1'b0), .tec(), .rec(), .passive(), .bus_off(),
         .clk(clk), .rst(rst), .rx(bus), .tx(tx),
         .tx_valid(va), .tx_ready(ready), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
         .tx_data(data), .tx_done(done), .tx_acked(acked), .tx_lost(), .tx_err(), .rx_valid(ok), .rx_id(rid),
@@ -86,6 +87,7 @@ module tb_adv;
             $display("need +IN +OUT");
             $finish;
         end
+        quiet_mode = $test$plusargs("QUIET");
         fin  = $fopen(in_name, "r");
         fout = $fopen(out_name, "w");
         repeat (4) @(negedge clk);

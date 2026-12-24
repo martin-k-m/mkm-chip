@@ -22,6 +22,7 @@ module tb_can;
     always #5.00 clka = ~clka;
     always #5.02 clkb = ~clkb;
 
+    reg         quiet_mode = 1;                     // no error flags where the testbench plays fixed bits
     reg         line = 1, ext_drive = 1;
     reg         va = 0, vb = 0;
     reg  [28:0] id;
@@ -33,15 +34,15 @@ module tb_can;
     wire        exa, exb, rra, rrb;
     wire [3:0]  dla, dlb;
     wire [63:0] daa, dab;
-    wire [1:0]  eca, ecb;
+    wire [2:0]  eca, ecb;
     wire        bus = txa & txb & line & ext_drive;
 
-    can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+    can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode), .recover(1'b0), .tec(), .rec(), .passive(), .bus_off(),
             .clk(clka), .rst(rst), .rx(bus), .tx(txa),
         .tx_valid(va), .tx_ready(rda), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
         .tx_data(data), .tx_done(dna), .tx_acked(aka), .tx_lost(lsa), .tx_err(), .rx_valid(oka), .rx_id(ida), .rx_ext(exa),
         .rx_rtr(rra), .rx_dlc(dla), .rx_data(daa), .rx_err(era), .rx_err_code(eca));
-    can_node b (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+    can_node b (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode), .recover(1'b0), .tec(), .rec(), .passive(), .bus_off(),
             .clk(clkb), .rst(rst_b), .rx(bus), .tx(txb),
         .tx_valid(vb), .tx_ready(rdb), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
         .tx_data(data), .tx_done(dnb), .tx_acked(akb), .tx_lost(), .tx_err(), .rx_valid(okb), .rx_id(idb), .rx_ext(exb),
@@ -132,6 +133,7 @@ module tb_can;
             $display("need +MODE +IN +OUT");
             $finish;
         end
+        quiet_mode = (mode == "tx" || mode == "rx");
         fin  = $fopen(in_name, "r");
         fout = $fopen(out_name, "w");
         repeat (4) @(posedge clka);

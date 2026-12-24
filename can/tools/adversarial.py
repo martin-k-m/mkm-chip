@@ -126,13 +126,17 @@ def compile_tb(clocks, rtl_dir=ROOT, name="adv"):
     return exe
 
 
-def run_cases(exe, cases):
-    """Simulate all cases in one go and return the failures as (label, text)."""
+def run_cases(exe, cases, quiet=True):
+    """Simulate all cases in one go and return the failures as (label, text).
+
+    Quiet nodes send no error flags. The attacks that contain errors or a sender without an ACK need that:
+    canref.follow_all() knows no flags. errors.py is the test for them.
+    """
     with open(exe + ".in", "w") as f:
         for i, case in enumerate(cases):
             f.write("\n".join(["R 1", f"M {i}"] + case.ops) + "\n")
     try:
-        subprocess.run(["vvp", "-n", exe, f"+IN={exe}.in", f"+OUT={exe}.out"],
+        subprocess.run(["vvp", "-n", exe, f"+IN={exe}.in", f"+OUT={exe}.out", *(["+QUIET"] if quiet else [])],
                        check=True, timeout=1500, stdout=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return [("simulation", "timeout")]
@@ -467,6 +471,9 @@ ATTACKS = [attack_glitch_start, attack_glitch_one, attack_glitch_many, attack_gl
            attack_phase, attack_drift, attack_truncated, attack_stuck, attack_garbage, attack_reset_rx, attack_reset_request,
            attack_reset_tx, attack_back_to_back, attack_request_during_rx]
 
+# Good frames only, so these run on the node as it is.
+NO_ERRORS = {attack_glitch_start, attack_glitch_one, attack_glitch_many, attack_glitch_run, attack_spike_on_idle, attack_drift}
+
 
 def suite(exe, clocks, scale, quiet=False):
     """{attack name: (cases, failures)}"""
@@ -479,7 +486,7 @@ def suite(exe, clocks, scale, quiet=False):
             return cases[-1]
 
         attack(new, clocks, random.Random(f"{attack.__name__} {clocks}"), scale)
-        failures = run_cases(exe, cases)
+        failures = run_cases(exe, cases, quiet=attack not in NO_ERRORS)
         out[attack.__name__[7:]] = (len(cases), failures)
         if not quiet:
             print(f"  {attack.__name__[7:]:18} {len(cases):5} cases, {len(failures):4} failed", flush=True)
@@ -504,7 +511,7 @@ def third_bit(exe, clocks):
             case.idle(12)
             case.checks.append(expect_rx([good(f) for f in frames]))
             cases.append(case)
-    bad = {label for label, _ in run_cases(exe, cases)}
+    bad = {label for label, _ in run_cases(exe, cases, quiet=False)}
     low = high = 0
     while low - 1 in steps and low - 1 not in bad:
         low -= 1
@@ -530,8 +537,7 @@ MUTANTS = [
     ("receiver: no wait for 11 recessive bits after reset", BSP,
      "state       <= S_WAIT;\n            count", "state       <= S_IDLE;\n            count"),
     ("receiver: a dominant bit does not restart the delimiter", BSP,
-     "if (!bit_val) begin\n                            count <= 6'd7;",
-     "if (!bit_val) begin\n                            count <= count;"),
+     "start again\n                            count <= 6'd7;", "start again\n                            count <= count;"),
 ]
 
 

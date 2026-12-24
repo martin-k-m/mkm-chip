@@ -18,12 +18,46 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y iverilog yosys
       # The C encoder and decoder come from martin-k-m/mkm-can at the commit in the Makefile.
+      - run: make fce
       - run: make deps
       - run: make compare
       - run: make bus
       - run: make demo
       - run: make tolerance
       - run: make synth
+  errors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: can
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: make deps
+      - run: make errors
+  errors-dense:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: can
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: make deps
+      - run: make errors-dense
+  errors-mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: can
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: make deps
+      - run: make errors-mutants
   mutants:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -48,7 +82,7 @@ jobs:
       - run: make adversarial
   formal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: can
