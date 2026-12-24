@@ -113,7 +113,7 @@ def parse(lines, count):
         elif words[0] == "T":
             log.done.append((int(words[1]) - base, words[2]))
         elif words[0] == "K":
-            log.edges.append((int(words[1]) - base, int(words[2])))
+            log.edges.append((int(words[1]) - base, int(words[2] == "1")))   # x counts as dominant
     return logs
 
 
@@ -232,15 +232,18 @@ def attack_glitch_run(new, clocks, rng, scale):
 
 
 def attack_spike_on_idle(new, clocks, rng, scale):
-    """A 1 clock spike on the idle bus, then a frame that starts 2 to 40 clocks later."""
-    for frame in (PLAIN, ONES):
-        for delay in range(2, 41):
-            case = new(f"spike on idle, start bit {delay} clocks later")
-            case.hold(0, CLOCK)
-            case.hold(1, (delay - 1) * CLOCK)
-            case.send(canref.c_encode(frame, 0))
-            case.idle(12)
-            case.checks.append(expect_rx([good(frame)]))
+    """A 1 clock spike on the idle bus, then a frame that starts 2 to 40 clocks later, also from a
+    sender at the limits of its clock."""
+    low, high = {12: (-1.00, 1.75), 16: (-1.50, 2.25), 25: (-1.50, 2.25)}[clocks]
+    for frame in (PLAIN, ONES, ZEROS):
+        for percent in (low, 0, high):
+            for delay in range(2, 41):
+                case = new(f"spike on idle, start bit {delay} clocks later, clock off by {percent} %")
+                case.hold(0, CLOCK)
+                case.hold(1, (delay - 1) * CLOCK)
+                case.send(canref.c_encode(frame, 0), period=round(clocks * CLOCK * (1 + percent / 100)))
+                case.idle(12)
+                case.checks.append(expect_rx([good(frame)]))
 
 
 def attack_phase(new, clocks, rng, scale):
