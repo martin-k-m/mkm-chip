@@ -20,6 +20,7 @@ jobs:
       # The C encoder and decoder come from martin-k-m/mkm-can at the commit in the Makefile.
       - run: make deps
       - run: make compare
+      - run: make bus
       - run: make tolerance
       - run: make mutants
       - run: make synth

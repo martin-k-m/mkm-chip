@@ -1,0 +1,132 @@
+// tb_bus: three nodes on one bus. Each node has its own clock, its own delay to the wire
+// and back, and its own flipped bit on the receive side. Like tb_can it judges nothing:
+// tools/bus.py makes the rounds and checks the log.
+//
+// A round is one line for the bus and one line for each node:
+//   bit time in ps, for the flips (the sender's), start gap in ps
+//   clock period, delay to the wire, delay from the wire (ps), request? (0/1), when (ps),
+//   id, ext, rtr, dlc, data, number of the bit to flip (-1: none)
+// The bits are counted from the first start bit on the wire. A round is over when all
+// requests are finished and the wire was recessive for 20 bits.
+`timescale 1ns / 1ps
+module tb_bus;
+    parameter integer N = 16;
+    localparam integer NODES = 3;
+
+    reg  [NODES-1:0] clk = 0, rst = {NODES{1'b1}}, flip = 0, out = {NODES{1'b1}}, rx = {NODES{1'b1}}, waiting = 0;
+    wire [NODES-1:0] tx;
+    wire             bus = &out;
+
+    integer per [0:NODES-1], dout [0:NODES-1], din [0:NODES-1], when_ [0:NODES-1], flipbit [0:NODES-1];
+    reg         want [0:NODES-1], ext [0:NODES-1], rtr [0:NODES-1];
+    reg  [28:0] id   [0:NODES-1];
+    reg  [3:0]  dlc  [0:NODES-1];
+    reg  [63:0] data [0:NODES-1];
+
+    reg     go = 0, first = 0;
+    integer tbit = 160_000, gap = 0;
+    integer fin, fout, got, n, quiet, waited;
+    time    t0;                                      // start of the round
+    reg [8*256-1:0] in_name, out_name;
+
+    // the first start bit of the round
+    always @(negedge bus) if (!first) begin
+        first = 1;
+        $fdisplay(fout, "S %0d", $rtoi(($realtime - t0) * 1000.0));
+    end
+
+    genvar g;
+    generate for (g = 0; g < NODES; g = g + 1) begin : node
+        wire        ready, done, acked, valid, err;
+        wire [28:0] rid;
+        wire        rext, rrtr;
+        wire [3:0]  rdlc;
+        wire [63:0] rdata;
+        wire [1:0]  code;
+        reg         req = 0;
+        reg [1023:0] heard = 0;                      // what this node read, from its first dominant bit on
+        integer      nheard = 0;
+
+        always #(per[g] / 2000.0) clk[g] = ~clk[g];
+        always @(tx[g])          out[g] <= #(dout[g] / 1000.0) tx[g];
+        always @(bus or flip[g]) rx[g]  <= #(din[g] / 1000.0) bus ^ flip[g];
+
+        can_node #(.CLKS_PER_BIT(N)) dut (.clk(clk[g]), .rst(rst[g]), .rx(rx[g]), .tx(tx[g]),
+            .tx_valid(req), .tx_ready(ready), .tx_id(id[g]), .tx_ext(ext[g]), .tx_rtr(rtr[g]),
+            .tx_dlc(dlc[g]), .tx_data(data[g]), .tx_done(done), .tx_acked(acked), .rx_valid(valid),
+            .rx_id(rid), .rx_ext(rext), .rx_rtr(rrtr), .rx_dlc(rdlc), .rx_data(rdata),
+            .rx_err(err), .rx_err_code(code));
+
+        always @(posedge clk[g]) if (!rst[g]) begin
+            if (valid) $fdisplay(fout, "R %0d %h %b %b %h %h", g, rid, rext, rrtr, rdlc, rdata);
+            if (err)   $fdisplay(fout, "E %0d %0d", g, code);
+            if (done) begin
+                $fdisplay(fout, "T %0d %b", g, acked);
+                waiting[g] = 0;
+            end
+            if (dut.sample && (nheard != 0 || !dut.bit_val)) begin
+                heard  = {heard[1022:0], dut.bit_val};
+                nheard = nheard + 1;
+            end
+        end
+
+        always @(posedge go) if (want[g]) begin
+            #(when_[g] / 1000.0) @(negedge clk[g]) req = 1;
+            $fdisplay(fout, "Q %0d %0d", g, $rtoi(($realtime - t0) * 1000.0));
+            @(posedge clk[g]);
+            while (!ready) @(posedge clk[g]);
+            #1 req = 0;
+        end
+
+        always @(posedge first) if (flipbit[g] >= 0) begin
+            #(flipbit[g] * (tbit / 1000.0)) flip[g] = 1;
+            #(tbit / 1000.0) flip[g] = 0;
+        end
+
+        always @(negedge go) begin
+            $fdisplay(fout, "H %0d %0d %b", g, nheard, heard);
+            heard  = 0;
+            nheard = 0;
+        end
+    end endgenerate
+
+    initial begin
+        if (!$value$plusargs("IN=%s", in_name) || !$value$plusargs("OUT=%s", out_name)) begin
+            $display("need +IN +OUT");
+            $finish;
+        end
+        if ($test$plusargs("VCD")) begin
+            $dumpfile("build/bus.vcd");
+            $dumpvars(0, tb_bus);
+        end
+        fin  = $fopen(in_name, "r");
+        fout = $fopen(out_name, "w");
+        for (n = 0; n < NODES; n = n + 1) begin per[n] = 10_000; dout[n] = 0; din[n] = 0; flipbit[n] = -1; end
+        #100 rst = 0;
+        #(14 * N * 10);
+        while ($fscanf(fin, "%d %d", tbit, gap) == 2) begin
+            for (n = 0; n < NODES; n = n + 1)
+                got = $fscanf(fin, "%d %d %d %b %d %h %b %b %h %h %d", per[n], dout[n], din[n], want[n], when_[n],
+                              id[n], ext[n], rtr[n], dlc[n], data[n], flipbit[n]);
+            #(gap / 1000.0);
+            for (n = 0; n < NODES; n = n + 1) waiting[n] = want[n];
+            t0 = $time;
+            #0.001 first = 0;
+            go = 1;
+            quiet  = 0;
+            waited = 0;
+            while ((waiting != 0 || quiet < 20 * 4) && waited < 4 * 2000) begin
+                #(tbit / 4000.0);
+                quiet  = bus ? quiet + 1 : 0;
+                waited = waited + 1;
+            end
+            if (waiting != 0) $fdisplay(fout, "TIMEOUT");
+            go = 0;
+            #1 waiting = 0;
+            $fdisplay(fout, "NEXT");
+        end
+        $fdisplay(fout, "END");
+        $fclose(fout);
+        $finish;
+    end
+endmodule
