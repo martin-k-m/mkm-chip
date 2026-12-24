@@ -64,6 +64,8 @@ An illegal instruction, `ecall`, `ebreak`, a misaligned load or store and a misa
 
 All of these are found in EX. Data requests go out one stage later, in MEM. Memory never reports an error here, so an instruction that has left EX always finishes. That makes traps simple: everything older completes, the trapping instruction and everything younger do nothing. CSRs are read and written in EX too, so they need no forwarding of their own.
 
+Two moments are easy to get wrong. The first: an instruction traps while the one behind it stalls for its value. The trap must win. The second: an instruction traps while an older load still waits for the memory. `ex_go` holds the trap back until the wait is over, so its state is saved once. Saved twice, the second time would store "interrupts were off" in `mstatus.MPIE`, and `mret` would not switch them on again.
+
 The core does not do misaligned loads in hardware. `sw/misaligned.S` is a trap handler that does them one byte at a time. The official test `ma_data` passes because of it.
 
 ## How it is checked
@@ -88,12 +90,14 @@ Before the predictor, a return address (from `jal`) could never be forwarded: a 
 
 The solver looks at a fixed number of clocks after the reset. The pipeline is five stages deep and every planted bug that is caught shows by clock 10, so 15 clocks with waits, or 25 with block RAM timing, leave some room. But that is an argument, not a proof. The tables and the gaps are in the [README](README.md#bounded-formal-check).
 
+**7. Traps and CSRs.** The official machine-mode tests, a directed test, and formal rules of our own in `formal/traps.sv`. The rules keep a second copy of the CSRs. It is updated from the list of finished instructions only, one at a time, as if there were no pipeline. When an instruction reads a CSR, the value must be the one in the copy. So a trap saved at the wrong moment shows, whatever the pipeline was doing. See the [README](README.md#traps-and-csrs).
+
 ## Weak points
 
 - One request at a time on each memory port. That is enough for block RAM, but it wastes time on memory with a long delay.
 - No interrupts, no multiply (M), no compressed instructions (C), no user mode, no counters such as `mcycle`.
 - `WFI` does nothing, which the spec allows. It is not compared with Spike, because Spike waits there for an interrupt.
-- The CSRs are only checked as far as the random programs read them. `misa`, the id registers and odd values in `mstatus` are not covered.
+- The formal rules for traps and CSRs and the directed test have the same author as the core. The specification allows some choices, for example what `mtval` holds. The rules check the choice made here.
 - The coverage list, the random generator and the planted bugs have the same author as the core. The official tests and Spike do not.
-- Random testing is not proof. The formal check is bounded to the first clocks after a reset and leaves out the CSRs.
-- The clock speed is a tool estimate, 13.4 MHz on an iCE40 UP5K. See [SOC.md](SOC.md).
+- Random testing is not proof. The formal checks are bounded to the first clocks after a reset.
+- The clock speed is a tool estimate, 13.1 MHz on an iCE40 UP5K. See [SOC.md](SOC.md).

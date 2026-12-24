@@ -53,4 +53,4 @@ Leave `screen` with Ctrl-A, then K.
 
 ## What you may say afterwards
 
-"A five-stage RV32I core I can explain, running a C program on an iCE40 UP5K at 12 MHz." Not the 13.4 MHz: that stays a tool estimate unless you raise the board clock and test it. The reset button does not reload the RAM.
+"A five-stage RV32I core I can explain, running a C program on an iCE40 UP5K at 12 MHz." Not the 13.1 MHz: that stays a tool estimate unless you raise the board clock and test it. The reset button does not reload the RAM.

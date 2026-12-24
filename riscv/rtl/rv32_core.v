@@ -43,7 +43,10 @@ module rv32_core #(
     parameter        LOAD_USE = 1,
     // 1: a 2-bit adder of its own finds misaligned loads and stores.
     // 0: the check uses the ALU result. Same behaviour, longer path.
-    parameter        ALIGN_ADDER = 1
+    parameter        ALIGN_ADDER = 1,
+    // 0: no forwarding. An instruction waits in ID until every value it reads is
+    // in the register file. Only there to measure what forwarding costs and saves.
+    parameter        FORWARD = 1
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -206,7 +209,12 @@ module rv32_core #(
     wire late_rs2   = id_use_rs2 && (id_rs2 == mem_rd);
     wire stall_mem  = (LOAD_USE == 2) && mem_load && (mem_rd != 5'd0) &&
                       id_valid && (late_rs1 || late_rs2);
-    assign stall = stall_ex || stall_mem;
+    // With FORWARD = 0 it waits for any instruction in EX or MEM that writes the
+    // register. The register file passes on what WB writes in this clock.
+    wire stall_any  = (FORWARD == 0) && id_valid &&
+                      ((ex_valid && ex_rd_we && ex_rd != 5'd0 && |{hazard_rs1, hazard_rs2}) ||
+                       (mem_rd_we && mem_rd != 5'd0 && |{late_rs1, late_rs2}));
+    assign stall = stall_ex || stall_mem || stall_any;
 
     always @(posedge clk)
         if (rst)          ex_valid <= 1'b0;
@@ -236,8 +244,8 @@ module rv32_core #(
     wire fwd_wb_rs1  = wb_rd_we  && (wb_rd  != 5'd0) && (wb_rd  == ex_rs1);
     wire fwd_wb_rs2  = wb_rd_we  && (wb_rd  != 5'd0) && (wb_rd  == ex_rs2);
 
-    wire [31:0] rs1 = fwd_mem_rs1 ? mem_result : fwd_wb_rs1 ? wb_fwd : ex_rs1_data;
-    wire [31:0] rs2 = fwd_mem_rs2 ? mem_result : fwd_wb_rs2 ? wb_fwd : ex_rs2_data;
+    wire [31:0] rs1 = (FORWARD == 0) ? ex_rs1_data : fwd_mem_rs1 ? mem_result : fwd_wb_rs1 ? wb_fwd : ex_rs1_data;
+    wire [31:0] rs2 = (FORWARD == 0) ? ex_rs2_data : fwd_mem_rs2 ? mem_result : fwd_wb_rs2 ? wb_fwd : ex_rs2_data;
 
     wire [31:0] alu_a = ex_a_pc ? ex_pc : ex_a_zero ? 32'd0 : rs1;
     wire [31:0] alu_b = ex_b_imm ? ex_imm : rs2;
@@ -460,5 +468,19 @@ module rv32_core #(
     assign rvfi_intr = 1'b0;          // no interrupts; a trap's next pc is the handler
     assign rvfi_mode = 2'd3;          // machine mode
     assign rvfi_ixl  = 2'd1;          // 32 bits
+
+`ifdef TRAP_COVER
+    // Can the solver reach the two hard moments for a trap? Part of the cover check.
+    reg f_held;                       // the instruction in EX had to wait for the memory
+    always @(posedge clk) begin
+        f_held <= !rst && ex_valid && freeze;
+        if (!rst) begin
+            trap_during_load_use_stall: cover (trap && stall_ex);
+`ifndef BLOCK_RAM_TIMING
+            trap_after_memory_wait:     cover (trap && f_held);
+`endif
+        end
+    end
+`endif
 `endif
 endmodule

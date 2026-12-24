@@ -17,8 +17,8 @@ module tb_soc;
     soc dut (.clk(clk), .btn_n(btn_n), .uart_rx(line_in), .uart_tx(line_out),
              .ledg_n(ledg_n), .ledr_n(ledr_n));
 `else
-    parameter PREDICT = 1, LOAD_USE = 1, ALIGN_ADDER = 1;
-    soc #(.CLKS_PER_BIT(104), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER),
+    parameter PREDICT = 1, LOAD_USE = 1, ALIGN_ADDER = 1, FORWARD = 1;
+    soc #(.CLKS_PER_BIT(104), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD),
           .PROGRAM("build/soc/hello.hex")) dut (
         .clk(clk), .btn_n(btn_n), .uart_rx(line_in), .uart_tx(line_out),
         .ledg_n(ledg_n), .ledr_n(ledr_n));

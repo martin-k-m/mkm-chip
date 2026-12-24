@@ -9,8 +9,11 @@ later clocks: it is a bounded search, not a proof.
 usage: formal.py design    every check on the real core, which must pass. The memories
                            refuse requests and answer late as the solver likes
        formal.py ram       the same with block RAM timing only, for more clocks
+       formal.py traps     the rules for traps and CSRs in formal/traps.sv, with waits
+       formal.py traps-ram the same with block RAM timing
        formal.py bugs      planted bugs: at which clock does the named check
                            find the first counterexample?
+       formal.py trap-bugs the same for the trap and CSR rules
 Needs sby, yosys and a solver on the PATH (.github/workflows/riscv-formal.yml).
 """
 import re
@@ -37,6 +40,17 @@ EXPECTED = {f"insn_{i}_ch0" for i in """add addi and andi auipc beq bge bgeu blt
     "reg_ch0", "pc_fwd_ch0", "pc_bwd_ch0", "causal_ch0", "unique_ch0", "liveness_ch0", "ill_ch0",
     "bus_imem_ch0", "bus_dmem_ch0", "cover"}
 
+def csr(*numbers):
+    return "CSR_READ " + " || ".join(f"insn[31:20] == 12'h{n}" for n in numbers)
+
+
+# Our own checks: formal/traps.sv with one rule switched on.
+TRAPS = {
+    "trap_when": "TRAP_WHEN", "trap_next": "TRAP_NEXT", "trap_quiet": "TRAP_QUIET",
+    "csr_mstatus": csr("300"), "csr_mtvec": csr("305"), "csr_mscratch": csr("340"), "csr_mepc": csr("341"),
+    "csr_mcause": csr("342"), "csr_mtval": csr("343"),
+    "csr_fixed": csr("301", "304", "344", "F11", "F12", "F13", "F14", "F15")}
+
 # Bugs that the simulation list in mutants.py does not have.
 EXTRA = [
     ("a stalled instruction runs twice", CORE, "id_valid && !stall && !redirect;",
@@ -48,7 +62,7 @@ EXTRA = [
     ("opcode 0 is not illegal", mutants.DEC, "default: illegal = 1;\n        endcase\n    end",
      "7'b0000000: ;\n            default: illegal = 1;\n        endcase\n    end"),
 ]
-EDITS = {name: edit for name, *edit in mutants.MUTANTS + EXTRA}
+EDITS = {name: edit for name, *edit in mutants.MUTANTS + EXTRA + mutants.TRAP_MUTANTS}
 
 # (planted bug, the check that looks at it, is a counterexample expected)
 BUGS = [
@@ -97,6 +111,35 @@ BUGS = [
     ("jump does not flush IF", "pc_bwd", False),
 ]
 
+TRAP_BUGS = [(name, check, True) for name, check in (
+    ("mepc is the pc after the trap", "csr_mepc"),
+    ("trap does not save mepc", "csr_mepc"),
+    ("ECALL reports cause 8 (user mode)", "csr_mcause"),
+    ("misaligned store reports a load", "csr_mcause"),
+    ("mtval of an illegal instruction is 0", "csr_mtval"),
+    ("mtval of a misaligned jump is the pc", "csr_mtval"),
+    ("trap leaves MIE on", "csr_mstatus"),
+    ("MRET does not restore MIE", "csr_mstatus"),
+    ("MRET goes to mtvec", "trap_next"),
+    ("trap goes to mepc", "trap_next"),
+    ("misaligned jump does not trap", "trap_when"),
+    ("branch traps although it is not taken", "trap_when"),
+    ("unknown CSR reads 0 and does not trap", "trap_when"),
+    ("write to a read-only CSR does not trap", "trap_when"),
+    ("64-bit store is not illegal", "trap_when"),
+    ("CSRRC sets the bits", "csr_mscratch"),
+    ("CSRRWI takes the register, not the number", "csr_mscratch"),
+    ("mepc keeps its low two bits", "csr_mepc"),
+    ("mtvec keeps its low two bits", "csr_mtvec"),
+    ("mstatus.MPP reads 0", "csr_mstatus"),
+    ("misa claims a multiplier", "csr_fixed"),
+    ("trap is lost during a load-use stall", "trap_when"),
+    ("trap saves its state in every clock of a wait", "csr_mstatus"),
+    ("trapped load still writes rd", "trap_quiet"),
+    ("CSRRS with x0 counts as a write", "trap_when"),
+    ("EX acts again in every clock of a wait", "csr_mscratch"),
+)]
+
 
 def fetch():
     if not (HOME / ".git").exists():
@@ -124,6 +167,16 @@ def generate(name, clock, mode, edit=None):
         config = config.replace("[defines]\n", "[defines]\n`define BLOCK_RAM_TIMING\n")
     (folder / "checks.cfg").write_text(config)
     rv.run([sys.executable, "../../checks/genchecks.py"], cwd=folder)
+    # genchecks.py knows only its own checks. `causal` has the frame that ours need.
+    shutil.copy(rv.ROOT / "formal/traps.sv", folder / "rvfi_traps_check.sv")
+    frame = (folder / "checks/causal_ch0.sby").read_text()
+    assert frame.count("/checks/rvfi_causal_check.sv") == 1
+    frame = frame.replace("/checks/rvfi_causal_check.sv", f"/cores/{folder.name}/rvfi_traps_check.sv")
+    for check, rule in TRAPS.items():
+        text = frame.replace("rvfi_causal_check", "rvfi_traps_check").replace("causal_ch0", check)
+        text = text.replace("`define RISCV_FORMAL\n", f"`define RISCV_FORMAL\n`define {rule}\n")
+        assert f"`define {rule}\n" in text
+        (folder / "checks" / f"{check}.sby").write_text(text)
     return folder / "checks"
 
 
@@ -147,11 +200,12 @@ def clocks(check, mode):
     return range(first, last + 1)
 
 
-def design(mode):
+def design(mode, traps=False):
     folders = {n: generate("rv32_core", n, mode) for n in range(FIRST, LAST[mode] + 1)}
-    checks = sorted((p.stem for p in folders[LAST[mode]].glob("*.sby")), key=lambda c: (c != "reg_ch0", c.startswith("insn_"), c))
-    if set(checks) != EXPECTED:
-        sys.exit(f"formal: the list of checks is wrong, missing or extra: {sorted(EXPECTED ^ set(checks))}")
+    checks = sorted((p.stem for p in folders[LAST[mode]].glob("*.sby") if (p.stem in TRAPS) == traps), key=lambda c: (c != "reg_ch0", c.startswith("insn_"), c))
+    expected = set(TRAPS) if traps else EXPECTED
+    if set(checks) != expected:
+        sys.exit(f"formal: the list of checks is wrong, missing or extra: {sorted(expected ^ set(checks))}")
     runs = bad = 0
     with ThreadPoolExecutor(rv.JOBS) as pool:
         jobs = {c: {n: pool.submit(solve, folders[n], c, n) for n in clocks(c, mode)} for c in checks}
@@ -167,16 +221,17 @@ def design(mode):
             if wrong:
                 print(next(iter(wrong.values()))[2][-3000:], flush=True)
     insns = sum(c.startswith("insn_") for c in checks)
-    print(f"formal: {len(checks) - bad} of {len(checks)} checks pass ({insns} instructions, {len(checks) - insns} "
-          f"others), {runs} solver runs. Bounded: nothing is said about later clocks")
+    what = "traps and CSRs" if traps else f"{insns} instructions, {len(checks) - insns} others"
+    print(f"formal, {'block RAM timing' if mode == 'ram' else 'memories that wait'}: "
+          f"{len(checks) - bad} of {len(checks)} checks pass ({what}), {runs} solver runs. Bounded: nothing is said about later clocks")
     return not bad
 
 
-def bugs():
+def bugs(planted):
     def job(item):
         """Tries one clock after the other until there is a counterexample."""
         number, (name, short, _) = item
-        check, seconds = f"{short}_ch0", 0
+        check, seconds = short if short in TRAPS else f"{short}_ch0", 0
         for clock in clocks(check, "design"):
             word, took, log = solve(generate(f"bug{number}", clock, "design", EDITS[name]), check, clock)
             seconds += took
@@ -185,25 +240,27 @@ def bugs():
         return word, clock, seconds, log
 
     good = found = 0
-    print(f"{'planted bug':46}{'check':11}result")
+    print(f"{'planted bug':46}{'check':14}result")
     with ThreadPoolExecutor(rv.JOBS) as pool:
-        for (name, check, want), (word, clock, seconds, log) in zip(BUGS, pool.map(job, enumerate(BUGS))):
+        for (name, check, want), (word, clock, seconds, log) in zip(planted, pool.map(job, enumerate(planted))):
             ok = word == ("FAIL" if want else "PASS")
             good += ok
             found += word == "FAIL"
             verdict = {"PASS": f"nothing found up to clock {clock}",
                        "FAIL": f"counterexample at clock {clock}"}.get(word, word)
-            print(f"{name:46}{check:11}{verdict:32}{seconds:4.0f} s{'' if ok else '  UNEXPECTED'}", flush=True)
+            print(f"{name:46}{check:14}{verdict:32}{seconds:4.0f} s{'' if ok else '  UNEXPECTED'}", flush=True)
             if word not in ("PASS", "FAIL"):
                 print(log[-3000:], flush=True)
-    wanted = sum(want for *_, want in BUGS)
+    wanted = sum(want for *_, want in planted)
     print(f"formal: a counterexample for {found} of {wanted} planted bugs that these checks should see. "
-          f"In {len(BUGS) - wanted} more runs the bug is outside what the check can see")
-    return good == len(BUGS)
+          f"In {len(planted) - wanted} more runs the bug is outside what the check can see")
+    return good == len(planted)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["design"], ["ram"], ["bugs"]):
+    jobs = {"design": lambda: design("design"), "ram": lambda: design("ram"), "bugs": lambda: bugs(BUGS),
+            "traps": lambda: design("design", True), "traps-ram": lambda: design("ram", True), "trap-bugs": lambda: bugs(TRAP_BUGS)}
+    if len(sys.argv) != 2 or sys.argv[1] not in jobs:
         sys.exit(__doc__)
     fetch()
-    sys.exit(not (bugs() if sys.argv[1] == "bugs" else design(sys.argv[1])))
+    sys.exit(not jobs[sys.argv[1]]())

@@ -16,7 +16,7 @@ import random_compare
 import run_riscv_tests
 import rv
 
-CORE, REGS, DEC, ALU = "rv32_core.v", "rv32_regfile.v", "rv32_decode.v", "rv32_alu.v"
+CORE, REGS, DEC, ALU, CSR = "rv32_core.v", "rv32_regfile.v", "rv32_decode.v", "rv32_alu.v", "rv32_csr.v"
 
 # (what is broken, file, original text, text with the bug)
 MUTANTS = [
@@ -80,6 +80,50 @@ MUTANTS = [
     ("EX acts again in every clock of a wait", CORE, "ex_go = ex_valid && !freeze", "ex_go = ex_valid"),
 ]
 
+# Bugs in traps and CSRs, for tools/traps.py and tools/formal.py.
+TRAP_MUTANTS = [
+    ("mepc is the pc after the trap", CORE, ".trap_pc(ex_pc)", ".trap_pc(ex_pc + 32'd4)"),
+    ("trap does not save mepc", CSR, "mepc   <= trap_pc;", ""),
+    ("ECALL reports cause 8 (user mode)", CORE, "trap_cause = 4'd11", "trap_cause = 4'd8"),
+    ("misaligned store reports a load", CORE, "ex_store ? 4'd6 : 4'd4", "4'd4"),
+    ("mtval of an illegal instruction is 0", CORE, "trap_val = ex_insn;", "trap_val = 32'd0;"),
+    ("mtval of a misaligned jump is the pc", CORE, "trap_val = target;", "trap_val = ex_pc;"),
+    ("trap leaves MIE on", CSR, "mie    <= 1'b0;", ""),
+    ("MRET does not restore MIE", CSR, "mie  <= mpie;", ""),
+    ("MRET goes to mtvec", CORE, "ex_mret ? mepc", "ex_mret ? mtvec"),
+    ("trap goes to mepc", CORE, "trap ? mtvec", "trap ? mepc"),
+    ("misaligned jump does not trap", CORE, "bad_target   = jump && target[1]", "bad_target   = 1'b0"),
+    ("branch traps although it is not taken", CORE, "bad_target   = jump &&", "bad_target   = (jump || ex_branch) &&"),
+    ("unknown CSR reads 0 and does not trap", CSR, "rdata = 32'd0; known = 1'b0;", "rdata = 32'd0;"),
+    ("write to a read-only CSR does not trap", CSR, "(!known || (write_req && addr[11:10] == 2'b11))", "!known"),
+    ("64-bit store is not illegal", DEC, "illegal = (f3 > 3'b010);", "illegal = (f3 > 3'b011);"),
+    ("CSRRC sets the bits", CSR, "(rdata & ~operand)", "(rdata | operand)"),
+    ("CSRRWI takes the register, not the number", CORE, "ex_f3[2] ? {27'd0, ex_rs1} : rs1", "rs1"),
+    ("mepc keeps its low two bits", CSR, "mepc     <= {wdata[31:2], 2'b00}", "mepc     <= wdata"),
+    ("mtvec keeps its low two bits", CSR, "mtvec    <= {wdata[31:2], 2'b00}", "mtvec    <= wdata"),
+    ("mstatus.MPP reads 0", CSR, "2'b11, 3'b0, mpie", "2'b00, 3'b0, mpie"),
+    ("misa claims a multiplier", CSR, "32'h40000100", "32'h40001100"),
+    ("trap is lost during a load-use stall", CORE, "trap = ex_go && (illegal", "trap = ex_go && !stall && (illegal"),
+    ("trap saves its state in every clock of a wait", CORE, ".trap(trap), .trap_cause",
+     ".trap(ex_valid && (illegal || bad_target || bad_data || ex_ecall || ex_ebreak)), .trap_cause"),
+]
+# From the list above, but about traps. The rest of the bugs there is about other things.
+TRAP_MUTANTS += [m for m in MUTANTS if m[0] in (
+    "trapped load still writes rd", "stall beats a trap", "CSRRS with x0 counts as a write",
+    "EX acts again in every clock of a wait")]
+
+
+def broken(folder, file, old, new):
+    """Copy the RTL with one bug to a folder. Returns the files."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for src in rv.RTL:
+        text = src.read_text()
+        if src.name == file:
+            assert text.count(old) == 1, f"the text to change must appear once: {old}"
+            text = text.replace(old, new)
+        (folder / src.name).write_text(text)
+    return [folder / src.name for src in rv.RTL]
+
 
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 40
@@ -104,16 +148,7 @@ def main():
     print(f"{'planted bug':42}{'riscv-tests':>12}{'Spike':>8}{'timing':>8}{'waits':>8}")
     for i, (name, file, old, new) in enumerate(MUTANTS):
         folder = rv.BUILD / f"mutants/{i}"
-        folder.mkdir(parents=True, exist_ok=True)
-        rtl = []
-        for src in rv.RTL:
-            text = src.read_text()
-            if src.name == file:
-                assert text.count(old) == 1, f"{name}: the text to change must appear once"
-                text = text.replace(old, new)
-            (folder / src.name).write_text(text)
-            rtl.append(folder / src.name)
-        a, b, c, d, example = measure(rv.build_sim(rtl, folder / "sim"), f".m{i}")
+        a, b, c, d, example = measure(rv.build_sim(broken(folder, file, old, new), folder / "sim"), f".m{i}")
         rows.append({"name": name, "riscv_tests": a, "spike": b, "timing": c, "waits": d, "example": example})
         missed += not (a or b or c or d)
         print(f"{name:42}{a:>9}/{len(tests)}{b:>5}/{count}{c:>5}/{count}{d:>5}/{count}", flush=True)
