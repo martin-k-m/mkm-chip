@@ -81,6 +81,16 @@ Bit stuffing makes this work. After five equal bits the sender adds the opposite
 
 **After an error.** The receiver waits for 8 recessive bits in a row, the delimiter, and then for the pause of 3 bits. A dominant third pause bit is already a start bit. Only after reset does it wait for 11 recessive bits.
 
+**Noise.** One exception to the rule of one sync between two samples: a hard sync may be taken again if the bus did not stay dominant long enough (2 quanta, or SJW if that is more). So a spike on an idle bus does not hide the start bit after it.
+
+## Adversarial tests and formal checks
+
+`tb/tb_adv.v` drives the bus clock by clock. `make adversarial` runs glitches, spikes on the idle bus, start bits at every half clock, clock drift, cut frames, a stuck dominant line, random levels, reset at every bit, and requests back to back and during reception. Where the bus carries whole bits, `follow()` says what must be received.
+
+`make formal` proves two things with yosys and z3, by bounded search and induction: the sender never puts six equal bits in the stuffed region, and inside a frame two sample points are one bit +- SJW apart, whatever the line does. The second one failed before the rules above were added. It assumes `hard_en` is low. Nothing is proven about the receiver or the whole node.
+
+**Limits found.** At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit the limits are printed by `make adversarial`.
+
 ## Where it differs from mkm-can on purpose
 
 mkm-can's decoder is strict. It accepts only what its own encoder can produce. The Verilog follows CAN 2.0 for receivers in five places:
@@ -106,6 +116,8 @@ make bus        # three nodes, own clocks and delays
 make tolerance  # how far may the bit rates differ?
 make mutants    # 38 planted bugs
 make synth      # yosys cell counts
+make adversarial  # the attacks, then the planted bugs they must catch
+make formal     # two properties and their planted bugs; needs z3
 ```
 
 ## Not done

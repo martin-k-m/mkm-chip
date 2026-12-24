@@ -17,7 +17,8 @@
 //                 edge before the sample: it is late, so Phase_Seg1 gets longer (q steps back)
 //                 edge after the sample: it is early, so Phase_Seg2 gets shorter (q steps on)
 // Two rules keep noise out: an edge counts only if the last sample was recessive, and there is
-// only one sync between two samples.
+// only one sync between two samples. One exception for the hard sync: if the bus did not stay
+// dominant for `hold` quanta, it was a spike, and the next edge may still be the start bit.
 //
 // The cfg_* inputs hold the value minus 1, like the registers of most CAN controllers.
 // `bit_start` and `sample` are high for one clock per bit. The two flip-flops on rx delay every
@@ -38,9 +39,11 @@ module can_btl (
     output wire       bit_val      // the bus, valid with `sample`
 );
     reg       sync0, sync1;
+    reg       prev;                // the bus one quantum ago
     reg [7:0] prescaler;
     reg       last_sample;         // what the bus was at the last sample
     reg       synced;              // there was a sync since the last sample
+    reg [2:0] held;                // dominant quanta since a hard sync, stops at `hold`
     reg [5:0] q;
     reg [5:0] cur;                 // q after the correction
 
@@ -48,10 +51,12 @@ module can_btl (
     wire [5:0] sp    = {1'b0, cfg_tseg1} + 6'd2;             // the first quantum after the sample
     wire [5:0] last  = sp + {2'b00, cfg_tseg2};              // the last quantum of the bit
     wire [5:0] jump  = {4'b0000, cfg_sjw} + 6'd1;
-    wire       sync  = tick & ~sync1 & last_sample & ~synced & sync_en;
-    wire       hard  = sync & hard_en;
-    wire       late  = sync & ~hard_en & (q <= sp);
-    wire       early = sync & ~hard_en & (q > sp);
+    wire [2:0] hold  = (cfg_sjw == 2'd0) ? 3'd2 : jump[2:0];
+    wire       edge_ = tick & prev & ~sync1 & sync_en;
+    wire       may   = last_sample & ~synced;
+    wire       hard  = edge_ & hard_en & (held != hold);
+    wire       late  = edge_ & ~hard_en & may & (q <= sp);
+    wire       early = edge_ & ~hard_en & may & (q > sp);
     wire       wrap  = early & (q + jump > last);            // close enough: the next bit starts now
 
     always @* begin
@@ -74,20 +79,30 @@ module can_btl (
             sync0       <= 1'b1;
             sync1       <= 1'b1;
             prescaler   <= 8'd0;
+            prev        <= 1'b1;
             last_sample <= 1'b1;
+            held        <= 3'd0;
             synced      <= 1'b0;
             q           <= 6'd0;
         end else begin
             sync0     <= rx;
             sync1     <= sync0;
             prescaler <= tick ? cfg_brp : prescaler - 8'd1;
-            if (tick)
-                q <= (cur == last) ? 6'd0 : cur + 6'd1;
+            if (tick) begin
+                prev   <= sync1;
+                q      <= (cur >= last) ? 6'd0 : cur + 6'd1;
+            end
             if (sample) begin
                 last_sample <= sync1;
                 synced      <= 1'b0;
-            end else if (sync) begin
-                synced      <= 1'b1;
+                held        <= 3'd0;
+            end else if (tick) begin
+                if (hard | late | early)
+                    synced <= 1'b1;
+                if (hard)
+                    held <= 3'd1;
+                else if ((held != 3'd0) & (held != hold))
+                    held <= sync1 ? 3'd0 : held + 3'd1;
             end
         end
     end

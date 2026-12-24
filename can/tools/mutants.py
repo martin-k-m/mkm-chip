@@ -10,6 +10,7 @@ The loop column shows why an outside reference is needed: a node that is wrong i
 way on both sides understands itself.
 """
 import collections
+import multiprocessing
 import os
 import random
 import shutil
@@ -66,16 +67,18 @@ MUTANTS = [
     ("node: no sync while a request waits", NODE, "(~sending & ~ack)", "(~sending & ~ack & ~tx_valid)"),
     ("node: acknowledges its own frame", NODE, ".listen(sending)", ".listen(1'b0)"),
     ("node: follows the edge of its own ACK", NODE, "(~sending & ~ack)", "(~sending)"),
-    ("timing: no hard sync", TIME, "sync & hard_en;", "1'b0;"),
-    ("timing: late edges ignored", TIME, "late  = sync &", "late  = 1'b0 &"),
-    ("timing: early edges ignored", TIME, "early = sync &", "early = 1'b0 &"),
+    ("timing: no hard sync", TIME, "edge_ & hard_en & (held != hold);", "1'b0;"),
+    ("timing: late edges ignored", TIME, "late  = edge_ &", "late  = 1'b0 &"),
+    ("timing: early edges ignored", TIME, "early = edge_ &", "early = 1'b0 &"),
     ("timing: early edges step the wrong way", TIME, "cur = q + jump;", "cur = q - jump;"),
     ("timing: more than one sync between two samples", TIME, "last_sample & ~synced", "last_sample"),
-    ("timing: sync in a bit that was read dominant", TIME, "~sync1 & last_sample", "~sync1"),
+    ("timing: sync in a bit that was read dominant", TIME, "may   = last_sample & ~synced", "may   = ~synced"),
     ("timing: one flip-flop on the bus input", TIME, "sync1     <= sync0;", "sync1     <= rx;"),
 ]
 # Simulation has no metastability, so this one cannot be seen here.
 EXPECTED_MISS = {"timing: one flip-flop on the bus input"}
+
+CHECKS = ("send", "receive", "loop", "race", "bus")
 
 
 def run(exe, bus_exe, frames, strings, want):
@@ -89,37 +92,51 @@ def run(exe, bus_exe, frames, strings, want):
             + len(bus.check_spikes(bus_exe, 16, 60, random.Random(5), stats))]
 
 
-def main():
+def work():
+    """The same frames and strings in every process."""
     rng = random.Random("mutants")
     frames = [compare.random_frame(rng, 10) for _ in range(300)]
     strings = compare.rx_vectors(rng, 300, 300, 150, 3, 100)
     want, problems = compare.check_references(strings, collections.Counter())
     compare.finish(problems)
-    print(f"{len(frames)} frames to send, {len(strings)} bit strings to receive, 60 frames between two nodes, 60 races, 160 frames with three nodes")
+    return frames, strings, want
+
+
+def try_mutant(number):
+    _, path, old, new = MUTANTS[number]
+    copy = os.path.join(BUILD, f"mutant{number}")
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "rtl"), os.path.join(copy, "rtl"))
+    with open(os.path.join(copy, path)) as f:
+        text = f.read()
+    if text.count(old) != 1:
+        return text.count(old)
+    with open(os.path.join(copy, path), "w") as f:
+        f.write(text.replace(old, new))
+    return run(compare.compile_tb(16, copy, f"mutant{number}_tb"),
+               bus.compile_bus(bus.SHORT, copy, f"mutant{number}_bus"), *work())
+
+
+def main():
+    frames, strings, want = work()
+    print(f"{len(frames)} frames to send, {len(strings)} bit strings to receive, 60 frames between two nodes, "
+          "60 races, 160 frames with three nodes")
     clean = run(compare.compile_tb(16), bus.compile_bus(bus.SHORT), frames, strings, want)
-    print(f"{'the design as it is':52} {clean} differences")
+    print(f"{'the design as it is':60} {clean} differences", flush=True)
     if any(clean):
         sys.exit("mutants: the design itself fails")
 
     caught, only_outside, unexpected = 0, 0, []
-    for name, path, old, new in MUTANTS:
-        copy = os.path.join(BUILD, "mutant")
-        shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(os.path.join(ROOT, "rtl"), os.path.join(copy, "rtl"))
-        with open(os.path.join(copy, path)) as f:
-            text = f.read()
-        if text.count(old) != 1:
-            sys.exit(f"{name}: text found {text.count(old)} times")
-        with open(os.path.join(copy, path), "w") as f:
-            f.write(text.replace(old, new))
-        counts = run(compare.compile_tb(16, copy, "mutant_tb"), bus.compile_bus(bus.SHORT, copy, "mutant_bus"), frames, strings, want)
-        seen = "  ".join(f"{word}: {'caught' if n else 'missed'}"
-                         for word, n in zip(("send", "receive", "loop", "race", "bus"), counts))
-        print(f"{name:52} {seen}", flush=True)
-        caught += any(counts)
-        only_outside += any(counts) and not counts[2]
-        if any(counts) == (name in EXPECTED_MISS):
-            unexpected.append(name)
+    with multiprocessing.Pool() as pool:
+        for (name, *_), counts in zip(MUTANTS, pool.imap(try_mutant, range(len(MUTANTS)))):
+            if isinstance(counts, int):
+                sys.exit(f"{name}: text found {counts} times")
+            seen = "  ".join(f"{word}: {'caught' if n else 'missed'}" for word, n in zip(CHECKS, counts))
+            print(f"{name:60} {seen}", flush=True)
+            caught += any(counts)
+            only_outside += any(counts) and not counts[2]
+            if any(counts) == (name in EXPECTED_MISS):
+                unexpected.append(name)
     print(f"mutants: {caught} of {len(MUTANTS)} planted bugs caught, {len(EXPECTED_MISS)} cannot be seen in "
           f"simulation. {only_outside} of the caught bugs pass the loop, where the node only talks to a copy of itself")
     if unexpected:

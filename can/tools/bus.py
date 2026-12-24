@@ -201,7 +201,8 @@ def check_turns(exe, clocks, count, rng, stats, delay_ps=CLOCK_PS):
 def check_spikes(exe, clocks, count, rng, stats):
     """1 to 3 spikes of one clock inside one bit of the frame, away from the place where it is read.
 
-    They turn a recessive bit dominant for a moment, or a dominant one recessive. Nothing may be lost.
+    They turn a recessive bit dominant for a moment, or a dominant one recessive. In half of the frames
+    with a long dominant run, every bit of that run but the first gets one spike. Nothing may be lost.
     """
     rounds, want = [], []
     for _ in range(count):
@@ -212,6 +213,11 @@ def check_spikes(exe, clocks, count, rng, stats):
             if n != sender:
                 bit = rng.randrange(1, len(wire))
                 at = rng.randint(CLOCK_PS, 3 * CLOCK_PS)
+                run = "".join(map(str, wire)).find("00000")
+                if run >= 0 and rng.random() < 0.5:
+                    node.spikes = ((run + 1) * tbit + at, 4, CLOCK_PS + 100, tbit)
+                    stats["with a spike in every bit of a dominant run"] += 1
+                    continue
                 node.spikes = (bit * tbit + at, rng.randint(1, 3), CLOCK_PS + 100, 5 * CLOCK_PS // 2)
                 stats["with spikes in a " + ("recessive" if wire[bit] else "dominant") + " bit"] += 1
         rounds.append((tbit, nodes))
@@ -237,7 +243,7 @@ def tolerance():
         print(f"  delay between two nodes {2 * delay / CLOCK_PS:.1f} clocks each way")
         print(f"  the formula allows {50 * limit:.2f} % for each oscillator, so two nodes may be {100 * limit:.2f} % apart")
         print("  sender's bit longer by: right frames")
-        for apart in sorted(offsets + [-limit, limit]):
+        for apart in sorted([off for off in offsets if abs(abs(off) - limit) > 1e-9] + [-limit, limit]):
             count = 200 if abs(apart) == limit else 100 if timing.brp == 1 else 40
             rounds, want = [], []
             for _ in range(count):
