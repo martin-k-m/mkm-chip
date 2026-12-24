@@ -1,11 +1,16 @@
 # RV32I core: every check has one target. See README.md for what each one proves.
 #   make setup      fetch the RISC-V compiler, riscv-tests and Spike into deps/
 #   make all        everything below, in order
+#   make soc        the small computer of fpga/soc.v in simulation (SOC.md)
+#   make soc-gates  the same test on the iCE40 netlist
+#   make timing     place and route for the UP5K, clock speed over several seeds
+# The last two need: pip install -r fpga/requirements.txt
 PY := python3 tools
 N ?= 200
+SEEDS ?= 10
 
-.PHONY: all setup tests random mutants programs synth plot clean
-all: tests random programs mutants synth
+.PHONY: all setup tests random mutants programs synth plot soc soc-gates timing clean
+all: tests random programs mutants synth soc
 
 setup:
 	bash tools/setup.sh
@@ -21,5 +26,12 @@ synth:
 	$(PY)/synth.py
 plot:
 	$(PY)/plot.py
+soc:
+	$(PY)/soc.py sim
+	$(PY)/soc.py bugs
+soc-gates:
+	$(PY)/soc.py gates
+timing:
+	$(PY)/soc.py timing $(SEEDS)
 clean:
 	rm -rf build

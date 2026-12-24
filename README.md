@@ -10,7 +10,7 @@ AI help: this was written with Claude Code (Sonnet 5.5, Sonnet 5.6 for the async
 
 - **UART and FIFO** (this folder): a serial port and a FIFO between two clocks.
 - **[regforge](regforge/)**: one register map in; a register block (simple bus or AMBA APB), C header and testbench out.
-- **[riscv](riscv/)**: a five-stage RV32I processor, checked against the official tests and Spike.
+- **[riscv](riscv/)**: a five-stage RV32I processor, checked against the official tests and Spike. [SOC.md](riscv/SOC.md) puts it in a small computer with block RAM and this UART, placed and routed for an iCE40 FPGA. The clock speed there is a tool estimate; no board was used.
 
 All are checked in simulation only.
 

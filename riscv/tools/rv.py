@@ -34,11 +34,15 @@ def run(cmd, **kw):
     return p.stdout
 
 
-def build_sim(rtl=None, out=None, predict=True):
+LOAD_USE = 1                                      # the default in rtl/rv32_core.v
+
+
+def build_sim(rtl=None, out=None, predict=True, load_use=LOAD_USE, align_adder=1):
     """Compile the core and the testbench with Icarus Verilog."""
     BUILD.mkdir(exist_ok=True)
-    out = out or BUILD / ("sim" if predict else "sim-nopredict")
-    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", f"-Ptb_core.PREDICT={int(predict)}", "-o", out,
+    out = out or BUILD / f"sim{int(predict)}{load_use}{align_adder}"
+    run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", f"-Ptb_core.PREDICT={int(predict)}",
+         f"-Ptb_core.LOAD_USE={load_use}", f"-Ptb_core.ALIGN_ADDER={align_adder}", "-o", out,
          *(rtl or RTL), *TB])
     return out
 
@@ -68,12 +72,14 @@ def symbol(elf, name):
     raise SystemExit(f"{elf}: no symbol {name}")
 
 
-def run_core(sim, elf, tag="", trace=True, max_cycles=200000):
-    """Run on the RTL. Returns (tohost or None, cycles, coverage, steps or None)."""
+def run_core(sim, elf, tag="", trace=True, max_cycles=200000, waits=0, seed=1):
+    """Run on the RTL. Returns (tohost or None, cycles, coverage, steps or None).
+    waits = 0: block RAM timing. waits = n: n % random waits on both ports."""
     elf = Path(elf)
     trace_file = elf.with_name(f"{elf.name}{tag}.trace")
     cmd = ["vvp", "-n", sim, f"+hex={elf.with_suffix('.hex')}",
-           f"+tohost={symbol(elf, 'tohost'):08x}", f"+max={max_cycles}"]
+           f"+tohost={symbol(elf, 'tohost'):08x}", f"+max={max_cycles}",
+           f"+wait={waits}", f"+seed={seed}"]
     if trace:
         cmd.append(f"+trace={trace_file}")
     out = run(cmd)
@@ -89,13 +95,38 @@ def run_core(sim, elf, tag="", trace=True, max_cycles=200000):
     return tohost, int(done[2]), cov, steps
 
 
+class Steps(list):
+    """The finished instructions, and in .bus every request the data memory took."""
+    def __init__(self):
+        super().__init__()
+        self.bus = []
+
+
+def check_bus(steps):
+    """The memory must see each load and store once, in order, and nothing else.
+    A load that is asked twice gives the right value from RAM, but it loses a
+    byte on a serial port. None, or a text about the first difference."""
+    want = [(s.addr, s.strobe, s.data if s.strobe else None) for s in steps if s.load or s.strobe]
+    seen = [(a, w, d if w else None) for a, w, d in steps.bus]
+    for n, (a, b) in enumerate(zip(want, seen)):
+        if a != b:
+            return f"memory access {n}: the memory saw {b}, the instruction was {a}"
+    # The run stops at the last store. One younger access may be on its way.
+    if not 0 <= len(seen) - len(want) <= 1:
+        return f"the memory saw {len(seen)} accesses, the instructions made {len(want)}"
+    return None
+
+
 def read_trace(path):
     """Lines the core wrote. An unknown (x) bit becomes None, which never matches."""
     def num(s):
         return int(s, 16) if re.fullmatch("[0-9a-f]+", s) else None
-    steps = []
+    steps = Steps()
     for line in open(path):
         f = line.split()
+        if f[0] == "BUS":
+            steps.bus.append((num(f[1]), num(f[2]), num(f[3])))
+            continue
         steps.append(Step(int(f[0]), num(f[1]), num(f[2]), f[3] == "1",
                           int(f[5]) if f[4] == "1" else 0, num(f[6]) if f[4] == "1" else 0,
                           f[7] == "1", num(f[8]), num(f[9]), num(f[10])))
@@ -226,18 +257,20 @@ class Predictor:
             self.table[index] = [step.pc, next_pc, 2]
 
 
-def timing(steps, predict=True):
+def timing(steps, predict=True, load_use=LOAD_USE):
     """Replay the finished instructions against a model of the pipeline and the
     predictor. Returns (lost clocks as a list of (load-use, flush), None or the
-    first place where the core's clock count differs from the model's)."""
+    first place where the core's clock count differs from the model's).
+    It holds without waits: memory that is always ready and answers in the next clock."""
     lost, waiting, regs, btb = [], [], [0] * 32, Predictor()
     if not steps:
         return lost, "nothing finished"
+    ready = {}                                    # register: first clock a reader can finish
     clock, stall = steps[0].cycle, 0              # the model's clock in WB
     for prev, cur in zip(steps, steps[1:]):
         if None in (prev.pc, prev.insn, cur.pc, cur.insn):
             return lost, "unknown (x) in the trace"
-        # prev was fetched 4 clocks before WB, 5 if it had to wait in ID. The
+        # prev was fetched 4 clocks before WB, more if it had to wait in ID. The
         # predictor then knows everything that left EX (WB - 2) before that.
         fetched = clock - 4 - stall
         while waiting and waiting[0][0] - 2 < fetched:
@@ -248,12 +281,13 @@ def timing(steps, predict=True):
         if prev.rd:
             regs[prev.rd] = prev.value or 0
         op = prev.insn & 0x7f
-        flush, stall = 0, 0
+        flush = 0
+        if op == 0x03 and prev.rd:
+            ready[prev.rd] = clock + 1 + load_use
         if prev.trap or prev.insn == 0x30200073 or (op == 0x0f and prev.insn >> 12 & 7 == 1) \
                 or guess != cur.pc:
             flush = 2
-        elif op == 0x03 and prev.rd and prev.rd in reads(cur.insn):
-            stall = 1
+        stall = max([0] + [ready.get(r, 0) - (clock + 1 + flush) for r in reads(cur.insn)])
         lost.append((stall, flush))
         clock += 1 + stall + flush
         if cur.cycle != clock:
@@ -262,9 +296,9 @@ def timing(steps, predict=True):
     return lost, None
 
 
-def check_timing(steps, predict=True):
+def check_timing(steps, predict=True, load_use=LOAD_USE):
     """None, or the first surprise."""
-    return timing(steps, predict)[1]
+    return timing(steps, predict, load_use)[1]
 
 
 def add_coverage(total, cov):

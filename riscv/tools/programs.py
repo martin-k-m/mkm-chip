@@ -7,14 +7,14 @@ import zlib
 import rv
 
 
-def measure(sim, source, predict=True):
+def measure(sim, source, predict=True, load_use=rv.LOAD_USE):
     elf = rv.build_elf([rv.ROOT / "sw/crt0.S", source], rv.BUILD / f"programs/{source.stem}.elf",
                        flags=["-O2", "-fno-tree-loop-distribute-patterns"])
     tohost, cycles, _, steps = rv.run_core(sim, elf, max_cycles=2000000)
-    wrong = rv.compare(steps, rv.run_spike(elf)) or rv.check_timing(steps, predict)
+    wrong = rv.compare(steps, rv.run_spike(elf)) or rv.check_timing(steps, predict, load_use)
     if tohost != 1 or wrong:
         raise SystemExit(f"{source.stem}: {wrong or 'did not finish'}")
-    lost = rv.timing(steps, predict)[0]
+    lost = rv.timing(steps, predict, load_use)[0]
     stall, flush = (sum(x) for x in zip(*lost))
     result = rv.symbol(elf, "result")
     value = next(s.data for s in reversed(steps) if s.strobe and s.addr == result)
@@ -25,11 +25,13 @@ def measure(sim, source, predict=True):
 
 
 def main():
-    sim, plain = rv.build_sim(), rv.build_sim(predict=False)
+    load_use = int(sys.argv[1]) if len(sys.argv) > 1 else rv.LOAD_USE
+    sim, plain = (rv.build_sim(predict=p, load_use=load_use) for p in (True, False))
+    print(f"a load costs its first user {load_use} clock(s)")
     rows = []
     for source in sorted((rv.ROOT / "sw").glob("*.c")):
-        off = measure(plain, source, predict=False)
-        r = measure(sim, source)
+        off = measure(plain, source, False, load_use)
+        r = measure(sim, source, True, load_use)
         assert (off["instructions"], off["result"]) == (r["instructions"], r["result"])
         r["off_cycles"], r["off_cpi"] = off["cycles"], off["cpi"]
         rows.append(r)
@@ -40,7 +42,8 @@ def main():
         print(f"{r['name']:10}{n:>13}{r['cycles']:>9}{r['cpi']:>7.2f}"
               f"{r['stall'] / n:>10.2f}{r['flush'] / n:>8.2f}{r['off_cycles']:>14}{r['off_cpi']:>6.2f}"
               f"{1 - r['cycles'] / r['off_cycles']:>7.1%}  {r['result']:08x}")
-    (rv.BUILD / "programs.json").write_text(json.dumps(rows, indent=1))
+    name = "programs.json" if load_use == rv.LOAD_USE else f"programs-{load_use}.json"
+    (rv.BUILD / name).write_text(json.dumps(rows, indent=1))
     # Three results are known without running anything on a processor.
     want = {"sieve": 303, "list": 20 * sum(range(128)), "crc32": zlib.crc32(bytes(range(256)))}
     sys.exit(any(r["result"] != want.get(r["name"], r["result"]) for r in rows))
