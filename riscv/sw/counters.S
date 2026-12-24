@@ -97,7 +97,7 @@ _start:
 2:  csrr x6, minstret
     is   x6, 1
 
-    li   gp, 9                      # ---- 9: mcycle: at least one clock per instruction
+    li   gp, 9                      # ---- 9: mcycle counts clocks, not instructions
     csrwi mcycleh, 0
     csrwi mcycle, 0
     csrwi minstret, 0
@@ -109,7 +109,8 @@ _start:
     csrr x7, mcycle
     csrr x13, minstret
     is   x13, 202                    # li, 50 rounds of 4, the read of mcycle
-    bltu x7, x13, fail
+    li   x12, 252                   # and each of the 50 stores waits for its load
+    bltu x7, x12, fail
     li   x12, 5000                   # and not wildly more
     bgeu x7, x12, fail
     reads mcycleh, 0
