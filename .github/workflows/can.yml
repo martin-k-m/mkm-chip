@@ -1,0 +1,25 @@
+name: can
+on:
+  push:
+    branches: [main]
+    paths: ["can/**", ".github/workflows/can.yml"]
+  pull_request:
+    paths: ["can/**", ".github/workflows/can.yml"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: can
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog yosys
+      # The C encoder and decoder come from martin-k-m/mkm-can at the commit in the Makefile.
+      - run: make deps
+      - run: make compare
+      - run: make tolerance
+      - run: make mutants
+      - run: make synth

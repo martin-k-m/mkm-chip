@@ -1,0 +1,26 @@
+# CAN frame transmitter and receiver. See README.md for what each target proves.
+#   make deps       fetch mkm-can at a pinned commit into deps/
+#   make all        everything below
+MKM_CAN := 15f4c8a1a1960388b822a127bfb375d6bd2e3fa7
+
+.PHONY: all deps compare tolerance mutants synth clean
+all: compare tolerance mutants synth
+
+deps: deps/mkm-can/.fetched-$(MKM_CAN)
+deps/mkm-can/.fetched-$(MKM_CAN):
+	rm -rf deps/mkm-can
+	git init -q deps/mkm-can
+	git -C deps/mkm-can fetch -q --depth 1 https://github.com/martin-k-m/mkm-can.git $(MKM_CAN)
+	git -C deps/mkm-can checkout -q FETCH_HEAD
+	touch $@
+
+compare: deps
+	python3 tools/compare.py
+tolerance: deps
+	python3 tools/compare.py tolerance
+mutants: deps
+	python3 tools/mutants.py
+synth:
+	python3 tools/synth.py
+clean:
+	rm -rf build deps
