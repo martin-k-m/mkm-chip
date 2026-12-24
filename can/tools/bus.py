@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Three nodes on one bus, each with its own clock, delays and flipped bits (tb/tb_bus.v).
 
-  python3 tools/bus.py            all checks, 16 clocks per bit
+  python3 tools/bus.py            all checks
+  python3 tools/bus.py tolerance  how far may the clocks of two nodes be apart, with delay on the bus?
 
 The wire comes from mkm-can's encoder. What each node must report comes from follow_all(), run on
 the bits that this node saw. Exits with 1 on any difference.
@@ -20,9 +21,42 @@ NODES = 3
 IDLE_NODE = (0, 0, 0, 0, ())                     # a frame that is never sent
 
 
-def compile_bus(clocks=16, rtl_dir=ROOT, name="bus"):
-    exe = os.path.join(BUILD, f"{name}_{clocks}")
-    subprocess.run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", f"-Ptb_bus.N={clocks}", "-s", "tb_bus", "-o", exe]
+class Timing:
+    """A bit timing, in quanta. One quantum is `brp` clocks."""
+
+    def __init__(self, brp, prop, phase1, phase2, sjw):
+        self.brp, self.prop, self.phase1, self.phase2, self.sjw = brp, prop, phase1, phase2, sjw
+        self.quanta = 1 + prop + phase1 + phase2
+        self.clocks = brp * self.quanta
+
+    def one_way(self):
+        """Longest delay in clocks from one node's TX pin to another node's RX pin.
+
+        Out and back must fit into Prop_Seg. The node itself needs up to 5 clocks of it, for the two
+        flip-flops on each input and the asynchronous clocks, and up to one quantum to see the edge.
+        """
+        return (self.brp * (1 + self.prop) - 5 - (self.brp - 1)) / 2
+
+    def tolerance(self):
+        """What one clock may be off, by the two conditions in the Bosch paper on CAN bit timing."""
+        return min(min(self.phase1, self.phase2) / (2 * (13 * self.quanta - self.phase2)),
+                   self.sjw / (20 * self.quanta))
+
+    def __str__(self):
+        return (f"{self.clocks} clocks per bit: prescaler {self.brp}, segments 1 + {self.prop} + {self.phase1} + "
+                f"{self.phase2}, SJW {self.sjw}")
+
+
+SHORT = Timing(1, 7, 4, 4, 2)                    # the timing of tb_can
+FPGA = Timing(1, 13, 5, 5, 4)                    # for 500 kbit/s from a 12 MHz clock
+SLOW = Timing(4, 13, 5, 5, 4)                    # the same shape at 125 kbit/s
+
+
+def compile_bus(timing, rtl_dir=ROOT, name="bus"):
+    exe = os.path.join(BUILD, f"{name}_{timing.clocks}")
+    subprocess.run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", f"-Ptb_bus.N={timing.clocks}",
+                    f"-Ptb_bus.BRP={timing.brp}", f"-Ptb_bus.TSEG1={timing.prop + timing.phase1}",
+                    f"-Ptb_bus.TSEG2={timing.phase2}", f"-Ptb_bus.SJW={timing.sjw}", "-s", "tb_bus", "-o", exe]
                    + [os.path.join(rtl_dir, path) for path in RTL] + [os.path.join(ROOT, "tb", "tb_bus.v")], check=True)
     return exe
 
@@ -185,10 +219,48 @@ def check_spikes(exe, clocks, count, rng, stats):
     return differences("spikes", simulate(exe, rounds), want)
 
 
+# ------------------------------------------------------ clocks and delay
+
+def tolerance():
+    """One sender, two receivers, clocks apart by a fixed amount, delay up to what Prop_Seg allows.
+
+    At the limit that the formula gives, nothing may go wrong. Beyond it the table shows what happens.
+    """
+    problems = []
+    quarters = [step / 400 for step in range(-10, 14)]
+    for timing, offsets in ((SHORT, quarters), (FPGA, quarters), (SLOW, [-0.02, -0.01, 0, 0.01, 0.02])):
+        rng = random.Random(f"tolerance {timing.clocks}")
+        exe = compile_bus(timing)
+        delay = int(timing.one_way() * CLOCK_PS / 2)
+        limit = 2 * timing.tolerance()
+        print(timing)
+        print(f"  delay between two nodes {2 * delay / CLOCK_PS:.1f} clocks each way")
+        print(f"  the formula allows {50 * limit:.2f} % for each oscillator, so two nodes may be {100 * limit:.2f} % apart")
+        print("  sender's bit longer by: right frames")
+        for apart in sorted(offsets + [-limit, limit]):
+            count = 200 if abs(apart) == limit else 100 if timing.brp == 1 else 40
+            rounds, want = [], []
+            for _ in range(count):
+                sender, frame = rng.randrange(NODES), random_frame(rng)
+                nodes = [Node(2 * round(CLOCK_PS / 2 * (1 + (apart if n == sender else -apart) / 2)), delay, delay)
+                         for n in range(NODES)]
+                nodes[sender].frame = frame
+                rounds.append((nodes[sender].period * timing.clocks, nodes))
+                want.append(turns_expected(sender, nodes, collections.Counter()))
+            got = simulate(exe, rounds)
+            right = len(got) - sum(bool(differences("", [have], [expected])) for have, expected in zip(got, want))
+            at_limit = abs(apart) == limit
+            print(f"    {100 * apart:+.2f} %: {right} of {count}" + "  <- the formula's limit" * at_limit, flush=True)
+            if abs(apart) <= limit and right != count:
+                problems.append(f"{timing}: {right} of {count} right at {100 * apart:+.2f} %")
+    finish(problems)
+    print("tolerance: nothing lost inside the formula's limits")
+
+
 def main():
     stats = collections.Counter()
     count = 1500
-    exe = compile_bus(16)
+    exe = compile_bus(SHORT)
     problems = check_turns(exe, 16, count, random.Random("bus"), stats)
     print(f"three nodes, own clocks and delays: {count} frames, {len(problems)} differences")
     found = check_spikes(exe, 16, 500, random.Random("spikes"), stats)
@@ -201,4 +273,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["tolerance"]:
+        tolerance()
+    else:
+        main()

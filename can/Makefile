@@ -20,6 +20,7 @@ bus: deps
 	python3 tools/bus.py
 tolerance: deps
 	python3 tools/compare.py tolerance
+	python3 tools/bus.py tolerance
 mutants: deps
 	python3 tools/mutants.py
 synth:

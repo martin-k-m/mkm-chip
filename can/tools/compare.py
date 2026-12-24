@@ -2,7 +2,7 @@
 """Compare the Verilog CAN node with mkm-can's C encoder and decoder, bit by bit.
 
   python3 tools/compare.py            everything at 16 clocks per bit, and less at 12 and 25
-  python3 tools/compare.py tolerance  how far may the sender's bit rate be off?
+  python3 tools/compare.py tolerance  how far may two bit rates be apart, in good frames without delay?
 
 Needs iverilog, gcc and deps/mkm-can (make deps). Exits with 1 on any difference.
 """
@@ -15,7 +15,7 @@ import sys
 import canref
 from canref import BUILD, ROOT
 
-RTL = [f"rtl/{name}.v" for name in ("can_crc15", "can_bit_timing", "can_tx", "can_rx", "can_node")]
+RTL = [f"rtl/{name}.v" for name in ("can_crc15", "can_btl", "can_tx", "can_rx", "can_node")]
 CODES = {"1": "stuff", "2": "form", "3": "crc"}
 CLOCK_PS = 10_000
 
@@ -336,7 +336,11 @@ def main():
 
 
 def tolerance():
-    """Good frames only, the sender off by a fixed amount. Prints a table."""
+    """Good frames only, no delay, the sender off by a fixed amount. Prints a table.
+
+    This is a difference between two bit rates. It is not an oscillator tolerance: that also needs
+    room for delay and for error flags, and both ends share it. bus.py has the formula.
+    """
     for clocks in (12, 16, 25):
         exe = compile_tb(clocks)
         rng = random.Random(f"tolerance {clocks}")
@@ -364,7 +368,7 @@ def tolerance():
             low -= 1
         while right.get(high + 1) == len(vectors):
             high += 1
-        print(f"  all right from {low / 4:+.2f} % to {high / 4:+.2f} %", flush=True)
+        print(f"  two nodes may be apart from {low / 4:+.2f} % to {high / 4:+.2f} % here (not an oscillator tolerance)", flush=True)
         if right[0] != len(vectors) or low > -2 or high < 2:
             sys.exit("tolerance: less than 0.5 % each way")
 

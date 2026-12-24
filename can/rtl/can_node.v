@@ -4,11 +4,15 @@
 // tx and rx are the two logic pins of a CAN transceiver. rx shows the whole bus, so it
 // also shows what this node sends. While it sends, the node keeps its own bit clock,
 // does not acknowledge, and reports nothing on the receive side.
-module can_node #(
-    parameter integer CLKS_PER_BIT = 16
-) (
+//
+// The cfg_* inputs set the bit timing, see can_btl. Hold them while the node is out of reset.
+module can_node (
     input  wire        clk,
     input  wire        rst,
+    input  wire [7:0]  cfg_brp,
+    input  wire [4:0]  cfg_tseg1,
+    input  wire [3:0]  cfg_tseg2,
+    input  wire [1:0]  cfg_sjw,
     input  wire        rx,
     output wire        tx,
 
@@ -31,14 +35,15 @@ module can_node #(
     output wire        rx_err,
     output wire [1:0]  rx_err_code
 );
-    wire bit_start, sample, bit_val, bus_idle, between, sending, line, ack, good, bad;
+    wire bit_start, sample, bit_val, bus_idle, hard_en, sending, line, ack, good, bad;
 
     assign tx       = line & ~ack;
     assign rx_valid = good & ~sending;
     assign rx_err   = bad & ~sending;
 
-    can_bit_timing #(.CLKS_PER_BIT(CLKS_PER_BIT)) u_timing (
-        .clk(clk), .rst(rst), .rx(rx), .sync_en(~sending & ~ack), .hard_en(between),
+    can_btl u_btl (
+        .clk(clk), .rst(rst), .cfg_brp(cfg_brp), .cfg_tseg1(cfg_tseg1), .cfg_tseg2(cfg_tseg2),
+        .cfg_sjw(cfg_sjw), .rx(rx), .sync_en(~sending & ~ack), .hard_en(hard_en),
         .bit_start(bit_start), .sample(sample), .bit_val(bit_val));
 
     can_tx u_tx (
@@ -49,7 +54,7 @@ module can_node #(
 
     can_rx u_rx (
         .clk(clk), .rst(rst), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
-        .listen(sending), .bus_idle(bus_idle), .between(between), .ack(ack),
+        .listen(sending), .bus_idle(bus_idle), .hard_en(hard_en), .ack(ack),
         .rx_valid(good), .rx_id(rx_id), .rx_ext(rx_ext), .rx_rtr(rx_rtr), .rx_dlc(rx_dlc),
         .rx_data(rx_data), .rx_err(bad), .rx_err_code(rx_err_code));
 endmodule

@@ -11,7 +11,13 @@
 // requests are finished and the wire was recessive for 20 bits.
 `timescale 1ns / 1ps
 module tb_bus;
-    parameter integer N = 16;
+    // The same bit timing for all nodes. Without other values: 1 clock per quantum, sample at 3/4.
+    parameter integer N = 16;                        // clocks per bit
+    parameter integer BRP = 1, TSEG1 = N * 3 / 4 - 1, TSEG2 = N / BRP - 1 - TSEG1, SJW = N / 8;
+    localparam [7:0] CFG_BRP   = BRP - 1;
+    localparam [4:0] CFG_TSEG1 = TSEG1 - 1;
+    localparam [3:0] CFG_TSEG2 = TSEG2 - 1;
+    localparam [1:0] CFG_SJW   = SJW - 1;
     localparam integer NODES = 3;
 
     reg  [NODES-1:0] clk = 0, rst = {NODES{1'b1}}, flip = 0, out = {NODES{1'b1}}, rx = {NODES{1'b1}}, waiting = 0, spiking = 0;
@@ -53,7 +59,8 @@ module tb_bus;
         always @(tx[g])          out[g] <= #(dout[g] / 1000.0) tx[g];
         always @(bus or flip[g] or spiking[g]) rx[g] <= #(din[g] / 1000.0) bus ^ flip[g] ^ spiking[g];
 
-        can_node #(.CLKS_PER_BIT(N)) dut (.clk(clk[g]), .rst(rst[g]), .rx(rx[g]), .tx(tx[g]),
+        can_node dut (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+            .clk(clk[g]), .rst(rst[g]), .rx(rx[g]), .tx(tx[g]),
             .tx_valid(req), .tx_ready(ready), .tx_id(id[g]), .tx_ext(ext[g]), .tx_rtr(rtr[g]),
             .tx_dlc(dlc[g]), .tx_data(data[g]), .tx_done(done), .tx_acked(acked), .rx_valid(valid),
             .rx_id(rid), .rx_ext(rext), .rx_rtr(rrtr), .rx_dlc(rdlc), .rx_data(rdata),
@@ -66,8 +73,8 @@ module tb_bus;
                 $fdisplay(fout, "T %0d %b", g, acked);
                 waiting[g] = 0;
             end
-            if (dut.sample && (nheard != 0 || !dut.bit_val)) begin
-                heard  = {heard[1022:0], dut.bit_val};
+            if (dut.u_btl.sample && (nheard != 0 || !dut.u_btl.bit_val)) begin
+                heard  = {heard[1022:0], dut.u_btl.bit_val};
                 nheard = nheard + 1;
             end
         end

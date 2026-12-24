@@ -27,7 +27,7 @@ module can_rx (
     input  wire        bit_val,
     input  wire        listen,      // high: this node is the sender, so never acknowledge
     output wire        bus_idle,
-    output wire        between,     // idle or intermission: a falling edge starts a frame
+    output wire        hard_en,     // idle or the last pause bit: a dominant bit starts a frame
     output reg         ack,
     output reg         rx_valid,
     output reg  [28:0] rx_id,       // standard frame: bits 10 to 0
@@ -58,11 +58,11 @@ module can_rx (
     wire [2:0] last_byte = rx_dlc[3] ? 3'd7 : rx_dlc[2:0] - 3'd1;
 
     assign bus_idle = (state == S_IDLE);
-    assign between  = (state == S_IDLE) | (state == S_INTER);
+    assign hard_en  = (state == S_IDLE) | ((state == S_INTER) & field_end);
 
     // The start bit is dominant and a 0 leaves a cleared CRC register at 0, so the
     // register can simply be held clear until the start bit is over.
-    can_crc15 u_crc (.clk(clk), .clear(between), .en(sample & stuffed & ~is_stuff),
+    can_crc15 u_crc (.clk(clk), .clear(hard_en), .en(sample & stuffed & ~is_stuff),
                      .din(bit_val), .crc(crc));
 
     task start_of_frame;

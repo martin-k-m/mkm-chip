@@ -4,6 +4,7 @@
   send     bits on the bus against mkm-can's encoder
   receive  bit strings, good and damaged, against the decoders
   loop     two copies of the same broken node talk to each other
+  bus      three nodes with flipped bits and short spikes (bus.py)
   race     a request to send while another node starts a frame
 The loop column shows why an outside reference is needed: a node that is wrong in the same
 way on both sides understands itself.
@@ -14,10 +15,11 @@ import random
 import shutil
 import sys
 
+import bus
 import compare
 from canref import BUILD, ROOT
 
-TX, RX, CRC, TIME, NODE = (f"rtl/{n}.v" for n in ("can_tx", "can_rx", "can_crc15", "can_bit_timing", "can_node"))
+TX, RX, CRC, TIME, NODE = (f"rtl/{n}.v" for n in ("can_tx", "can_rx", "can_crc15", "can_btl", "can_node"))
 
 # (name, file, text that is there exactly once, replacement)
 MUTANTS = [
@@ -64,22 +66,27 @@ MUTANTS = [
     ("node: no sync while a request waits", NODE, "(~sending & ~ack)", "(~sending & ~ack & ~tx_valid)"),
     ("node: acknowledges its own frame", NODE, ".listen(sending)", ".listen(1'b0)"),
     ("node: follows the edge of its own ACK", NODE, "(~sending & ~ack)", "(~sending)"),
-    ("timing: no hard sync", TIME, "falling & hard_en;", "1'b0;"),
-    ("timing: late edges ignored", TIME, "wire late    = falling", "wire late    = 1'b0"),
-    ("timing: early edges ignored", TIME, "wire early   = falling", "wire early   = 1'b0"),
-    ("timing: early edges step the wrong way", TIME, "cur = phase + SJW;", "cur = phase - SJW;"),
-    ("timing: one flip-flop on the bus input", TIME, "sync1 <= sync0;", "sync1 <= rx;"),
+    ("timing: no hard sync", TIME, "sync & hard_en;", "1'b0;"),
+    ("timing: late edges ignored", TIME, "late  = sync &", "late  = 1'b0 &"),
+    ("timing: early edges ignored", TIME, "early = sync &", "early = 1'b0 &"),
+    ("timing: early edges step the wrong way", TIME, "cur = q + jump;", "cur = q - jump;"),
+    ("timing: more than one sync between two samples", TIME, "last_sample & ~synced", "last_sample"),
+    ("timing: sync in a bit that was read dominant", TIME, "~sync1 & last_sample", "~sync1"),
+    ("timing: one flip-flop on the bus input", TIME, "sync1     <= sync0;", "sync1     <= rx;"),
 ]
 # Simulation has no metastability, so this one cannot be seen here.
 EXPECTED_MISS = {"timing: one flip-flop on the bus input"}
 
 
-def run(exe, frames, strings, want):
+def run(exe, bus_exe, frames, strings, want):
     """Number of differences seen by each comparison."""
+    stats = collections.Counter()
     return [len(compare.check_tx(exe, 16, frames, random.Random(1))),
             len(compare.check_rx(exe, 16, strings, want, random.Random(2), spread=0.0085)),
             len(compare.check_loop(exe, frames[:60])),
-            len(compare.check_race(exe, 16, 60, random.Random(3), collections.Counter()))]
+            len(compare.check_race(exe, 16, 60, random.Random(3), stats)),
+            len(bus.check_turns(bus_exe, 16, 100, random.Random(4), stats))
+            + len(bus.check_spikes(bus_exe, 16, 60, random.Random(5), stats))]
 
 
 def main():
@@ -88,8 +95,8 @@ def main():
     strings = compare.rx_vectors(rng, 300, 300, 150, 3, 100)
     want, problems = compare.check_references(strings, collections.Counter())
     compare.finish(problems)
-    print(f"{len(frames)} frames to send, {len(strings)} bit strings to receive, 60 frames between two nodes, 60 races")
-    clean = run(compare.compile_tb(16), frames, strings, want)
+    print(f"{len(frames)} frames to send, {len(strings)} bit strings to receive, 60 frames between two nodes, 60 races, 160 frames with three nodes")
+    clean = run(compare.compile_tb(16), bus.compile_bus(bus.SHORT), frames, strings, want)
     print(f"{'the design as it is':52} {clean} differences")
     if any(clean):
         sys.exit("mutants: the design itself fails")
@@ -105,9 +112,9 @@ def main():
             sys.exit(f"{name}: text found {text.count(old)} times")
         with open(os.path.join(copy, path), "w") as f:
             f.write(text.replace(old, new))
-        counts = run(compare.compile_tb(16, copy, "mutant_tb"), frames, strings, want)
+        counts = run(compare.compile_tb(16, copy, "mutant_tb"), bus.compile_bus(bus.SHORT, copy, "mutant_bus"), frames, strings, want)
         seen = "  ".join(f"{word}: {'caught' if n else 'missed'}"
-                         for word, n in zip(("send", "receive", "loop", "race"), counts))
+                         for word, n in zip(("send", "receive", "loop", "race", "bus"), counts))
         print(f"{name:52} {seen}", flush=True)
         caught += any(counts)
         only_outside += any(counts) and not counts[2]

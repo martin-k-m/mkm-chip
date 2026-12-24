@@ -9,7 +9,13 @@
 //   +MODE=loop  nodes a and b, on clocks that differ by 0.4 %, send in turns.
 `timescale 1ns / 1ps
 module tb_can;
-    parameter integer N = 16;
+    // The same bit timing for all nodes. Without other values: 1 clock per quantum, sample at 3/4.
+    parameter integer N = 16;                        // clocks per bit
+    parameter integer BRP = 1, TSEG1 = N * 3 / 4 - 1, TSEG2 = N / BRP - 1 - TSEG1, SJW = N / 8;
+    localparam [7:0] CFG_BRP   = BRP - 1;
+    localparam [4:0] CFG_TSEG1 = TSEG1 - 1;
+    localparam [3:0] CFG_TSEG2 = TSEG2 - 1;
+    localparam [1:0] CFG_SJW   = SJW - 1;
 
     reg clka = 0, clkb = 0, rst = 1, rst_b = 1;
     always #5.00 clka = ~clka;
@@ -29,11 +35,13 @@ module tb_can;
     wire [1:0]  eca, ecb;
     wire        bus = txa & txb & line & ext_drive;
 
-    can_node #(.CLKS_PER_BIT(N)) a (.clk(clka), .rst(rst), .rx(bus), .tx(txa),
+    can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+            .clk(clka), .rst(rst), .rx(bus), .tx(txa),
         .tx_valid(va), .tx_ready(rda), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
         .tx_data(data), .tx_done(dna), .tx_acked(aka), .rx_valid(oka), .rx_id(ida), .rx_ext(exa),
         .rx_rtr(rra), .rx_dlc(dla), .rx_data(daa), .rx_err(era), .rx_err_code(eca));
-    can_node #(.CLKS_PER_BIT(N)) b (.clk(clkb), .rst(rst_b), .rx(bus), .tx(txb),
+    can_node b (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+            .clk(clkb), .rst(rst_b), .rx(bus), .tx(txb),
         .tx_valid(vb), .tx_ready(rdb), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
         .tx_data(data), .tx_done(dnb), .tx_acked(akb), .rx_valid(okb), .rx_id(idb), .rx_ext(exb),
         .rx_rtr(rrb), .rx_dlc(dlb), .rx_data(dab), .rx_err(erb), .rx_err_code(ecb));

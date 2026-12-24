@@ -17,7 +17,9 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | of these, judged by mkm-can's strict decoder | 12,059: it says 7,134 good, 2,276 CRC, 2,306 stuff and 343 form errors. The Verilog says the same | `make compare` |
 | Two Verilog nodes on one bus, clocks 0.4 % apart | 1,400 frames received and acknowledged | `make compare` |
 | A request to send while another node starts a frame | 700 rounds. In 485 the node received and acknowledged that frame first and then sent its own. In 215 it was first | `make compare` |
-| Sender's bit time may be off by (steps of 0.25 %, 400 good frames each) | 16 and 25 clocks per bit: -1.50 % to +2.25 %. 12 clocks: -1.00 % to +1.75 % | `make tolerance` |
+| Good frames get through while two bit rates differ by (400 frames per step of 0.25 %, no delay) | 16 and 25 clocks per bit: -1.50 % to +2.25 %. 12 clocks: -1.00 % to +1.75 %. **This is not an oscillator tolerance**, see below | `make tolerance` |
+| Three Verilog nodes, each with its own clock and delay, some bits read wrong by one node only | 1,500 frames, 1,474 receivers with a wrong bit. Every node reports what it must | `make bus` |
+| Short spikes inside a frame, away from the sample point | 500 frames, nothing lost | `make bus` |
 | Planted bugs | 37 of 38 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
 | Size of the node, yosys iCE40 estimate | 616 LUT4 and 292 flip-flops, no latches | `make synth` |
 | of that, each part mapped alone | sender 195 LUT4 and 138 flip-flops, receiver 400 and 147, bit timing 27 and 7 | `make synth` |
@@ -40,22 +42,38 @@ The planted bugs also showed three cases that no test covered: a start bit in th
 
 | File | What |
 |---|---|
-| `rtl/can_bit_timing.v` | finds where each bit starts and when to read it |
+| `rtl/can_btl.v` | finds where each bit starts and when to read it |
 | `rtl/can_crc15.v` | the CRC, one bit at a time |
 | `rtl/can_tx.v` | sender: fields, stuff bits, CRC, looks at the ACK slot |
 | `rtl/can_rx.v` | receiver: removes stuff bits, checks everything, says when to acknowledge |
 | `rtl/can_node.v` | the three together, with two pins for a transceiver |
 | `tb/tb_can.v` | plays vectors from a file and logs what happens. It judges nothing |
+| `tb/tb_bus.v`, `tools/bus.py` | three nodes on one bus, each with its own clock, delay and wrong bits |
 | `tools/canref.py` | mkm-can through ctypes, and `follow()`, a small decoder in Python |
 | `tools/compare.py` | makes the vectors and compares |
 | `tools/mutants.py` | plants 38 bugs, one at a time |
 
-**Synchronization.** A CAN frame carries no clock. The receiver counts clocks inside each bit and reads the line once, at three quarters of the bit. A sender's clock is always a little different, so the counter is corrected at each falling edge, because a bit starts there:
+**Synchronization.** A CAN frame carries no clock. The receiver counts clocks inside each bit and reads the line once per bit, in these tests at three quarters. A sender's clock is always a little different, so the counter is corrected at each falling edge, because a bit starts there:
 
 - Between frames, a falling edge is a start bit. The counter goes to 0. This is the hard sync.
-- Inside a frame, the counter moves towards 0 by at most 1/8 of a bit. This is the resync. One bad edge can then not do much harm.
+- Inside a frame, the counter moves towards 0 by at most SJW, here 1/8 of a bit. This is the resync. One bad edge can then not do much harm.
 
 Bit stuffing makes this work. After five equal bits the sender adds the opposite bit, so a falling edge comes at least every 10 bits.
+
+**Time quanta.** A bit has 1 sync quantum, then Prop_Seg and Phase_Seg1, then the sample, then Phase_Seg2. The lengths, the prescaler and the largest jump (SJW) are inputs. Prop_Seg pays for the way to the farthest node and back, because an ACK must arrive before the sample. An edge counts only if the last sample was recessive, and only once between two samples. So a short spike cannot move the counter far. The first version did not have these two rules, and three short spikes in one bit made it lose the frame.
+
+**How exact must the clocks be?** The Bosch paper [The Configuration of the CAN Bit Timing](https://community.nxp.com/pwmxy87654/attachments/pwmxy87654/8bit/19248/1/Bosch_The%20Configuration%20of%20the%20CAN%20Bit%20Timing.pdf) gives two conditions. For each clock they allow the smaller of these two:
+
+- min(Phase_Seg1, Phase_Seg2) / (2 x (13 bits - Phase_Seg2))
+- SJW / (20 bits)
+
+| Clocks per bit | Prescaler | Segments | SJW | Longest delay, one way | Each oscillator may be off by |
+|---|---|---|---|---|---|
+| 16 | 1 | 1 + 7 + 4 + 4 | 2 | 1.5 clocks | 0.62 % |
+| 24 (500 kbit/s from 12 MHz) | 1 | 1 + 13 + 5 + 5 | 4 | 4.5 clocks | 0.81 % |
+| 96 (125 kbit/s from 12 MHz) | 4 | 1 + 13 + 5 + 5 | 4 | 24 clocks | 0.81 % |
+
+`make tolerance` runs all three with that delay and with the clocks as far apart as the formula allows. No frame is lost. The first losses come at 1.75 % between two nodes. The test sends good frames only, so it does not check the first condition, which is about error flags.
 
 **Stuff bits.** They cover everything from the start bit to the last CRC bit. A stuff bit counts as the first bit of the next run. If the last CRC bit ends a run of five, one more stuff bit follows. The CRC does not include stuff bits.
 
@@ -84,6 +102,7 @@ Needs `make`, `gcc`, `git`, `python3`, `iverilog` and `yosys`.
 ```sh
 make deps       # fetch mkm-can at the pinned commit
 make compare    # both directions and two nodes
+make bus        # three nodes, own clocks and delays
 make tolerance  # how far may the bit rates differ?
 make mutants    # 38 planted bugs
 make synth      # yosys cell counts
@@ -97,7 +116,6 @@ For the next milestone the sender must also change in three ways. It must keep s
 - No error frames, overload frames, error counters, error passive or bus-off. After an error the receiver only reports it and waits for the delimiter and the pause.
 - No automatic retry. `tx_acked` tells whether somebody acknowledged.
 - No registers, buffers, filters or interrupts, and no connection to the RISC-V core. A received frame stays on the outputs until the next start bit.
-- The bit timing is simpler than in a real controller. The sample point is fixed. The rules "only one sync per bit" and "only after a recessive sample" are missing, so noise inside a frame could move the counter more than it should. Short pulses were tested only on an idle bus.
-- No model of wire delay, transceivers or metastability.
+- The delay in the tests is one number for each node and direction. No model of a real cable, of transceivers or of metastability.
 - No CAN FD.
 - The two implementations are separate code, but they have the same author and the same kind of AI assistant. A shared wrong idea about CAN would not show. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller.
