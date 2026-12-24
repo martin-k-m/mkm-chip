@@ -16,7 +16,7 @@ All are checked in simulation only.
 
 A UVM-style testbench in Python (cocotb and pyuvm) for regforge's APB block is in **[uvm](uvm/)**.
 
-A CAN 2.0 frame transmitter and receiver with arbitration, compared bit by bit with separate C code, is in **[can](can/)**.
+A CAN 2.0 node with arbitration, error frames and bus-off, compared bit by bit with separate C and Python code, in simulation only, is in **[can](can/)**.
 
 ## What is in it
 

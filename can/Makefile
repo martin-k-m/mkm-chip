@@ -1,10 +1,10 @@
-# CAN frame transmitter and receiver. See README.md for what each target proves.
+# CAN node. See README.md for what each target proves.
 #   make deps       fetch mkm-can at a pinned commit into deps/
 #   make all        everything below
 MKM_CAN := 15f4c8a1a1960388b822a127bfb375d6bd2e3fa7
 
-.PHONY: all deps fce compare bus errors demo tolerance mutants synth adversarial formal clean errors-mutants errors-delay
-all: fce compare bus errors demo tolerance mutants errors-delay errors-mutants synth adversarial formal
+.PHONY: all deps fce compare bus errors demo tolerance mutants synth adversarial formal clean errors-mutants errors-dense
+all: fce compare bus errors demo tolerance mutants errors-dense errors-mutants synth adversarial formal
 
 deps: deps/mkm-can/.fetched-$(MKM_CAN)
 deps/mkm-can/.fetched-$(MKM_CAN):
@@ -23,8 +23,8 @@ bus: deps
 	python3 tools/bus.py
 errors: deps
 	python3 tools/errors.py
-errors-delay: deps
-	python3 tools/errors.py delay
+errors-dense: deps
+	python3 tools/errors.py dense
 errors-mutants: deps
 	python3 tools/errors.py mutants
 demo: deps

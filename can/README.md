@@ -23,9 +23,18 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | Good frames get through while two bit rates differ by (400 frames per step of 0.25 %, no delay) | 16 and 25 clocks per bit: -1.50 % to +2.25 %. 12 clocks: -1.00 % to +1.75 %. **This is not an oscillator tolerance**, see below | `make tolerance` |
 | One sender and two receivers, own clocks and delays, some bits read wrong by one node only | 1,500 frames, 1,522 receivers with a wrong bit. Every node reports what it must | `make bus` |
 | Short spikes inside a frame, away from the sample point | 500 frames, nothing lost | `make bus` |
-| Planted bugs | 51 of 52 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
-| Size of the node, yosys iCE40 estimate | 724 LUT4 and 302 flip-flops, no latches | `make synth` |
-| each part mapped alone | protocol 440 LUT4 and 152 flip-flops, serializer 151 and 28, bit timing 129 and 22 | `make synth` |
+| Error counters alone, against the 12 fault confinement rules | 27 directed tests with numbers worked out by hand, 80 steps, and 400,000 random steps against a table in Python. All the same | `make fce` |
+| One wrong bit: every bit of 25 frames and the 14 bits after each, read wrong by all nodes, by the sender or by one receiver | 5,622 rounds, every bit, pin, role and counter as the Python node says. No frame is lost. 175 times a receiver got a frame twice, always when CAN itself does that | `make errors` |
+| Many wrong bits, nodes start with different counters | 8,800 rounds, all the same, at 32 clocks per bit | `make errors-dense` |
+| the same rounds and delays at 16 clocks per bit | 14 of 8,800 differ. See "Limits found" | `make errors-dense` |
+| A wrong bit at each place of a frame, a flag, a delimiter and the pause, for active and passive nodes | 1,248 rounds, all the same | `make errors` |
+| A node alone on the bus | It tries for ever and its transmit counter stops at 128. 6 rounds, 894 tries | `make errors` |
+| A node that cannot pull the bus low any more | bus-off in 24 of 24 rounds. 18 were asked to come back and did, after exactly 128 groups of 11 recessive bits. 6 were not asked and stayed off | `make errors` |
+| The bus stuck dominant for 6 to 400 bits | 600 rounds, all the same | `make errors` |
+| Planted bugs in the error handling | 42 of 42 caught, and 24 of 24 in the counters alone | `make errors-mutants`, `make fce` |
+| Planted bugs in the rest | 51 of 52 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
+| Size of the node, yosys iCE40 estimate | 922 LUT4 and 340 flip-flops, no latches | `make synth` |
+| each part mapped alone | protocol 506 LUT4 and 160 flip-flops, serializer 151 and 28, bit timing 129 and 22, error counters 103 and 30 | `make synth` |
 
 The size is a mapping estimate. There was no place and route and no timing analysis.
 
@@ -40,6 +49,8 @@ The size is a mapping estimate. There was no place and route and no timing analy
 - A dominant CRC delimiter was reported as a CRC error if the CRC was wrong too. It is a form error. `follow()` had the same mistake.
 
 The planted bugs also showed three cases that no test covered: a start bit in the third pause bit, an edge early enough for a partial resync, and dominant bits right after a dominant last end-of-frame bit. All are tested now. No bug was found in mkm-can.
+
+Error handling brought two more. A recessive stuff bit right after the RTR bit of a standard frame was taken for a stuff error in the arbitration field. It is a bit error and counts 8, as Part A of the Bosch text says. And no test had such a frame, which again a planted bug showed.
 
 ## How it works
 
@@ -79,7 +90,7 @@ Bit stuffing makes this work. After five equal bits the sender adds the opposite
 | 24 (500 kbit/s from 12 MHz) | 1 | 1 + 13 + 5 + 5 | 4 | 4.5 clocks | 0.81 % |
 | 96 (125 kbit/s from 12 MHz) | 4 | 1 + 13 + 5 + 5 | 4 | 24 clocks | 0.81 % |
 
-`make tolerance` runs all three with that delay and with the clocks as far apart as the formula allows. No frame is lost. The first losses come at 1.75 % between two nodes. The test sends good frames only. Nothing after an error is covered.
+`make tolerance` runs all three with that delay and with the clocks as far apart as the formula allows. No frame is lost. The first losses come at 1.75 % between two nodes. The test sends good frames only. `make errors` also has 800 rounds with one wrong bit and the clocks up to 0.6 % off. No frame is lost there either.
 
 **Arbitration.** A dominant bit wins over a recessive one. Every node that sends compares the bus with its own bit at each sample. If it sent recessive and reads dominant while the id is on the bus, a frame with a lower id is there too. The node then sends nothing more. It is a receiver from this same bit on, because its state machine and its CRC have followed the bus all the time. Its own frame stays in the buffer and goes out after the next pause. `make demo` shows it:
 
@@ -141,7 +152,7 @@ ISO 11898-1 is not free and was not read. Four points are a choice of this desig
 
 One question is open: the hard sync is on from the sample point of the second pause bit to the sample point of the third. ISO 11898-1:2015 may also allow it for an edge earlier in the second bit. No free source was found that says so.
 
-**How it was checked.** `tools/noderef.py` is a second node, in Python, written from the Bosch text as one piece of sequential code, without a state machine. `make errors` lets three Verilog nodes with own delays play the same rounds and compares every bit read, the pin, the role, both counters, both states and every report. Each node reads its own bits wrong. The reference has no clocks. When several nodes may start in the same bit, a slower one can take the start bit of a faster one, and the test accepts that.
+**How it was checked.** `tools/noderef.py` is a second node, in Python, written from the Bosch text as one piece of sequential code, without a state machine. `make errors` lets three Verilog nodes play the same rounds and compares every bit read, the pin, the role, both counters, both states and every report. Each node reads its own bits wrong. The reference has no clocks. When several nodes may start in the same bit, a slower one can take the start bit of a faster one, and the test accepts that.
 
 ## Adversarial tests and formal checks
 
@@ -154,7 +165,7 @@ One question is open: the hard sync is on from the sample point of the second pa
 
 Nothing is proven about what the receiver receives, or about the whole node.
 
-**Limits found.** With many wrong bits in several nodes and the full delay, a node can read one bit too many or too few, because the nodes sync to different edges: 3 of 4,000 random rounds. With half the delay or without delay it was 0 of 4,000. So `make errors` uses half the delay for the rounds with many wrong bits, and the full delay for those with one. At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit they are smaller on the fast side: -0.75 % to +2.00 % at 16 clocks per bit, -0.75 % to +1.75 % at 12, -1.25 % to +2.00 % at 25 (`make adversarial`, 100 runs of 3 frames per step).
+**Limits found.** With many wrong bits in several nodes, a node can read one bit too many or too few: 14 of 8,800 random rounds at 16 clocks per bit and the longest delay. With the same rounds and delays at 32 clocks per bit it is 0, so it is the bit timing and not the protocol. The way from node to node takes the delay of the wire and about 3 clocks inside the nodes. When flags of several nodes follow each other, the nodes sync to different edges and drift apart. One case was followed bit by bit: a late node read one idle bit less, because the next start bit came just before its sample point. It got the frame right. At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit they are smaller on the fast side: -0.75 % to +2.00 % at 16 clocks per bit, -0.75 % to +1.75 % at 12, -1.25 % to +2.00 % at 25 (`make adversarial`, 100 runs of 3 frames per step).
 
 ## Where it differs from mkm-can on purpose
 
@@ -180,18 +191,19 @@ make fce        # the error counters alone, rules 1 to 12
 make compare    # both directions and two nodes
 make bus        # three nodes, own clocks and delays, arbitration
 make errors     # error frames, retry, error passive, bus-off and recovery
+make errors-dense    # many wrong bits in several nodes
 make errors-mutants  # 42 planted bugs
 make demo       # two nodes start together and one goes quiet
 make tolerance  # how far may the bit rates differ?
 make mutants    # 52 planted bugs
 make synth      # yosys cell counts
 make adversarial  # the attacks, then the planted bugs they must catch
-make formal     # two properties and their planted bugs; needs z3
+make formal     # four proofs and their planted bugs; needs z3
 ```
 
 ## Not done
 
-- **No comparison with a controller by somebody else.** That is the next step.
+- **No comparison with a controller by somebody else.** That is the next step. `noderef.py` was written in the same session as the Verilog, so both can share a wrong idea.
 - A request cannot be taken back, and there is no one-shot mode. The node tries until the frame is out.
 - Two different frames with the same id at the same time are not tested. CAN forbids them.
 - mkm-can's simulator has no pause between frames. The test expects 3 recessive bits there, or 2 as seen by a slower node that reads a faster node's start bit in its third pause bit (43 times).

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Errors on a bus with three nodes, bit by bit against a reference in Python (noderef.py).
 
-  python3 tools/errors.py          all checks
-  python3 tools/errors.py delay    the rounds with many wrong bits again, with the longest delays
+  python3 tools/errors.py          all checks but the next one
+  python3 tools/errors.py dense    rounds with many wrong bits in several nodes
   python3 tools/errors.py mutants  plant bugs; every one must be noticed
 
 Each node reads its own bits wrong. The reference plays a round first. Then tb/tb_err.v plays it on three Verilog
@@ -189,7 +189,7 @@ def differences(exe, rounds, tag, stats=None, with_delay=True):
 def delays(rng):
     """From each node to the wire and back, up to the 1.5 clocks one way that this bit timing allows (see bus.py).
 
-    Rounds with many wrong bits run without delay in main() and with it in long_delays(), see there.
+    dense() says what they do to rounds with many wrong bits.
     """
     most = CLOCK_PS * 3 // 4
     return [(rng.randrange(most), rng.randrange(most)) for _ in range(NODES)]
@@ -445,25 +445,28 @@ CHECKS = (("one wrong bit", 5), ("wrong bits at random", 5), ("wrong bits at a c
 DENSE = ("wrong bits at random", "counters and wrong bits at random")
 
 
-def delay_job(job):
+def dense_job(job):
     name, part, exes = job
     rounds, _ = rounds_for(name, part, False, collections.Counter())
-    return len(rounds), [differences(exe, rounds, f"delay{DENSE.index(name)}{part}") for exe in exes]
+    return len(rounds), [differences(exe, rounds, f"dense{DENSE.index(name)}{part}") for exe in exes]
 
 
-def long_delays():
-    """The rounds with many wrong bits, now with the longest delays that 16 clocks per bit allow.
+def dense():
+    """The rounds with many wrong bits in several nodes, with the longest delays that 16 clocks per bit allow.
 
-    When flags of several nodes follow each other and some of their bits are read wrong, the nodes sync to different
-    edges. With so much delay one of them can then read one bit too many or too few. The reference has no clocks and
-    cannot follow that. To show that it is the bit timing and not the protocol, the very same rounds must be right
-    without delay (main) and, with the same delay, when a bit has 32 clocks and not 16.
+    The reference has no clocks: all nodes read a bit at the same moment. Real nodes do not. The way from one node to the
+    next takes the delay of the wire and about 3 clocks inside the nodes. When flags of several nodes follow each other and
+    some bits are read wrong, the nodes sync to different edges and can end up more than a phase segment apart. Then one
+    of them reads one bit too few or too many. The case that was looked at bit by bit: a node that is late reads one idle
+    bit less, because the start bit of the next frame comes just before its sample point.
+    So the protocol is compared at 32 clocks per bit, where the same delays are a smaller part of a bit. There every bit must be
+    the same. At 16 clocks per bit the rounds that differ are counted.
     """
-    exes = [compile_tb(name=f"err_delay{clocks}", clocks=clocks) for clocks in (16, 32)]
+    exes = [compile_tb(name=f"err_dense{clocks}", clocks=clocks) for clocks in (16, 32)]
     jobs = [(name, part, exes) for name, parts in CHECKS if name in DENSE for part in range(parts)]
     count, found = 0, [[], []]
     with multiprocessing.Pool() as pool:
-        for rounds, problems in pool.imap(delay_job, jobs):
+        for rounds, problems in pool.imap(dense_job, jobs):
             count += rounds
             for total, more in zip(found, problems):
                 total += more
@@ -476,10 +479,10 @@ def long_delays():
 
 
 def one_job(job):
-    name, part, exe, small = job
+    name, part, exe = job
     stats = collections.Counter()
-    rounds, problems = rounds_for(name, part, small, stats)
-    problems += differences(exe, rounds, f"{name.replace(' ', '_')}{part}", stats, with_delay=name not in DENSE)
+    rounds, problems = rounds_for(name, part, False, stats)
+    problems += differences(exe, rounds, f"{name.replace(' ', '_')}{part}", stats)
     stats["rounds"] = len(rounds)
     stats["bits compared, all nodes together"] = sum(len(lines) for one in rounds if one.exact for lines in one.lines)
     for one in rounds:
@@ -495,10 +498,10 @@ def one_job(job):
     return name, stats, problems
 
 
-def run_all(exe, small, pool):
+def run_all(exe, pool):
     """{check: (statistics, differences)}"""
-    jobs = [(name, part, exe, small) for name, parts in CHECKS for part in range(1 if small else parts)]
-    out = {name: (collections.Counter(), []) for name, _ in CHECKS}
+    jobs = [(name, part, exe) for name, parts in CHECKS if name not in DENSE for part in range(parts)]
+    out = {name: (collections.Counter(), []) for name, _ in CHECKS if name not in DENSE}
     for name, stats, problems in pool.imap(one_job, jobs):
         out[name][0].update(stats)
         out[name][1].extend(problems)
@@ -599,7 +602,7 @@ def mutants():
 def main():
     bad = []
     with multiprocessing.Pool() as pool:
-        for name, (stats, problems) in run_all(compile_tb(), False, pool).items():
+        for name, (stats, problems) in run_all(compile_tb(), pool).items():
             print(f"{name}: {stats.pop('rounds')} rounds, {len(problems)} differences")
             for key, value in sorted(stats.items()):
                 print(f"  {value:8} {key}")
@@ -619,4 +622,4 @@ def main():
 
 
 if __name__ == "__main__":
-    {"mutants": mutants, "delay": long_delays}.get(" ".join(sys.argv[1:]), main)()
+    {"mutants": mutants, "dense": dense}.get(" ".join(sys.argv[1:]), main)()
