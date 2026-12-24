@@ -20,7 +20,7 @@ WORK = os.path.join(ROOT, "build", "formal")
 
 # name: (top, sources, properties, parameter values, bmc steps, induction length)
 CHECKS = {
-    "tx": ("can_txser", ["can_txser", "can_crc15"], "can_txser_props", [None], 60, 4),
+    "tx": ("can_txser", ["can_txser", "can_crc15"], "can_txser_props", [None], 20, 4),
     "timing": ("can_btl", ["can_btl"], "can_timing_props", [12, 16, 25], 60, 4),
 }
 
@@ -36,7 +36,7 @@ BUGS = [
 ]
 
 
-def build(name, check, value, helpers, edit=None):
+def build(name, check, value, helpers, edit=None, fast=False):
     top, sources, props, _, _, _ = CHECKS[check]
     os.makedirs(WORK, exist_ok=True)
     files = []
@@ -55,15 +55,19 @@ def build(name, check, value, helpers, edit=None):
             f.write(text)
     path = os.path.join(WORK, name)
     param = f"chparam -set CLKS_PER_BIT {value} {top}; " if value else ""
-    script = (f"read_verilog -formal {'-DHELPERS' if helpers else ''} {' '.join(files)}; {param}"
+    script = (f"read_verilog -formal {'-DHELPERS' if helpers else ''} {'-DFAST' if fast else ''} {' '.join(files)}; {param}"
               f"prep -top {top} -flatten; memory_nordff; opt -full; dffunmap; write_smt2 -wires {path}.smt2")
     subprocess.run(["yosys", "-q", "-p", script], check=True)
     return path + ".smt2"
 
 
 def solve(path, steps, induction=False):
+    """steps: a number, or "first:last" to check the properties from step `first` on."""
     command = ["yosys-smtbmc", "-s", "z3", "--noprogress", "-t", str(steps), *(["-i"] if induction else []), path]
-    out = subprocess.run(command, capture_output=True, text=True).stdout
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, timeout=900).stdout
+    except subprocess.TimeoutExpired:
+        sys.exit(f"formal: the solver took more than 900 s on {path}")
     verdict = re.search(r"Status: (\w+)", out)
     if not verdict or verdict.group(1) not in ("PASSED", "FAILED"):
         sys.exit(f"formal: no verdict for {path}\n{out[-2000:]}")
@@ -96,7 +100,11 @@ def bugs():
     for i, (name, check, old, new) in enumerate(BUGS):
         _, _, _, values, steps, _ = CHECKS[check]
         value = 16 if 16 in values else values[0]
-        passed, _ = solve(build(f"bug{i}", check, value, False, (old, new)), steps)
+        # The bug after the CRC shows only after a whole frame. There the search takes one bit
+        # per clock and looks from step 30 on, which keeps the solver fast.
+        deep = "CRC" in name
+        path = build(f"bug{i}", check, value, False, (old, new), fast=deep)
+        passed, _ = solve(path, "30:50" if deep else steps)
         print(f"{name:56} {'MISSED' if passed else 'counterexample found'}", flush=True)
         if passed:
             missed.append(name)

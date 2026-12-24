@@ -8,6 +8,10 @@
     reg init = 1'b1;
     always @(posedge clk) init <= 1'b0;
     always @* if (init) assume (rst);
+`ifdef FAST
+    // Only to search for a planted bug: a new bit in every clock. Never used for a proof.
+    always @* if (!init) assume (next && !rst);
+`endif
 
     reg       g_in = 1'b0;                   // the last bit was inside the region
     reg       g_bit = 1'b0;
