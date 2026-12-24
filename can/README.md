@@ -49,10 +49,12 @@ The planted bugs also showed three cases that no test covered: a start bit in th
 | `rtl/can_crc15.v` | the CRC, one bit at a time |
 | `rtl/can_bsp.v` | the one state machine that follows the frame on the bus, received or sent. Removes stuff bits, checks everything, and decides what goes on the bus |
 | `rtl/can_txser.v` | turns the frame in the buffer into bits: id to CRC, with stuff bits |
+| `rtl/can_fce.v` | the two error counters and the states error passive and bus-off. Not connected to the node yet |
 | `rtl/can_node.v` | all together, with the buffer for one frame to send and two pins for a transceiver |
 | `tb/tb_can.v` | plays vectors from a file and logs what happens. It judges nothing |
 | `tb/tb_bus.v`, `tools/bus.py` | three nodes on one bus, each with its own clock, delay and wrong bits |
 | `tools/canref.py` | mkm-can's encoder, decoder and bus simulator through ctypes, and `follow()`, a small decoder in Python |
+| `tb/tb_fce.v`, `tools/fce.py`, `tools/faultref.py` | the error counters alone, against the 12 fault confinement rules written as a table in Python |
 | `tools/compare.py` | makes the vectors and compares |
 | `tools/mutants.py` | plants 52 bugs, one at a time |
 
@@ -132,6 +134,7 @@ Needs `make`, `gcc`, `git`, `python3`, `iverilog` and `yosys`.
 
 ```sh
 make deps       # fetch mkm-can at the pinned commit
+make fce        # the error counters alone, rules 1 to 12
 make compare    # both directions and two nodes
 make bus        # three nodes, own clocks and delays, arbitration
 make demo       # two nodes start together and one goes quiet
