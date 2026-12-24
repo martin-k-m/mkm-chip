@@ -1,6 +1,6 @@
 # Limits: what this is not
 
-**Everything here is simulation (Icarus Verilog, event driven, zero delay), a yosys synthesis estimate and a formal check of the FIFO. Nothing was put on an FPGA or a board. No real serial port, USB adapter or logic analyser was used.**
+**Everything here is simulation (Icarus Verilog, event driven, zero delay), a yosys synthesis estimate, a formal check of the FIFO and a bounded formal check of the RISC-V core. Nothing was put on an FPGA or a board. No real serial port, USB adapter or logic analyser was used.**
 
 - **8N1 only.** No parity, no 5, 6, 7 or 9 data bits, no two stop bits, no break generation.
 - **No baud rate generator.** Bit time is an integer number of clocks (`CLKS_PER_BIT`). A rate that is not an integer divisor of the clock (for example 115200 baud from a 100 MHz clock is 868.06 clocks) is rounded, which is 0.007 % error here but can be more at other clocks.

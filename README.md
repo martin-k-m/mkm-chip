@@ -2,21 +2,30 @@
 
 A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register generator in Verilog and SystemVerilog, checked by testbenches that must catch planted bugs. Written to learn digital design and to be able to explain every line.
 
-**Everything here ran in simulation (Icarus Verilog), in yosys and in a formal solver (z3). Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
+**Nothing here has run on an FPGA, a chip or a board.** It ran in simulation (Icarus Verilog), in yosys and in formal solvers. See [docs/LIMITS.md](docs/LIMITS.md).
 
-AI help: this was written with Claude Code (Sonnet 5.5, Sonnet 5.6 for the async FIFO, and Opus 5.6 for its formal check) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design.
+## Two-minute summary
 
-## Three parts
+**1. [riscv](riscv/): a five-stage RV32I processor** with forwarding, a load-use stall, a branch predictor and traps. Commands run in `riscv/`.
 
-- **UART and FIFO** (this folder): a serial port and a FIFO between two clocks.
-- **[regforge](regforge/)**: one register map in; a register block (simple bus or AMBA APB), C header and testbench out.
-- **[riscv](riscv/)**: a five-stage RV32I processor, checked against the official tests and Spike. [SOC.md](riscv/SOC.md) puts it in a small computer with block RAM and this UART, placed and routed for an iCE40 FPGA. The clock speed there is a tool estimate; no board was used.
+- 43 of 43 official `rv32ui` tests pass: `make tests`
+- 1,000 random programs, 1.2 million instructions, match the reference simulator Spike: `make random N=1000`
+- A solver finds no program that breaks one of the 37 RV32I instructions in the first 15 clocks after reset with memories that wait as they like, or 25 with block RAM timing. This is a bounded search with riscv-formal, not a proof: `make formal formal-ram`
+- Planted bugs in simulation: 46 of 46 caught (`make mutants`). In the formal check: 34 of those 46 were tried and 32 caught, and 6 new ones were all caught. The other 12 were not tried there (`make formal-bugs`)
+- It also sits in a small computer with block RAM and a serial port, placed and routed for an iCE40 FPGA: 13.4 MHz, a tool estimate. No board was used: `make timing`, [SOC.md](riscv/SOC.md)
 
-All are checked in simulation only.
+**2. UART and asynchronous FIFO** (this folder): a serial port, and a FIFO between two clocks.
 
-A UVM-style testbench in Python (cocotb and pyuvm) for regforge's APB block is in **[uvm](uvm/)**.
+- The FIFO's safety properties hold for any number of steps at depth 4 and 16, by induction, under the assumptions below: `make formal`
+- 80,000 words crossed the two clocks in order, at 100 pairs of clock periods: `make fifo-sim`
 
-## What is in it
+**3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 24 of 24 planted bugs are caught: `python3 scripts/mutants.py`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
+
+**Not done:** no hardware, no cache, no interrupts. The formal check of the processor leaves out the CSRs and most traps. CI runs every check above.
+
+**AI help:** built with Claude Code (Sonnet 5.5, Sonnet 5.6 and Opus 5.6) as a coding assistant, the checks included. To follow the designs, read [EXPLAIN.md](EXPLAIN.md) and [riscv/EXPLAIN.md](riscv/EXPLAIN.md).
+
+## What is in this folder
 
 | File | What |
 |---|---|

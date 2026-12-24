@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Checks the core with riscv-formal: a solver searches for a broken instruction.
+
+Each check asks: is there any program, any memory answer and any register content
+for which the instruction that finishes in clock N breaks the rule? It is asked for
+every N from the first instruction to the last clock below. "no counterexample" says nothing about
+later clocks: it is a bounded search, not a proof.
+
+usage: formal.py design    every check on the real core, which must pass. The memories
+                           refuse requests and answer late as the solver likes
+       formal.py ram       the same with block RAM timing only, for more clocks
+       formal.py bugs      planted bugs: at which clock does the named check
+                           find the first counterexample?
+Needs sby, yosys and a solver on the PATH (.github/workflows/riscv-formal.yml).
+"""
+import re
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import mutants
+import rv
+
+URL = "https://github.com/YosysHQ/riscv-formal"
+COMMIT = "c992aa61fdfe0846c5ed90324c596202a1c69b76"
+HOME = rv.DEPS / "riscv-formal"
+FIRST = 5                # clocks to check. Clock 0 is the reset, 5 the first finish
+LAST = {"design": 15, "ram": 25}
+SHORTER = {("reg_ch0", "design"): 14, ("reg_ch0", "ram"): 18, ("cover", "ram"): 15}   # slow ones
+LIMIT = 900              # seconds for one solver run
+CORE = mutants.CORE
+# Every check that has to run. genchecks.py leaves one out silently if checks.cfg does.
+EXPECTED = {f"insn_{i}_ch0" for i in """add addi and andi auipc beq bge bgeu blt bltu bne jal jalr
+    lb lbu lh lhu lui lw or ori sb sh sll slli slt slti sltiu sltu sra srai srl srli sub sw xor xori""".split()} | {
+    "reg_ch0", "pc_fwd_ch0", "pc_bwd_ch0", "causal_ch0", "unique_ch0", "liveness_ch0", "ill_ch0",
+    "bus_imem_ch0", "bus_dmem_ch0", "cover"}
+
+# Bugs that the simulation list in mutants.py does not have.
+EXTRA = [
+    ("a stalled instruction runs twice", CORE, "id_valid && !stall && !redirect;",
+     "id_valid && !redirect;"),
+    ("kept instruction is overwritten", CORE, "if (!kept)    kept_insn <=", "kept_insn <="),
+    ("stall does not look at ex_valid", CORE, "wire stall_ex   = ex_valid && ex_load", "wire stall_ex   = ex_load"),
+    ("trapped store still writes memory", CORE, "ex_valid && !trap && ex_store", "ex_valid && ex_store"),
+    ("every trap writes memory", CORE, "ex_valid && !trap && ex_store", "ex_valid && (trap || ex_store)"),
+    ("opcode 0 is not illegal", mutants.DEC, "default: illegal = 1;\n        endcase\n    end",
+     "7'b0000000: ;\n            default: illegal = 1;\n        endcase\n    end"),
+]
+EDITS = {name: edit for name, *edit in mutants.MUTANTS + EXTRA}
+
+# (planted bug, the check that looks at it, is a counterexample expected)
+BUGS = [
+    ("no forwarding from MEM to rs1", "reg", True),
+    ("no forwarding from WB to rs2", "reg", True),
+    ("WB wins over MEM (older value)", "reg", True),
+    ("no register file bypass for rs2", "reg", True),
+    ("no load-use stall", "reg", True),
+    ("load-use stall ignores rs2", "reg", True),
+    ("trapped load still writes rd", "reg", True),
+    ("x0 is forwarded from MEM", "insn_add", True),
+    ("jump does not flush ID", "pc_fwd", True),
+    ("jump does not flush IF", "pc_fwd", True),
+    ("stall beats a trap", "pc_fwd", True),
+    ("a stalled instruction runs twice", "pc_fwd", True),
+    ("predictor: not-taken guess is never checked", "insn_beq", True),
+    ("predictor: a non-jump is never checked", "insn_addi", True),
+    ("branch compares the old rs2", "insn_blt", True),
+    ("branch offset is not sign-extended", "insn_bne", True),
+    ("JALR keeps bit 0 of the target", "insn_jalr", True),
+    ("LB is not sign-extended", "insn_lb", True),
+    ("SH always writes the low half", "insn_sh", True),
+    ("SRA shifts in zeros", "insn_sra", True),
+    ("opcode 0 is not illegal", "ill", True),
+    ("every trap writes memory", "ill", True),
+    ("kept instruction is overwritten", "bus_imem", True),
+    ("trapped store still writes memory", "bus_dmem", True),
+    ("stall does not look at ex_valid", "liveness", True),
+    ("misaligned check drops the carry", "insn_lw", True),
+    ("jump forgets a fetch that is still owed", "pc_fwd", True),
+    ("pc moves on when the fetch was refused", "pc_fwd", True),
+    ("second fetch while one is owed", "bus_imem", True),
+    ("no fetch in the clock of an answer", "liveness", True),
+    ("fetch goes on while ID is full", "bus_imem", True),
+    ("instruction is lost while ID waits", "pc_fwd", True),
+    ("kept instruction survives a jump", "pc_fwd", True),
+    ("load does not wait for its answer", "insn_lw", True),
+    ("refused request counts as taken", "bus_dmem", True),
+    ("access behind a late load is made twice", "bus_dmem", True),
+    ("loaded value is lost while MEM waits", "insn_lw", True),
+    ("EX acts again in every clock of a wait", "pc_fwd", True),
+    # Outside what these checks can see. pc_bwd waits for a younger instruction that
+    # finishes before an older one, which cannot happen in this pipeline.
+    ("FENCE.I does not flush", "pc_fwd", False),
+    ("stall after every load", "liveness", False),
+    ("jump does not flush IF", "pc_bwd", False),
+]
+
+
+def fetch():
+    if not (HOME / ".git").exists():
+        rv.run(["git", "init", "-q", HOME])
+        rv.run(["git", "-C", HOME, "remote", "add", "origin", URL])
+    rv.run(["git", "-C", HOME, "fetch", "-q", "--depth", "1", "origin", COMMIT])
+    rv.run(["git", "-C", HOME, "checkout", "-q", COMMIT])
+
+
+def generate(name, clock, mode, edit=None):
+    """Put the core (with one bug, if asked) in riscv-formal and write the checks for one clock."""
+    folder = HOME / "cores" / f"{name}_{mode}_clock{clock}"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir()
+    for src in rv.RTL:
+        text = src.read_text()
+        if edit and src.name == edit[0]:
+            assert text.count(edit[1]) == 1, f"{name}: the text to change must appear once"
+            text = text.replace(edit[1], edit[2])
+        (folder / src.name).write_text(text)
+    shutil.copy(rv.ROOT / "formal/wrapper.sv", folder)
+    config = (rv.ROOT / "formal/checks.cfg").read_text()
+    config = re.sub(r"\bN$", str(clock), re.sub(r"\bT N$", f"{clock - 3} N", config, flags=re.M), flags=re.M)
+    if mode == "ram":
+        config = config.replace("[defines]\n", "[defines]\n`define BLOCK_RAM_TIMING\n")
+    (folder / "checks.cfg").write_text(config)
+    rv.run([sys.executable, "../../checks/genchecks.py"], cwd=folder)
+    return folder / "checks"
+
+
+def solve(folder, check, clock):
+    """Returns (PASS, FAIL or what else happened, seconds, the log)."""
+    start = time.time()
+    p = subprocess.run(["timeout", str(LIMIT), "sby", "-f", f"{check}.sby"], cwd=folder,
+                       capture_output=True, text=True)
+    log, status = p.stdout + p.stderr, folder / check / "status"
+    word = "TIMEOUT" if p.returncode == 124 else status.read_text().split()[0] if status.exists() else "ERROR"
+    # A pass counts only if the solver really looked at that clock.
+    if word == "PASS" and check != "cover" and f"Checking assertions in step {clock}.." not in log:
+        word = "NOT CHECKED"
+    return word, time.time() - start, log
+
+
+def clocks(check, mode):
+    """The clocks to look at. liveness and unique need an instruction three clocks before."""
+    last = SHORTER.get((check, mode), LAST[mode])
+    first = last if check == "cover" else FIRST + 3 * check.startswith(("liveness", "unique"))
+    return range(first, last + 1)
+
+
+def design(mode):
+    folders = {n: generate("rv32_core", n, mode) for n in range(FIRST, LAST[mode] + 1)}
+    checks = sorted((p.stem for p in folders[LAST[mode]].glob("*.sby")), key=lambda c: (c != "reg_ch0", c.startswith("insn_"), c))
+    if set(checks) != EXPECTED:
+        sys.exit(f"formal: the list of checks is wrong, missing or extra: {sorted(EXPECTED ^ set(checks))}")
+    runs = bad = 0
+    with ThreadPoolExecutor(rv.JOBS) as pool:
+        jobs = {c: {n: pool.submit(solve, folders[n], c, n) for n in clocks(c, mode)} for c in checks}
+        for check in checks:
+            mine = {n: job.result() for n, job in jobs[check].items()}
+            wrong = {n: r for n, r in mine.items() if r[0] != "PASS"}
+            runs += len(mine)
+            bad += bool(wrong)
+            verdict = ("every case reached" if check == "cover" else "no counterexample") if not wrong else (
+                ", ".join(f"{r[0]} at {n}" for n, r in wrong.items()))
+            print(f"{check.removesuffix('_ch0'):12} clocks {min(mine):2} to {max(mine)}   {verdict:20}"
+                  f"{sum(r[1] for r in mine.values()):6.0f} s, the last clock {mine[max(mine)][1]:4.0f} s", flush=True)
+            if wrong:
+                print(next(iter(wrong.values()))[2][-3000:], flush=True)
+    insns = sum(c.startswith("insn_") for c in checks)
+    print(f"formal: {len(checks) - bad} of {len(checks)} checks pass ({insns} instructions, {len(checks) - insns} "
+          f"others), {runs} solver runs. Bounded: nothing is said about later clocks")
+    return not bad
+
+
+def bugs():
+    def job(item):
+        """Tries one clock after the other until there is a counterexample."""
+        number, (name, short, _) = item
+        check, seconds = f"{short}_ch0", 0
+        for clock in clocks(check, "design"):
+            word, took, log = solve(generate(f"bug{number}", clock, "design", EDITS[name]), check, clock)
+            seconds += took
+            if word != "PASS":
+                break
+        return word, clock, seconds, log
+
+    good = found = 0
+    print(f"{'planted bug':46}{'check':11}result")
+    with ThreadPoolExecutor(rv.JOBS) as pool:
+        for (name, check, want), (word, clock, seconds, log) in zip(BUGS, pool.map(job, enumerate(BUGS))):
+            ok = word == ("FAIL" if want else "PASS")
+            good += ok
+            found += word == "FAIL"
+            verdict = {"PASS": f"nothing found up to clock {clock}",
+                       "FAIL": f"counterexample at clock {clock}"}.get(word, word)
+            print(f"{name:46}{check:11}{verdict:32}{seconds:4.0f} s{'' if ok else '  UNEXPECTED'}", flush=True)
+            if word not in ("PASS", "FAIL"):
+                print(log[-3000:], flush=True)
+    wanted = sum(want for *_, want in BUGS)
+    print(f"formal: a counterexample for {found} of {wanted} planted bugs that these checks should see. "
+          f"In {len(BUGS) - wanted} more runs the bug is outside what the check can see")
+    return good == len(BUGS)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] not in (["design"], ["ram"], ["bugs"]):
+        sys.exit(__doc__)
+    fetch()
+    sys.exit(not (bugs() if sys.argv[1] == "bugs" else design(sys.argv[1])))
