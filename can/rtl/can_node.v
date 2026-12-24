@@ -12,7 +12,8 @@
 // A length code of 9 to 15 is sent as it is, with 8 data bytes, as CAN 2.0 allows.
 //
 // cfg_quiet is a test mode: no error flags, no need for an ACK, and the frame is dropped at tx_err.
-// `recover` asks a node that is bus-off to come back, see can_fce. Held high, it always comes back by itself.
+// `recover` asks a node that is bus-off to come back, see can_fce. One clock is enough, at any time while bus_off is
+// high. Before that it is ignored. Held high, the node always comes back by itself.
 // The other cfg_* inputs set the bit timing, see can_btl. Hold them while the node is out of reset.
 module can_node (
     input  wire        clk,

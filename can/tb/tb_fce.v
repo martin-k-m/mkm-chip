@@ -61,8 +61,9 @@ module tb_fce;
             for (i = 0; i < count; i = i + 1) begin
                 {is_tx, err, in_flag, no_ack, arb_stuff, dom_passive, dom_first, dom_eight, ok, bit_val, recover} = pins[10:0];
                 sample = 1; @(negedge clk);
-                // between two bits nothing may count
-                sample = 0; {err, dom_passive, dom_first, dom_eight, ok} = 0; bit_val = ~bit_val; @(negedge clk);
+                // Between two bits nothing may count. `recover` is for one bit here. Held longer it would also
+                // ask in the clock after the error that leads to bus-off.
+                sample = 0; {err, dom_passive, dom_first, dom_eight, ok, recover} = 0; bit_val = ~bit_val; @(negedge clk);
             end
             $fdisplay(fout, "%0d %0d %b %b", tec, rec, passive, bus_off);
         end

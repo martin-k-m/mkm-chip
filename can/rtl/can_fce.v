@@ -21,8 +21,8 @@
 // state before it. That is what rule 9 asks for: the error that makes a node passive
 // is still signalled with an active flag.
 //
-// Bus-off lasts until the software asks for recovery (`recover`) and the bus then was recessive for
-// 128 times 11 bits. Other frames may come in between.
+// Bus-off lasts until the software asks for recovery and the bus then was recessive for 128 times 11
+// bits. `recover` high for one clock is enough, but only while the node is bus-off. Other frames may come in between.
 module can_fce (
     input  wire       clk,
     input  wire       rst,
@@ -44,6 +44,7 @@ module can_fce (
     output wire       bus_off
 );
     reg       owed;          // an error-passive sender got no ACK: 8 are due if a dominant bit follows
+    reg       asked;         // recover was high since the node went bus-off
     reg       recovering;
     reg [3:0] run;           // recessive bits in this group
     reg [6:0] groups;
@@ -61,13 +62,15 @@ module can_fce (
             tec        <= 9'd0;
             rec        <= 8'd0;
             owed       <= 1'b0;
+            asked      <= 1'b0;
             recovering <= 1'b0;
             run        <= 4'd0;
             groups     <= 7'd0;
         end else if (bus_off) begin                              // rule 12
-            owed <= 1'b0;
+            owed  <= 1'b0;
+            asked <= asked | recover;
             if (sample & ~recovering) begin
-                recovering <= recover;
+                recovering <= recover | asked;
                 run        <= 4'd0;
                 groups     <= 7'd0;
             end else if (sample) begin
@@ -79,6 +82,7 @@ module can_fce (
                     if (groups == 7'd127) begin
                         tec        <= 9'd0;
                         rec        <= 8'd0;                // back
+                        asked      <= 1'b0;
                         recovering <= 1'b0;
                     end
                 end else begin
@@ -86,6 +90,7 @@ module can_fce (
                 end
             end
         end else begin
+            asked <= 1'b0;
             if (err | ~is_tx)
                 owed <= is_tx & no_ack & passive;
             else if (dom_passive)

@@ -26,15 +26,17 @@
     end
 
     // rule 12, counted again: how often were there 11 recessive bits in a row?
-    reg       g_asked = 1'b0;
+    reg       g_wish = 1'b0;                 // recover was high, in any clock of this bus-off
+    reg       g_asked = 1'b0;                // the same, seen at a sample
     reg [3:0] g_run = 4'd0;
     reg [8:0] g_groups = 9'd0;
     always @(posedge clk) begin
         if (rst | (tec < 9'd256)) begin
-            g_asked <= 1'b0; g_run <= 4'd0; g_groups <= 9'd0;
-        end else if (sample) begin
-            g_asked <= g_asked | recover;
-            if (g_asked) begin
+            g_wish <= 1'b0; g_asked <= 1'b0; g_run <= 4'd0; g_groups <= 9'd0;
+        end else begin
+            g_wish <= g_wish | recover;
+            if (sample) g_asked <= g_asked | g_wish | recover;
+            if (sample & g_asked) begin
                 g_run    <= (bit_val & (g_run != 4'd10)) ? g_run + 4'd1 : 4'd0;
                 g_groups <= g_groups + (bit_val & (g_run == 4'd10));
             end
@@ -67,11 +69,12 @@
     // Facts that make the induction step close: the block's own group counter and the monitor agree.
     always @(posedge clk) if (!init) begin
         if (tec >= 9'd256) begin
+            assert (g_wish == asked);
             assert (g_asked == recovering);
             assert (recovering || (g_run == 4'd0 && g_groups == 9'd0));
             assert (!recovering || (g_run == run && g_groups == {2'b00, groups}));
         end else
-            assert (!recovering);
+            assert (!recovering && !asked);
         assert (run <= 4'd10);
     end
 `endif
