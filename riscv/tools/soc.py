@@ -124,9 +124,16 @@ def synth(name, top="soc", yosys=None):
     chparam = " ".join(f"-chparam {p} {v}" for p, v in zip(PARAMETERS, VARIANTS[name]))
     files = " ".join(str(f.relative_to(rv.ROOT.parent)) for f in [*rv.RTL, *SERIAL, SOC, rv.ROOT / "fpga/core_pins.v"])
     rel = base.relative_to(rv.ROOT.parent)
-    rv.run([yosys or tool("yowasp-yosys"), "-q", "-p",
-            f"read_verilog -defer -sv {files}; hierarchy -check -top {top} {chparam} "
-            + "-chparam PROGRAM \"riscv/build/soc/hello.hex\"" * (top == "soc") +
+    yosys = yosys or tool("yowasp-yosys")
+    # A yosys that the system installed (0.52 here) cannot take a text in
+    # `hierarchy -chparam`; `chparam -set` before it does the same there.
+    program, before, after = '"riscv/build/soc/hello.hex"', "", ""
+    if top == "soc" and "yowasp" in Path(yosys).name:
+        after = f"-chparam PROGRAM {program}"
+    elif top == "soc":
+        before = f"chparam -set PROGRAM {program} soc; "
+    rv.run([yosys, "-q", "-p",
+            f"read_verilog -defer -sv {files}; {before}hierarchy -check -top {top} {chparam} {after}" +
             f"; synth_ice40 -device u -top {top} -json {rel}.json; check -assert; "
             f"write_verilog -noattr {rel}.v; tee -q -o {rel}.stat stat -json"], cwd=rv.ROOT.parent)
     cells = json.loads(base.with_suffix(".stat").read_text())["design"]["num_cells_by_type"]
