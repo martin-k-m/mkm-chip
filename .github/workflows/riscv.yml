@@ -28,6 +28,11 @@ jobs:
       - run: python3 tools/demo.py check                # sw/soc/hello.hex is current
       - run: make tests
       - run: make traps
+        if: ${{ !cancelled() }}
+      - run: make reset
+        if: ${{ !cancelled() }}
+      - run: python3 tools/soc.py faults
+        if: ${{ !cancelled() }}
       - run: make random N=1000
       - run: make programs
       - run: python3 tools/programs.py 2                 # CPI of the LOAD_USE = 2 variant
@@ -35,7 +40,11 @@ jobs:
       - run: make synth
       # The committed figures must be what the simulation draws today.
       - run: make plot && git diff --exit-code docs/img
-      - run: python3 tools/random_compare.py 200 0 2     # the LOAD_USE = 2 variant
+      # The other variants of the core, on random programs too.
+      - run: python3 tools/random_compare.py 200 0 LOAD_USE=2
+      - run: python3 tools/random_compare.py 200 0 PREDICT=0
+      - run: python3 tools/random_compare.py 200 0 FORWARD=0
+      - run: python3 tools/random_compare.py 200 0 ALIGN_ADDER=0
       - run: make soc
 
   # `make demo` the way a reader runs it: no RISC-V compiler, no cache. Once with
