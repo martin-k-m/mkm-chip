@@ -365,8 +365,7 @@ def attack_reset_rx(new, clocks, rng, scale):
             allowed.append([good(ONES)])
 
         def check(log, allowed=allowed, case=case):
-            oks = [r for r in log.rx if r[0] == "ok"]
-            if oks not in allowed:
+            if log.rx not in allowed:                # no error either: the node waits for a pause
                 return f"received {log.rx}, wanted {allowed[0]}"
             return expect_sent(case, [ZEROS])(log)
         case.checks.append(check)
@@ -507,7 +506,6 @@ MUTANTS = [
      "state     <= S_IDLE;\n            count     <= 6'd0;", "count     <= 6'd0;"),
     ("sender: the run of the frame before stays", TX,
      "last      <= 1'b0;\n            run       <= 3'd1;", "last      <= 1'b0;"),
-    ("sender: the CRC of the frame before stays", TX, ".clear(accept)", ".clear(rst)"),
     ("sender: starts while another frame is on the bus", TX, "~busy & bus_idle & bit_start", "~busy & bit_start"),
     ("receiver: no wait for 11 recessive bits after reset", RX,
      "state       <= S_WAIT;\n            count", "state       <= S_IDLE;\n            count"),

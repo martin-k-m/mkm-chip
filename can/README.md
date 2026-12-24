@@ -19,8 +19,8 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | A request to send while another node starts a frame | 700 rounds. In 485 the node received and acknowledged that frame first and then sent its own. In 215 it was first | `make compare` |
 | Sender's bit time may be off by (steps of 0.25 %, 400 good frames each) | 16 and 25 clocks per bit: -1.50 % to +2.25 %. 12 clocks: -1.00 % to +1.75 % | `make tolerance` |
 | Planted bugs | 37 of 38 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
-| Size of the node, yosys iCE40 estimate | 616 LUT4 and 292 flip-flops, no latches | `make synth` |
-| of that, each part mapped alone | sender 195 LUT4 and 138 flip-flops, receiver 400 and 147, bit timing 27 and 7 | `make synth` |
+| Size of the node, yosys iCE40 estimate | 627 LUT4 and 298 flip-flops, no latches | `make synth` |
+| of that, each part mapped alone | sender 196 LUT4 and 138 flip-flops, receiver 397 and 147, bit timing 41 and 13 | `make synth` |
 
 The size is a mapping estimate. There was no place and route and no timing analysis.
 
@@ -71,7 +71,7 @@ Bit stuffing makes this work. After five equal bits the sender adds the opposite
 
 `make formal` proves two things with yosys and z3, by bounded search and induction: the sender never puts six equal bits in the stuffed region, and inside a frame two sample points are `CLKS_PER_BIT` +- SJW clocks apart, whatever the line does. The second one failed before the rules above were added. It assumes `hard_en` is low. Nothing is proven about the receiver or the whole node.
 
-**Limits found.** At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit the limits are printed by `make adversarial`.
+**Limits found.** At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit they are smaller on the fast side: -0.75 % to +2.00 % at 16 clocks per bit, -0.75 % to +1.75 % at 12, -1.25 % to +2.00 % at 25 (`make adversarial`, 100 runs of 3 frames per step).
 
 ## Where it differs from mkm-can on purpose
 
