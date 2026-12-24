@@ -13,19 +13,28 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | What | Result | Command |
 |---|---|---|
 | Verilog sends, mkm-can's encoder is the reference | 6,326 random frames, every bit on the bus is the same | `make compare` |
-| Verilog receives | 15,513 bit strings, 7,613 of them damaged on purpose. Result, bit position and ACK pulse are right for all | `make compare` |
-| of these, judged by mkm-can's strict decoder | 12,530: it says 6,542 good, 3,339 CRC, 2,306 stuff and 343 form errors. The Verilog says the same | `make compare` |
+| Verilog receives | 16,713 bit strings: 7,613 damaged on purpose, 1,200 with dominant bits soon after the frame. Result, bit position and ACK pulse are as expected for all | `make compare` |
+| of these, judged by mkm-can's strict decoder | 12,059: it says 7,134 good, 2,276 CRC, 2,306 stuff and 343 form errors. The Verilog says the same | `make compare` |
 | Two Verilog nodes on one bus, clocks 0.4 % apart | 1,400 frames received and acknowledged | `make compare` |
+| A request to send while another node starts a frame | 700 rounds. In 485 the node received and acknowledged that frame first and then sent its own. In 215 it was first | `make compare` |
 | Sender's bit time may be off by (steps of 0.25 %, 400 good frames each) | 16 and 25 clocks per bit: -1.50 % to +2.25 %. 12 clocks: -1.00 % to +1.75 % | `make tolerance` |
-| Planted bugs | 33 of 34 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
-| Size of the node, yosys iCE40 estimate | 612 LUT4 and 292 flip-flops, no latches | `make synth` |
-| of that, each part mapped alone | sender 196 LUT4 and 139 flip-flops, receiver 387 and 146, bit timing 27 and 7 | `make synth` |
+| Planted bugs | 37 of 38 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
+| Size of the node, yosys iCE40 estimate | 616 LUT4 and 292 flip-flops, no latches | `make synth` |
+| of that, each part mapped alone | sender 195 LUT4 and 138 flip-flops, receiver 400 and 147, bit timing 27 and 7 | `make synth` |
 
 The size is a mapping estimate. There was no place and route and no timing analysis.
 
-**Why an outside reference.** 18 of the 33 caught bugs pass when the node only talks to a copy of itself. A wrong CRC polynomial is one of them: both sides are wrong in the same way and agree.
+**Why an outside reference.** 22 of the 37 caught bugs pass when the node only talks to a copy of itself. A wrong CRC polynomial is one of them: both sides are wrong in the same way and agree.
 
-**What the checks found.** The comparison found no bug in the Verilog and none in mkm-can. It did find mistakes in the tests. The first planted-bug run missed two bugs, because no test sent a start bit in the third pause bit and no edge was ever early enough for a partial resync. Both cases are tested now.
+**What mkm-can does not check.** It gives a verdict for one frame, and for a stuff error also the bit. These things rest only on `follow()`, a small decoder in Python written for this folder: the bit where a CRC error, a form error or a good frame is reported, the ACK pulse, and when the next frame may start. `follow()` can share a wrong idea with the Verilog.
+
+**What was found.** That happened. The comparison was green, and then a review of the code found three bugs. The tests came first and failed, then the fix:
+
+- After an error the receiver waited for 11 recessive bits and could miss the next frame, which may start after 10. `follow()` had the same mistake.
+- The node stopped following the bus as soon as it had a request to send, and could put its start bit into another node's frame.
+- A dominant CRC delimiter was reported as a CRC error if the CRC was wrong too. It is a form error. `follow()` had the same mistake.
+
+The planted bugs also showed three cases that no test covered: a start bit in the third pause bit, an edge early enough for a partial resync, and dominant bits right after a dominant last end-of-frame bit. All are tested now. No bug was found in mkm-can.
 
 ## How it works
 
@@ -39,7 +48,7 @@ The size is a mapping estimate. There was no place and route and no timing analy
 | `tb/tb_can.v` | plays vectors from a file and logs what happens. It judges nothing |
 | `tools/canref.py` | mkm-can through ctypes, and `follow()`, a small decoder in Python |
 | `tools/compare.py` | makes the vectors and compares |
-| `tools/mutants.py` | plants 34 bugs, one at a time |
+| `tools/mutants.py` | plants 38 bugs, one at a time |
 
 **Synchronization.** A CAN frame carries no clock. The receiver counts clocks inside each bit and reads the line once, at three quarters of the bit. A sender's clock is always a little different, so the counter is corrected at each falling edge, because a bit starts there:
 
@@ -52,9 +61,11 @@ Bit stuffing makes this work. After five equal bits the sender adds the opposite
 
 **CRC check.** The receiver feeds the received CRC into its own CRC register. If all is right the register ends at 0.
 
+**After an error.** The receiver waits for 8 recessive bits in a row, the delimiter, and then for the pause of 3 bits. A dominant third pause bit is already a start bit. Only after reset does it wait for 11 recessive bits.
+
 ## Where it differs from mkm-can on purpose
 
-mkm-can's decoder is strict. It accepts only what its own encoder can produce. The Verilog follows CAN 2.0 for receivers in four places:
+mkm-can's decoder is strict. It accepts only what its own encoder can produce. The Verilog follows CAN 2.0 for receivers in five places:
 
 | Case | mkm-can | This receiver |
 |---|---|---|
@@ -62,8 +73,9 @@ mkm-can's decoder is strict. It accepts only what its own encoder can produce. T
 | SRR bit dominant | form error | ignored |
 | reserved bits r1 and r0 recessive | form error, or read as a CAN FD frame | ignored |
 | last end-of-frame bit dominant | form error | the frame is good |
+| CRC wrong and CRC delimiter dominant | CRC error | form error, at the delimiter |
 
-2,983 bit strings have one of these. There the reference is `follow()`. On the 12,530 others `follow()` and mkm-can must agree, and they do.
+4,654 bit strings have one of these. There the reference is `follow()`. On the 12,059 others `follow()` and mkm-can must agree, and they do.
 
 ## Run it
 
@@ -73,14 +85,16 @@ Needs `make`, `gcc`, `git`, `python3`, `iverilog` and `yosys`.
 make deps       # fetch mkm-can at the pinned commit
 make compare    # both directions and two nodes
 make tolerance  # how far may the bit rates differ?
-make mutants    # 34 planted bugs
+make mutants    # 38 planted bugs
 make synth      # yosys cell counts
 ```
 
 ## Not done
 
+For the next milestone the sender must also change in three ways. It must keep syncing to the bus while it sends, at least during arbitration. It must join when another node starts in the third pause bit. It must keep the header and the data, because today they are shifted out and gone when a retry needs them.
+
 - **No arbitration.** Two nodes must not start at the same time. The sender does not compare the bus with what it sends, so it has no bit errors either. This is the next milestone.
-- No error frames, overload frames, error counters, error passive or bus-off. After an error the receiver only reports it and waits for 11 recessive bits.
+- No error frames, overload frames, error counters, error passive or bus-off. After an error the receiver only reports it and waits for the delimiter and the pause.
 - No automatic retry. `tx_acked` tells whether somebody acknowledged.
 - No registers, buffers, filters or interrupts, and no connection to the RISC-V core. A received frame stays on the outputs until the next start bit.
 - The bit timing is simpler than in a real controller. The sample point is fixed. The rules "only one sync per bit" and "only after a recessive sample" are missing, so noise inside a frame could move the counter more than it should. Short pulses were tested only on an idle bus.
