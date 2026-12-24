@@ -127,8 +127,8 @@ def demo():
     row("CPI", f"{c['clocks'] / c['instructions']:.2f}, waits for the serial port included")
     row("CPI without those waits", f"{own / c['instructions']:.2f}")
     row("waiting for the serial port", f"{c['waits'] / c['clocks']:.1%} of all clocks")
-    row("load-use stalls", f"{c['stalls'] / own:.1%} of the other clocks")
-    row("flushes (2 clocks each)", f"{2 * c['flushes'] / own:.1%} of the other clocks")
+    row("load-use stalls", f"{c['stalls'] / own:.1%} of the clocks without waits")
+    row("flushes (2 clocks each)", f"{2 * c['flushes'] / own:.1%} of the clocks without waits")
     row("predictor hit rate", f"{c['right'] / c['jumps']:.1%} of {c['jumps']:,} branches and jumps")
 
     greeting = received[:len(soc.GREETING)]
@@ -136,7 +136,7 @@ def demo():
     sent = float(re.search(r"^SENT (\d+)", log, re.M)[1])
     echo = received[-1][1] - sent
     print(f"\nSerial line, computed from simulated clocks at {soc.MHZ} MHz. Not measured on a board")
-    row("throughput", f"{rate:,.0f} bytes/s while printing (115200 baud allows about 11,500)")
+    row("throughput", f"{rate:,.0f} bytes/s while printing (the line allows about 11,500)")
     row("echo latency", f"{echo / 1000:.1f} us, {echo / CLOCK_NS:,.0f} clocks: first bit in to first bit out, one byte")
 
     recorded = json.loads((rv.ROOT / "fpga/timing.json").read_text())["kept"]
