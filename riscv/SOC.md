@@ -54,7 +54,7 @@ A trap never has to cancel a load or a store. All traps are found in EX, and dat
 
 | Check | Result | Command |
 |---|---|---|
-| Official riscv-tests, `rv32ui-p` | 43 of 43, without waits and with 40 % random waits, for all four variants below | `make tests` |
+| Official riscv-tests, `rv32ui-p` | 43 of 43, without waits and with 40 % random waits, for all five variants below | `make tests` |
 | 1,000 random programs against Spike | all match, once with block RAM timing and once with random waits (3.0 clocks per instruction) | `make random N=1000` |
 | Clock counts of the same programs, block RAM timing | every clock matches the Python model of pipeline and predictor | `make random N=1000` |
 | Source of the small computer | 157 bytes over the serial line, all as expected: greeting, echo, a broken byte, a lost byte, the reset button | `make soc` |
@@ -92,12 +92,23 @@ iCE40 UP5K, nextpnr, 10 seeds each, everything with the branch predictor unless 
 
 | Variant | Fmax, median | lowest to highest | LUT4 | Flip-flops | Block RAMs | CPI |
 |---|---|---|---|---|---|---|
-| before | 12.2 MHz | 11.9 to 12.4 | 2,723 | 917 | 26 | 1.00 to 1.27 |
-| **kept** (`ALIGN_ADDER = 1`) | **13.4 MHz** | 13.0 to 13.7 | 2,690 | 917 | 26 | the same |
-| kept, and `LOAD_USE = 2` | 14.3 MHz | 13.9 to 14.7 | 2,642 | 917 | 26 | 1.00 to 1.42 |
-| kept, without the predictor | 14.2 MHz | 13.9 to 14.6 | 2,370 | 796 | 20 | 1.26 to 1.61 |
+| before | 12.4 MHz | 12.2 to 12.8 | 2,777 | 917 | 26 | 1.00 to 1.27 |
+| **kept** (`ALIGN_ADDER = 1`) | **13.1 MHz** | 12.9 to 13.4 | 2,741 | 917 | 26 | the same |
+| kept, and `LOAD_USE = 2` | 14.5 MHz | 14.0 to 14.8 | 2,658 | 917 | 26 | 1.00 to 1.42 |
+| kept, without the predictor | 13.9 MHz | 13.7 to 14.4 | 2,391 | 796 | 20 | 1.26 to 1.61 |
+| kept, without forwarding (`FORWARD = 0`) | 17.3 MHz | 16.7 to 17.8 | 2,495 | 917 | 26 | 1.30 to 1.81 |
 
-`make timing` prints this. All runs are in `fpga/timing.json`.
+The core alone, between registers instead of memories (`fpga/core_pins.v`). The cell counts are the core without those registers:
+
+| Variant | Fmax, median | lowest to highest | LUT4 | Flip-flops | Block RAMs |
+|---|---|---|---|---|---|
+| before | 12.3 MHz | 11.8 to 12.5 | 2,451 | 708 | 10 |
+| **kept** | **13.7 MHz** | 13.3 to 14.3 | 2,431 | 708 | 10 |
+| kept, and `LOAD_USE = 2` | 14.3 MHz | 13.3 to 14.9 | 2,410 | 708 | 10 |
+| kept, without the predictor | 15.3 MHz | 14.4 to 15.7 | 2,162 | 587 | 4 |
+| kept, without forwarding | 16.2 MHz | 15.7 to 16.7 | 2,243 | 708 | 10 |
+
+`make timing` prints both, and for one seed of each the registers that come in along the slowest path. All runs are in `fpga/timing.json`. These are tool estimates, not measurements.
 
 **The critical path before.** A loaded byte leaves the block RAM, is moved into place, is forwarded into EX, and goes through the ALU. Then its low two bits are checked for a misaligned address. If they are bad, that is a trap, and an instruction that traps must not train the branch predictor. So the path ends at the predictor's table. All in one clock.
 
@@ -105,11 +116,21 @@ Part of this path can never matter. For a load the ALU always adds. But the ALU'
 
 **The one change.** The misaligned check needs only two bits of the address. Now a 2-bit adder of its own computes them (`ALIGN_ADDER = 1`). Same behaviour, no extra clocks.
 
-The median went from 12.2 to 13.4 MHz, 10 % more. CPI is the same and the design got 33 LUTs smaller. Before, 2 of 10 seeds missed the board's 12 MHz. Now all 10 make it, but the slowest one has only 8 % to spare.
+The median went from 12.4 to 13.1 MHz, 6 % more. CPI is the same and the design got 36 LUTs smaller. All 10 seeds make the board's 12 MHz, but the slowest one has only 7 % to spare.
 
-How much of this is luck? The slowest seed after the change is faster than the fastest seed before it. But all seeds of a variant share one run of yosys, and another version of the source, before the branch predictor was in, showed only 5 to 8 %.
+How much of this is luck? The slowest seed after the change is just faster than the fastest seed before it. But all seeds of a variant share one run of yosys. For the core alone the same change gives 11 %, and the version of the source before `FORWARD` was added showed 10 %, although that parameter changes nothing when it is on. So the direction is clear, the size of the gain is not.
 
-**The critical path now.** It starts in the same place: block RAM, byte into place, forwarding. Up to the last third, almost every seed depends on no immediate bit at all. That fits the comparison of two registers for a branch, not the ALU. All of them end at the predictor's table. Most of the time is wire, not logic.
+**The critical path now.** In all 10 seeds it starts at the output of the RAM and ends at the predictor's table. `make timing` lists the registers that come in on the way, and that list names the stations. Some registers appear under another of their names there: `ex_pc` as `core.csr.trap_pc`, `mem_result` as `core.dmem_addr`, `wb_rd` as `core.regfile.wa`.
+
+1. `ram`, `wb_result`, `wb_f3`: the loaded byte is moved into place.
+2. `mem_rd`, `wb_rd` and the register file: the forwarding choice for EX.
+3. `ex_f3`, then `ex_branch`: two registers are compared, and the branch is decided. The ALU is not on the path.
+4. `ex_pc`, `ex_imm`, then `ex_pred_next`: the real next pc is compared with the guess.
+5. `mepc`, `mtvec`, `pc`: the next fetch address is picked, and the predictor's table is read with it.
+
+Most of the time is wire, not logic: 53.7 of 76.0 ns in seed 6.
+
+**Without forwarding** the path starts at the register read in EX. Stations 1 and 2 are gone, and with them a quarter of the time. This is why forwarding costs so much clock speed here: a loaded value does all of this in one clock.
 
 ### The next step, measured but not switched on
 
@@ -117,16 +138,29 @@ How much of this is luck? The slowest seed after the change is faster than the f
 
 | Program | Clocks, kept | Clocks, `LOAD_USE = 2` | Time, if each ran at its median Fmax |
 |---|---|---|---|
-| copy | 7,768 | 7,768 | 7 % less |
-| crc32 | 15,933 | 15,933 | 7 % less |
-| list | 11,559 | 14,119 | 14 % more |
-| matmul | 24,002 | 24,002 | 7 % less |
-| sieve | 34,444 | 36,442 | 1 % less |
-| sort | 16,976 | 19,057 | 5 % more |
+| copy | 7,768 | 7,768 | 10 % less |
+| crc32 | 15,933 | 15,933 | 10 % less |
+| list | 11,559 | 14,119 | 10 % more |
+| matmul | 24,002 | 24,002 | 10 % less |
+| sieve | 34,444 | 36,442 | 4 % less |
+| sort | 16,976 | 19,057 | 1 % more |
 
-The clock gets 7 % faster. Four programs gain from 1 to 7 %, `list` and `sort` lose more than that. On the board the clock stays at 12 MHz, so there it could only lose. It stays off.
+The clock gets 11 % faster. Four programs gain from 4 to 10 %, `list` and `sort` lose. On the board the clock stays at 12 MHz, so there it could only lose. It stays off.
 
-The predictor is the opposite case. It makes the clock 5 % slower and saves 18 to 32 % of the clocks, so it stays on.
+The predictor is the opposite case. Without it the clock is 6 % faster, but it saves 18 to 32 % of the clocks, so it stays on.
+
+### Forwarding on or off
+
+| Program | Clocks, kept | Clocks, `FORWARD = 0` | Time without forwarding, if each ran at its median Fmax |
+|---|---|---|---|
+| copy | 7,768 | 11,899 | 16 % more |
+| crc32 | 15,933 | 28,747 | 36 % more |
+| list | 11,559 | 15,240 | the same |
+| matmul | 24,002 | 36,780 | 16 % more |
+| sieve | 34,444 | 40,943 | 10 % less |
+| sort | 16,976 | 24,256 | 8 % more |
+
+On the board, at 12 MHz, only the clocks count, and forwarding always wins.
 
 ## Put it on a board later
 
@@ -169,7 +203,7 @@ Yes, an older load can still be waiting in WB. The trapping instruction sits in 
 The input of a flip-flop must be stable for a short time before the clock edge. Clock-to-output, plus all logic and wires on the path, plus setup must fit in one clock period. The slowest path decides the clock speed.
 
 **9. What is the critical path here, and what did you do about it?**
-Block RAM to byte alignment to forwarding to the ALU's shifter to the misaligned check to the branch predictor's table. The check waited for the whole ALU, but it needs two bits of a sum. I gave it a 2-bit adder. The estimate went from 12.2 to 13.4 MHz, with the same CPI.
+Block RAM to byte alignment to forwarding to the ALU's shifter to the misaligned check to the branch predictor's table. The check waited for the whole ALU, but it needs two bits of a sum. I gave it a 2-bit adder. The estimate went from 12.4 to 13.1 MHz, with the same CPI. Now the slowest path is the loaded value, forwarded into a branch comparison, up to the predictor's table.
 
 **10. What does Fmax from nextpnr mean?**
 The tool adds up delays from a model of the chip, for this one placement, and gives the clock at which the slowest path just fits. It does not mean that a board ran at that speed. It covers paths between flip-flops, not the timing of the outside pins. It counts paths that can never be used, so it can be too low. Another seed or another tool version gives another number.

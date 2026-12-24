@@ -8,7 +8,7 @@ A small pipelined RISC-V core in Verilog with forwarding, load-use stalls, a bra
 
 ## Results
 
-Measured on 23 Dec 2026 with Icarus Verilog, yosys, GCC 15.2 and Spike commit `df96bd60`. CI runs the same commands on every change here. CI has an older yosys, so its size numbers differ.
+Every number is from a CI run on 24 Dec 2026 (UTC), with Icarus Verilog, GCC 15.2 and Spike commit `df96bd60`. CI runs the same commands on every change here. The generic cell count is from yosys 0.33, everything about the iCE40 from yosys 0.72 and nextpnr.
 
 | What | Result | Command |
 |---|---|---|
@@ -16,12 +16,16 @@ Measured on 23 Dec 2026 with Icarus Verilog, yosys, GCC 15.2 and Spike commit `d
 | Random programs, core against Spike | 1,000 of 1,000 match, 1,256,625 instructions, 14,218 of them trapped. Each program runs twice: block RAM timing, then random waits | `make random N=1000` |
 | Timing of the same programs | with block RAM timing, every clock matches a second model of the pipeline and the predictor, written in Python | `make random N=1000` |
 | Coverage of hazards, flushes, predictions, traps, byte lanes and the memory handshake | 141 of 141 cases hit, the rarest 89 times. 8 cases that must never happen: seen 0 times | `make random N=1000` |
+| Traps and CSRs: official machine-mode tests, `rv32mi-p` | 12 of 12 pass, with and without random waits. 4 more tests need registers that this core does not have. [Details](#traps-and-csrs) | `make traps` |
+| Traps and CSRs: directed test `sw/traps.S` | 32 cases, all right in 25 of 25 runs: one with block RAM timing, 24 with random waits | `make traps` |
+| Traps and CSRs: bounded formal check | 10 rules, no counterexample up to clock 15 after reset with memories that wait as they like, and up to clock 25 with block RAM timing | `make formal-traps formal-traps-ram` |
+| Planted trap bugs | 27 of 27 caught in simulation: 27 by the directed test, 12 by `rv32mi`. 26 of them were tried with the formal rules, and all 26 were caught | `make trap-bugs formal-trap-bugs` |
 | Planted bugs | 46 of 46 caught, 9 of them in the predictor and 12 in the memory handshake | `make mutants` |
 | Bounded formal check with riscv-formal | no counterexample for the 37 RV32I instructions up to clock 15 after reset with memories that wait as they like, and up to clock 25 with block RAM timing. Of the 46 bugs above, 34 were tried here and 32 caught; 12 were not tried. 6 new ones were all caught. [Details](#bounded-formal-check) | `make formal`, `make formal-bugs` |
 | CPI on six C programs | 1.00 to 1.27 with the predictor, 1.26 to 1.61 without | `make programs` |
-| Size of the core, yosys estimate | 10,649 generic cells, 2,565 flip-flops. iCE40 mapping: 2,446 LUT4, 708 flip-flops, 10 block RAMs | `make synth` |
-| Cost of the predictor | without it: 8,060 generic cells, 1,607 flip-flops; iCE40 2,128 LUT4, 587 flip-flops | `make synth` |
-| Small computer on an iCE40 UP5K | 13.4 MHz (median of 10 seeds, 13.0 to 13.7), an estimate by nextpnr. The board's clock is 12 MHz | `make timing` |
+| Size of the core, yosys estimate | 10,696 generic cells, 2,565 of them flip-flops. iCE40 mapping: 2,431 LUT4, 708 flip-flops, 10 block RAMs | `make synth`, `make timing` |
+| Core alone on an iCE40 UP5K | 13.7 MHz (median of 10 seeds, 13.3 to 14.3), an estimate by nextpnr | `make timing` |
+| Small computer on an iCE40 UP5K | 13.1 MHz (median of 10 seeds, 12.9 to 13.4), an estimate by nextpnr. The board's clock is 12 MHz | `make timing` |
 | The iCE40 netlist in simulation | prints its text and echoes over the serial line | `make soc-gates` |
 
 ### The branch predictor
@@ -37,9 +41,28 @@ IF has to pick the next address before the instruction is decoded. A table of 16
 | sieve | 1.44 | 1.09 | 24.4 % |
 | sort | 1.61 | 1.27 | 21.3 % |
 
-These are small loop-heavy programs, which suit a small predictor. The predictor also makes the longest path longer: the estimate for the small computer is 13.4 MHz with it and 14.2 MHz without. That loses 5 % and the predictor saves 18 % to 32 % of the clocks, so it still wins.
+These are small loop-heavy programs, which suit a small predictor. The predictor also makes the longest path longer. The [next section](#what-the-predictor-and-forwarding-cost) has the price.
 
 Spike has no pipeline, so it can only say that the values are right. The clock counts are checked against `Predictor` and `timing` in `tools/rv.py`: a model that reads only the list of finished instructions and says on which clock each one must finish.
+
+### What the predictor and forwarding cost
+
+Each can be switched off with a parameter of `rtl/rv32_core.v`. `FORWARD = 0` makes an instruction wait in ID until every value it reads is in the register file.
+
+**These are estimates by yosys and nextpnr for an iCE40 UP5K. Nothing was measured on a chip.** Fmax is the median of 10 seeds.
+
+| | LUT4, core | Flip-flops | Block RAMs | Fmax, core alone | Fmax, small computer | CPI |
+|---|---|---|---|---|---|---|
+| the core as it is | 2,431 | 708 | 10 | 13.7 MHz | 13.1 MHz | 1.00 to 1.27 |
+| without the predictor | 2,162 | 587 | 4 | 15.3 MHz | 13.9 MHz | 1.26 to 1.61 |
+| without forwarding | 2,243 | 708 | 10 | 16.2 MHz | 17.3 MHz | 1.30 to 1.81 |
+
+- **Predictor:** 269 LUT4, 121 flip-flops and 6 block RAMs. In the small computer the clock could be 6 % faster without it. It saves 18 to 32 % of the clocks, so it wins.
+- **Forwarding:** 188 LUT4. In the small computer the clock could be 32 % faster without it. The six programs then need 19 to 80 % more clocks. If each version ran at its own Fmax, forwarding would win clearly on four programs (7 to 27 % less time), tie on `list`, and lose on `sieve` (11 % more time). The board's clock is fixed at 12 MHz, and there forwarding always wins.
+- **The critical path** of the small computer starts at the block RAM: a loaded byte is moved into place and forwarded into EX, two registers are compared for a branch, the next pc is compared with the guess, and the result picks the next fetch address, where it reaches the predictor's table. Without forwarding it starts at the register file instead. [SOC.md](SOC.md#clock-speed) has the details.
+- Do not read much into small differences. Another version of the source, or another yosys, moves these numbers by a few percent.
+
+"The core alone" sits between registers that stand in for the memories (`fpga/core_pins.v`), because it has more ports than the chip has pins. Those registers are not in the LUT4 and flip-flop columns.
 
 ### Planted bugs
 
@@ -87,7 +110,66 @@ Each row is one bug put in a copy of the core. The numbers say how many tests or
 - The official tests caught 24, the comparison with Spike 29, the timing rule 26 and the comparison with waits 37.
 - Eight bugs only make the core slower: two extra stalls, one late fetch and five in the predictor. Every value stays right, so only the timing rule sees them.
 - The official `fence_i` test passes without the FENCE.I flush. It jumps to the new code, and the flush of that jump hides the bug.
-- `rv32ui` tests user-level instructions, so it is no surprise that it misses most trap bugs. The machine-mode suite `rv32mi` was not run.
+- `rv32ui` tests user-level instructions, so it is no surprise that it misses most trap bugs. The next section is about those.
+
+### Traps and CSRs
+
+A trap is where many small things must happen at once: the right cause, address and value are saved, interrupts go off, nothing younger has an effect, and everything older still finishes. Three checks look at that.
+
+1. **The official machine-mode tests** (`rv32mi`), not written here. 12 of the 16 run. `breakpoint`, `zicntr`, `instret_overflow` and `pmpaddr` need debug triggers, counters or memory protection, which this core does not have.
+2. **A directed test**, `sw/traps.S`. 32 cases with expected values written by hand from the specification: every cause, ten instruction words that do not exist, every CSR, a trap next to a load, a store, a CSR write or another trap, and a trap inside a trap handler.
+3. **A bounded formal check**, `formal/traps.sv`. It keeps its own copy of the CSRs, from nothing but the list of finished instructions, and compares. A solver looks for any program and any memory answers that break a rule.
+
+| Rule | What must be true | Clocks, with waits | Clocks, block RAM timing | Result |
+|---|---|---|---|---|
+| `trap_when` | an instruction traps exactly when it should: all 2^32 instruction words, misaligned loads, stores and jumps, unknown and read-only CSRs | 5 to 15 | 5 to 25 | no counterexample |
+| `trap_next` | a trap goes to `mtvec`, `mret` goes to `mepc`, the other system instructions go to the next one | 5 to 15 | 5 to 25 | no counterexample |
+| `trap_quiet` | a trap writes no register and no memory | 5 to 15 | 5 to 25 | no counterexample |
+| `csr_mepc` | a read of `mepc` gives the address of the last trap, or what a program wrote | 5 to 15 | 5 to 25 | no counterexample |
+| `csr_mcause` | the same for the reason of the trap | 5 to 15 | 5 to 25 | no counterexample |
+| `csr_mtval` | the same for the bad address or the instruction word | 5 to 15 | 5 to 25 | no counterexample |
+| `csr_mstatus` | a trap moves MIE to MPIE and clears MIE, `mret` moves it back | 5 to 15 | 5 to 25 | no counterexample |
+| `csr_mtvec` | a read gives the last value written, low two bits 0 | 5 to 15 | 5 to 25 | no counterexample |
+| `csr_mscratch` | the same, with all 32 bits, for all six CSR instructions | 5 to 15 | 5 to 25 | no counterexample |
+| `csr_fixed` | `misa`, `mie`, `mip` and the id registers have their fixed values | 5 to 15 | 5 to 25 | no counterexample |
+
+It is a bounded search, not a proof: nothing is said about later clocks. The rules use the core's own trap decision for older instructions, so they count only together with `trap_when`. The `cover` check shows that the solver does reach the hard moments: a trap while the instruction behind it stalls for a load, a trap that had to wait for the memory, a trap that needs the value of the load before it, a trap inside a handler, and a return with `mret`.
+
+**No bug was found in the core.** The planted bugs show that the checks can fail. "Runs" is how many of the 25 runs of `sw/traps.S` failed.
+
+| Planted bug | `rv32mi` | `sw/traps.S` | Formal rule | Counterexample |
+|---|---|---|---|---|
+| mepc is the pc after the trap | 5 of 12 | 25 of 25, case 3 | `csr_mepc` | clock 8 |
+| trap does not save mepc | 5 of 12 | 25 of 25, case 3 | `csr_mepc` | clock 8 |
+| ECALL reports cause 8 (user mode) | missed | 25 of 25, case 3 | `csr_mcause` | clock 8 |
+| misaligned store reports a load | 3 of 12 | 25 of 25, case 7 | `csr_mcause` | clock 8 |
+| mtval of an illegal instruction is 0 | missed | 25 of 25, case 14 | `csr_mtval` | clock 8 |
+| mtval of a misaligned jump is the pc | 1 of 12 | 25 of 25, case 9 | `csr_mtval` | clock 8 |
+| trap leaves MIE on | missed | 25 of 25, case 3 | `csr_mstatus` | clock 9 |
+| MRET does not restore MIE | missed | 25 of 25, case 3 | `csr_mstatus` | clock 9 |
+| MRET goes to mtvec | 12 of 12 | 25 of 25, case 3 | `trap_next` | clock 6 |
+| trap goes to mepc | 12 of 12 | 25 of 25, no end | `trap_next` | clock 6 |
+| misaligned jump does not trap | 1 of 12 | 25 of 25, case 19 | `trap_when` | clock 5 |
+| branch traps although it is not taken | 1 of 12 | 25 of 25, case 12 | `trap_when` | clock 5 |
+| unknown CSR reads 0 and does not trap | missed | 25 of 25, case 20 | `trap_when` | clock 5 |
+| write to a read-only CSR does not trap | missed | 25 of 25, case 21 | `trap_when` | clock 5 |
+| 64-bit store is not illegal | missed | 25 of 25, case 15 | `trap_when` | clock 5 |
+| CSRRC sets the bits | 1 of 12 | 25 of 25, case 2 | `csr_mscratch` | clock 6 |
+| CSRRWI takes the register, not the number | 1 of 12 | 25 of 25, no end | `csr_mscratch` | clock 6 |
+| mepc keeps its low two bits | missed | 25 of 25, case 1 | `csr_mepc` | clock 6 |
+| mtvec keeps its low two bits | missed | 25 of 25, case 1 | `csr_mtvec` | clock 6 |
+| mstatus.MPP reads 0 | missed | 25 of 25, case 1 | `csr_mstatus` | clock 5 |
+| misa claims a multiplier | missed | 25 of 25, case 1 | `csr_fixed` | clock 5 |
+| trap is lost during a load-use stall | missed | 12 of 25, case 24 | `trap_when` | clock 5 |
+| trap saves its state in every clock of a wait | missed | 11 of 25, case 30 | `csr_mstatus` | clock 9 |
+| trapped load still writes rd | 1 of 12 | 25 of 25, case 5 | `trap_quiet` | clock 5 |
+| stall beats a trap | missed | 12 of 25, case 24 | `pc_fwd` | clock 8 |
+| CSRRS with x0 counts as a write | 12 of 12 | 25 of 25, no end | `trap_when` | clock 5 |
+| EX acts again in every clock of a wait | missed | 23 of 25, no end | `csr_mscratch` | clock 7 |
+
+- All 27 are caught in simulation, and all 26 that were tried with the formal rules. `stall beats a trap` breaks no trap rule, only the next pc. The `pc_fwd` check of the next section finds it.
+- `rv32mi` misses 15. It accepts a 0 in `mtval`, its start-up code treats every kind of `ecall` the same, and it never looks at `MIE` after a trap.
+- The bugs around a stall or a wait fail only some of the 25 runs, because the waits must fall in the right clock. The solver picks the waits itself.
 
 ### Bounded formal check
 
@@ -163,7 +245,7 @@ So 38 of the 40 bugs are caught. The last row is the flush bug again, run only t
 
 What this does not cover:
 
-- CSR instructions and values, `mret`, `ecall`, `ebreak`, `fence`, `fence.i` and `wfi` have no check of their own. They can be anywhere in the history, so the register and pc checks see them. That a trap happens is checked for misaligned addresses and the all-zero word only. `mepc`, `mcause`, `mtval` and other illegal instructions are not checked.
+- riscv-formal itself says nothing about CSRs, `mret`, `ecall`, `ebreak` and most illegal instructions. The rules in [Traps and CSRs](#traps-and-csrs) are ours, so the core and its check have the same author there. `rv32mi` and Spike do not.
 - The memory values are free: two reads of one address may differ. Only `bus_imem` and `bus_dmem` hold one address constant or follow its stores. No check ties the two memories together, so self-modifying code is outside.
 - Reset is held for one clock and never used again. The registers start with any value.
 - `pc_bwd`, `causal` and `unique` are made for cores that finish instructions out of order. This core has one exit and a counter there, so they can hardly fail. The last row of the table shows it for `pc_bwd`. No bug was planted for the other two.
@@ -194,9 +276,13 @@ make tests            # the official riscv-tests
 make random N=1000    # random programs against Spike, with coverage
 make programs         # CPI of six C programs
 make mutants          # 46 planted bugs
+make traps            # rv32mi and the directed trap test
+make trap-bugs        # 27 planted trap bugs
 make synth            # yosys cell counts
 make formal           # bounded formal check. Needs sby, yosys and bitwuzla, not `make setup`
 make formal-bugs      # 41 planted bug runs for the formal check
+make formal-traps     # the trap and CSR rules. formal-traps-ram: block RAM timing
+make formal-trap-bugs # 26 planted trap bugs for them
 make soc              # the small computer in simulation, and 7 planted bugs in it
 make plot             # draws the figures again (after make programs)
 ```
@@ -220,6 +306,9 @@ make plot             # draws the figures again (after make programs)
 | `tools/mutants.py` | the planted bugs |
 | `tools/formal.py` | runs riscv-formal on the core and on planted bugs |
 | `formal/checks.cfg`, `formal/wrapper.sv` | which checks run, and the core with free memories around it |
+| `formal/traps.sv` | the trap and CSR rules, with their own copy of the CSRs |
+| `sw/traps.S`, `tools/traps.py` | the directed trap test, and what runs it and `rv32mi` |
+| `fpga/core_pins.v` | registers around the core, only for the timing tool |
 | `sw/misaligned.S` | trap handler that does misaligned loads and stores in software |
 
 ## Limits
@@ -228,8 +317,9 @@ make plot             # draws the figures again (after make programs)
 - The predictor has 16 entries, direct mapped, with no return address stack and no global history. A return from a function called in two places is often guessed wrong. Only one size was measured.
 - The timing model and the predictor have the same author. It is a second implementation, not an outside reference.
 - RV32I with `Zicsr` and `Zifencei`, machine mode only. No interrupts, no M or C extension.
+- Not every machine-mode register of the specification is there: no `mstatush`, no counters such as `mcycle`, no memory protection. Reading one traps. `mtvec` has one mode only: every trap goes to one address.
 - The core traps on misaligned loads and stores. The official test `ma_data` passes with the software handler above, which is linked in for that test only.
 - Spike is compared after the run, from two logs. It is the same check as lockstep, but it does not stop the simulation at the first difference.
-- The formal check is bounded: 15 clocks after reset with waits, 25 with block RAM timing (14 and 18 for the register check). It is no proof either.
+- The formal checks are bounded: 15 clocks after reset with waits, 25 with block RAM timing. The register check stops at 14 and 18. They are no proof either.
 - Random tests and coverage are not proof, and the coverage list was written by the author of the core.
 - Cell counts are a mapping estimate from yosys. The clock speed is an estimate from nextpnr. See the limits in [SOC.md](SOC.md).
