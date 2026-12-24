@@ -11,7 +11,7 @@ A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register g
 - 43 of 43 official `rv32ui` tests pass: `make tests`
 - 1,000 random programs, 1.2 million instructions, match the reference simulator Spike: `make random N=1000`
 - A solver finds no program that breaks one of the 37 RV32I instructions in the first 25 clocks after reset. This is a bounded search with riscv-formal, not a proof: `make formal`
-- 33 of 33 planted bugs are caught in simulation, and 24 of 26 by the formal check: `make mutants`, `make formal-bugs`
+- Planted bugs in simulation: 33 of 33 caught (`make mutants`). In the formal check: 21 of those 33 were tried and 19 caught, and 6 new ones were all caught. The other 12 were not tried there (`make formal-bugs`)
 
 **2. UART and asynchronous FIFO** (this folder): a serial port, and a FIFO between two clocks.
 

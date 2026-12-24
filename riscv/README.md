@@ -17,7 +17,7 @@ Measured on 23 Dec 2026 with Icarus Verilog, yosys, GCC 15.2 and Spike commit `d
 | Timing of the same programs | every clock matches a second model of the pipeline and the predictor, written in Python | `make random N=1000` |
 | Coverage of hazards, flushes, predictions, traps and byte lanes | 116 of 116 cases hit, the rarest 514 times. 3 cases that must never happen: seen 0 times | `make random N=1000` |
 | Planted bugs | 33 of 33 caught, 9 of them in the predictor | `make mutants` |
-| Bounded formal check with riscv-formal | no counterexample for the 37 RV32I instructions up to clock 25 after reset. 24 planted bugs give one, all by clock 9. [Details](#bounded-formal-check) | `make formal`, `make formal-bugs` |
+| Bounded formal check with riscv-formal | no counterexample for the 37 RV32I instructions up to clock 25 after reset. Of the 33 bugs above, 21 were tried here and 19 caught; 12 were not tried. 6 new ones were all caught. [Details](#bounded-formal-check) | `make formal`, `make formal-bugs` |
 | CPI on six C programs | 1.00 to 1.27 with the predictor, 1.26 to 1.61 without | `make programs` |
 | Size, yosys estimate | 10,539 generic cells, 2,555 flip-flops. iCE40 mapping: 2,335 LUT4, 698 flip-flops, 10 block RAMs | `make synth` |
 | Cost of the predictor | without it: 7,948 generic cells, 1,601 flip-flops; iCE40 2,021 LUT4, 581 flip-flops | `make synth` |
@@ -100,13 +100,13 @@ Each row is one bug put in a copy of the core. The numbers say how many tests or
 | `liveness` | the next instruction finishes at most 3 clocks later | 8 to 25 | no counterexample |
 | `ill` | the all-zero instruction traps and writes nothing | 5 to 25 | no counterexample |
 | `bus_imem` | the instruction is the word that the memory holds at its pc | 5 to 25 | no counterexample |
-| `bus_dmem` | a load sees the older stores, and nothing else writes | 5 to 25 | no counterexample |
+| `bus_dmem` | a load sees the older stores, and nothing else writes. Our own addition: a trapped instruction writes no memory and no register | 5 to 25 | no counterexample |
 | `pc_bwd`, `causal`, `unique` | instructions finish once and in order | 5 or 8 to 25 | no counterexample, but see below |
 | `cover` | ten finished instructions, a right guess of the predictor and a trap with its handler all fit in 15 clocks | 15 | all reached |
 
 From the CI run of 24 Dec 2026 (UTC): 954 solver runs, yosys 0.72 and bitwuzla 0.9.1. No bug was found in the core.
 
-`make formal-bugs` shows that the checks can fail. It tries one clock after the other until the solver finds a counterexample:
+`make formal-bugs` shows that the checks can fail. It tries one clock after the other until the solver finds a counterexample. 21 of the bugs come from the list of 33 above, 6 are new, and 12 of the 33 were not tried:
 
 | Planted bug | Check | Result |
 |---|---|---|
@@ -131,14 +131,15 @@ From the CI run of 24 Dec 2026 (UTC): 954 solver runs, yosys 0.72 and bitwuzla 0
 | SH always writes the low half | `insn_sh` | counterexample at clock 5 |
 | SRA shifts in zeros | `insn_sra` | counterexample at clock 5 |
 | opcode 0 is not illegal | `ill` | counterexample at clock 5 |
+| every trap writes memory | `ill` | counterexample at clock 5 |
 | ID takes the next word during a stall | `bus_imem` | counterexample at clock 7 |
-| trapped store still writes memory | `bus_dmem` | counterexample at clock 8 |
+| trapped store still writes memory | `bus_dmem`, our own rule | counterexample at clock 5 |
 | stall does not look at ex_valid | `liveness` | counterexample at clock 8 |
 | FENCE.I does not flush | `pc_fwd` | nothing found up to clock 25 |
 | stall after every load | `liveness` | nothing found up to clock 25 |
-| jump does not flush IF, again | `pc_bwd` | nothing found up to clock 25 |
+| jump does not flush IF, tried again | `pc_bwd` | nothing found up to clock 25 |
 
-The last three are outside what these checks can see. FENCE.I matters only when a program rewrites its own code. A stall after every load is slow but correct, and still within the 3 clocks. `pc_bwd` is explained below. The simulation above catches both bugs.
+So 25 of the 27 bugs are caught. Two are outside what these checks can see. FENCE.I matters only when a program rewrites its own code. A stall after every load is slow but correct, and still within the 3 clocks. The simulation above catches both. The missing flush of IF is caught, by `pc_fwd` at clock 7. The last row only shows that `pc_bwd` does not see it, for the reason below.
 
 What this does not cover:
 
@@ -175,7 +176,7 @@ make programs         # CPI of six C programs
 make mutants          # 33 planted bugs
 make synth            # yosys cell counts
 make formal           # bounded formal check. Needs sby, yosys and bitwuzla, not `make setup`
-make formal-bugs      # 26 planted bugs for the formal check
+make formal-bugs      # 27 planted bugs for the formal check
 make plot             # draws the figures again (after make programs)
 ```
 
