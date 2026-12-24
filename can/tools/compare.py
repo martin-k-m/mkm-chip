@@ -112,7 +112,7 @@ def check_tx(exe, clocks, frames, rng):
 
 # --------------------------------------------- direction 2: Verilog receives
 
-def rx_vectors(rng, good, damaged, lenient, exhaustive):
+def rx_vectors(rng, good, damaged, lenient, exhaustive, overload):
     """List of (kind, wire bits)."""
     out = []
     for _ in range(good):
@@ -137,6 +137,10 @@ def rx_vectors(rng, good, damaged, lenient, exhaustive):
             for i in rng.sample(range(len(wire)), rng.randint(2, 5)):
                 wire[i] ^= 1
             out.append(("2 to 5 bits flipped", wire))
+    for _ in range(overload):                    # dominant bits soon after a good frame
+        wire = canref.c_encode(random_frame(rng), rng.randrange(2))
+        wire[-1] = rng.randrange(2)
+        out.append(("dominant bits after the frame", wire + [1] * rng.randint(0, 9) + [0] * rng.randint(1, 6)))
     rng.shuffle(out)
     return out
 
@@ -288,10 +292,10 @@ def finish(problems):
 
 def main():
     stats, problems = collections.Counter(), []
-    for clocks, sent, good, damaged, lenient, exhaustive, looped in (
-            (16, 5000, 5000, 4000, 1500, 25, 1000),
-            (12, 500, 500, 500, 200, 2, 200),
-            (25, 500, 500, 500, 200, 2, 200)):
+    for clocks, sent, good, damaged, lenient, exhaustive, overload, looped in (
+            (16, 5000, 5000, 4000, 1500, 25, 1000, 1000),
+            (12, 500, 500, 500, 200, 2, 100, 200),
+            (25, 500, 500, 500, 200, 2, 100, 200)):
         rng = random.Random(f"can {clocks}")
         exe = compile_tb(clocks)
         print(f"{clocks} clocks per bit")
@@ -303,7 +307,7 @@ def main():
               f"9 to 15 against build(): {len(found)} differences")
         problems += found
 
-        vectors = rx_vectors(rng, good, damaged, lenient, exhaustive)
+        vectors = rx_vectors(rng, good, damaged, lenient, exhaustive, overload)
         here = collections.Counter()
         want, found = check_references(vectors, here)
         print(f"  reference: mkm-can and follow() on {here['compared with mkm-can']} bit strings without a note: "
@@ -336,7 +340,7 @@ def tolerance():
     for clocks in (12, 16, 25):
         exe = compile_tb(clocks)
         rng = random.Random(f"tolerance {clocks}")
-        vectors = rx_vectors(rng, 400, 0, 0, 0)
+        vectors = rx_vectors(rng, 400, 0, 0, 0, 0)
         want, problems = check_references(vectors, collections.Counter())
         finish(problems)
         right = {}

@@ -85,7 +85,7 @@ def run(exe, frames, strings, want):
 def main():
     rng = random.Random("mutants")
     frames = [compare.random_frame(rng, 10) for _ in range(300)]
-    strings = compare.rx_vectors(rng, 300, 300, 150, 3)
+    strings = compare.rx_vectors(rng, 300, 300, 150, 3, 100)
     want, problems = compare.check_references(strings, collections.Counter())
     compare.finish(problems)
     print(f"{len(frames)} frames to send, {len(strings)} bit strings to receive, 60 frames between two nodes, 60 races")
