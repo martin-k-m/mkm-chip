@@ -1,6 +1,6 @@
 # can: a CAN 2.0 frame transmitter and receiver with arbitration
 
-Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. **It is not a CAN controller:** error frames and error counters are missing, so do not put it on a bus with other nodes. It is a step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
+Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. After an error all nodes send error flags and the frame is sent again. **It is not a CAN controller:** the error counters are not connected yet, so a broken node would disturb the bus for ever. Do not put it on a bus with other nodes. It is a step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
 
 **It ran in simulation (Icarus Verilog) and in yosys. It was not put on an FPGA or a chip, and it never saw a real CAN bus or a real CAN controller.** Built with Claude Code (Opus 5.6) as a coding assistant.
 
@@ -57,6 +57,7 @@ The planted bugs also showed three cases that no test covered: a start bit in th
 | `tb/tb_fce.v`, `tools/fce.py`, `tools/faultref.py` | the error counters alone, against the 12 fault confinement rules written as a table in Python |
 | `tools/compare.py` | makes the vectors and compares |
 | `tools/mutants.py` | plants 52 bugs, one at a time |
+| `tb/tb_err.v`, `tools/errors.py`, `tools/noderef.py` | three nodes with wrong bits, compared bit by bit with a node written in Python from the Bosch text |
 
 **Synchronization.** A CAN frame carries no clock. The receiver counts clocks inside each bit and reads the line once per bit, in these tests at three quarters. A sender's clock is always a little different, so the counter is corrected at each falling edge, because a bit starts there:
 
@@ -78,7 +79,7 @@ Bit stuffing makes this work. After five equal bits the sender adds the opposite
 | 24 (500 kbit/s from 12 MHz) | 1 | 1 + 13 + 5 + 5 | 4 | 4.5 clocks | 0.81 % |
 | 96 (125 kbit/s from 12 MHz) | 4 | 1 + 13 + 5 + 5 | 4 | 24 clocks | 0.81 % |
 
-`make tolerance` runs all three with that delay and with the clocks as far apart as the formula allows. No frame is lost. The first losses come at 1.75 % between two nodes. The test sends good frames only. There are no error flags yet, so nothing after an error is covered.
+`make tolerance` runs all three with that delay and with the clocks as far apart as the formula allows. No frame is lost. The first losses come at 1.75 % between two nodes. The test sends good frames only. Nothing after an error is covered.
 
 **Arbitration.** A dominant bit wins over a recessive one. Every node that sends compares the bus with its own bit at each sample. If it sent recessive and reads dominant while the id is on the bus, a frame with a lower id is there too. The node then sends nothing more. It is a receiver from this same bit on, because its state machine and its CRC have followed the bus all the time. Its own frame stays in the buffer and goes out after the next pause. `make demo` shows it:
 
@@ -93,7 +94,7 @@ bus       ▁▁▁▁▁▁▁▁▔▔▔▔▁▁▁▁▔▔▔▔▔▔▔�
 
 Four rules around it:
 
-- After the id every difference is a bit error, and the sender stops. Sent dominant and read recessive is always an error, also for an ACK.
+- After the id every difference is a bit error, and the sender sends an error flag. Sent dominant and read recessive is always an error, also for an ACK.
 - A recessive stuff bit in the id that is read dominant is a stuff error, not lost arbitration.
 - If a frame waits and another node's start bit is read first, the node takes it as its own and sends the first id bit next. The same holds in the third pause bit.
 - A node also syncs while it sends. It ignores only a late edge while it sends dominant itself, because that is usually its own edge coming back.
@@ -102,9 +103,11 @@ Four rules around it:
 
 **CRC check.** The receiver feeds the received CRC into its own CRC register. If all is right the register ends at 0.
 
-**After an error.** The receiver waits for 8 recessive bits in a row, the delimiter, and then for the pause of 3 bits. A dominant third pause bit is already a start bit. Only after reset does it wait for 11 recessive bits.
+**After an error.** The node sends 6 dominant bits, the error flag, so that all others find an error too. Then it waits for 8 recessive bits in a row, the delimiter, and then for the pause of 3 bits. A dominant third pause bit is already a start bit. Only after reset does it wait for 11 recessive bits.
 
 **Noise.** One exception to the rule of one sync between two samples: a hard sync may be taken again if the bus did not stay dominant long enough (2 quanta, or SJW if that is more). So a spike on an idle bus does not hide the start bit after it.
+
+**Test mode.** `cfg_quiet` turns off the flags, the retry and the need for an ACK. The tests that play fixed bit strings, damaged ones too, use it, because `follow()` and mkm-can's decoder know no flags. `make errors` tests the node without it, and so do arbitration, races, spikes and tolerance.
 
 ## Adversarial tests and formal checks
 
@@ -137,6 +140,8 @@ make deps       # fetch mkm-can at the pinned commit
 make fce        # the error counters alone, rules 1 to 12
 make compare    # both directions and two nodes
 make bus        # three nodes, own clocks and delays, arbitration
+make errors     # error and overload flags, retry
+make errors-mutants
 make demo       # two nodes start together and one goes quiet
 make tolerance  # how far may the bit rates differ?
 make mutants    # 52 planted bugs
@@ -147,8 +152,8 @@ make formal     # two properties and their planted bugs; needs z3
 
 ## Not done
 
-- **No error frames, overload frames, error counters, error passive or bus-off.** After an error a node goes quiet and reports it. The other nodes are not told. A sender drops the frame (`tx_err`).
-- No retry after an error or a missing ACK, only after lost arbitration. `tx_acked` tells whether somebody acknowledged.
+- **The error counters are a block of their own and not connected yet.** Every error flag is an active one.
+- A request cannot be taken back, and there is no one-shot mode. The node tries until the frame is out.
 - Two different frames with the same id at the same time are not tested. CAN forbids them.
 - mkm-can's simulator has no pause between frames. The test expects 3 recessive bits there, or 2 as seen by a slower node that reads a faster node's start bit in its third pause bit (43 times).
 - mkm-can's simulator lets all nodes start at the same bit. Which node was early enough to take part comes from the times in the testbench. At the limit, where it depends on the phase of a clock, both answers are accepted. That was so in a few rounds only, and `make bus` prints how many.

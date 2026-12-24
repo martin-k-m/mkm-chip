@@ -17,34 +17,46 @@
 //   a bit from the serializer, while is_tx is high
 //   the start bit, if a frame waits and the bus is idle
 //   the ACK bit, if this node is a receiver and the CRC was right
+//   a bit of an error flag or an overload flag
 //
 // A frame that waits (`pending`) is sent when the bus is idle. If another node was a little faster
 // and its start bit is read first, this node takes that start bit as its own and sends the
-// first id bit next. The same holds for a start bit in the last pause bit. tx_done is high for one clock after the last end-of-frame bit. tx_acked is then
-// valid and tells whether another node pulled the ACK slot low.
+// first id bit next. The same holds for a start bit in the last pause bit. tx_done is high for one
+// clock after the last end-of-frame bit.
 //
-// Results, each high for one clock:
-//   rx_valid  a good frame. As CAN 2.0 says for receivers, at the last but one bit of
-//             end of frame. The rx_* fields hold until the next start of frame.
-//   rx_err    a bad frame, with rx_err_code:
+// Errors. A node that finds one tells all others with an error flag: 6 dominant bits from the
+// next bit on. That breaks the stuffing rule or a fixed bit, so they all find an error too and
+// send a flag of their own. Then every node waits for the first recessive bit and for 7 more,
+// the delimiter, and the pause of 3 bits follows. The frame of the sender is still in the buffer
+// and goes out again, with a new arbitration. The code tells what was wrong:
 //             0 bit    this node sent another bit than it read
 //             1 stuff  six equal bits in the stuffed area
-//             2 form   CRC delimiter, ACK delimiter or end of frame (bits 1 to 6) dominant
+//             2 form   CRC delimiter, ACK delimiter, end of frame or error delimiter dominant
 //             3 crc    reported at the ACK delimiter, where CAN places it. If the CRC
 //                      delimiter is dominant, that is a form error, one bit earlier.
-// If this node was the transmitter, tx_err is high instead of rx_err. It stops sending and the
-// frame in the buffer is dropped. tx_lost is high for one clock when arbitration was lost.
-// After an error or an overload the receiver waits for the delimiter, 8 recessive bits in
-// a row, and then for the pause of 3 bits. A dominant third pause bit is a start bit, so
-// the next frame can start after 10 recessive bits. After reset it waits for 11.
+//             4 ack    nobody acknowledged the frame that this node sends
+// rx_err is high for one clock if the node was a receiver, tx_err if it was the transmitter. A
+// bit error inside the node's own flag starts a new flag.
 //
-// Like real controllers it does not check SRR, r1 and r0, and it takes a length code of
-// 9 to 15 as 8 bytes (rx_dlc keeps the received code).
+// An overload flag looks the same but is no error. It answers a dominant bit in the first two pause
+// bits, in the last bit of the delimiter, or, for a receiver, in the last end-of-frame bit.
 //
-// Not here yet: error flags. A node that finds an error goes quiet, and the others are not told.
+// rx_valid is high for one clock for a good frame. As CAN 2.0 says for receivers, that is at the
+// last but one bit of end of frame. The rx_* fields hold until the next start of frame. For the
+// transmitter the last bit counts too. So if only that one is wrong, the frame is sent again and the
+// receivers get it twice. CAN is like that.
+//
+// After reset the node waits for 11 recessive bits. Like real controllers it does not check SRR, r1
+// and r0, and it takes a length code of 9 to 15 as 8 bytes (rx_dlc keeps the received code).
+//
+// `quiet` is a test mode. The node then sends no flags, does not ask for an ACK (tx_acked tells) and
+// drops its frame after an error. The tests that play fixed bit strings use it.
+//
+// Not here yet: error counters. Every error flag is an active one.
 module can_bsp (
     input  wire        clk,
     input  wire        rst,
+    input  wire        quiet,
     input  wire        bit_start,
     input  wire        sample,
     input  wire        bit_val,
@@ -66,18 +78,20 @@ module can_bsp (
     output reg  [3:0]  rx_dlc,
     output reg  [63:0] rx_data,     // byte 0 (first) in bits 7 to 0, unused bytes are 0
     output reg         rx_err,
-    output reg  [1:0]  rx_err_code
+    output reg  [2:0]  rx_err_code
 );
-    localparam [1:0] E_BIT = 2'd0, E_STUFF = 2'd1, E_FORM = 2'd2, E_CRC = 2'd3;
+    localparam [2:0] E_BIT = 3'd0, E_STUFF = 3'd1, E_FORM = 3'd2, E_CRC = 3'd3, E_ACK = 3'd4;
     localparam [4:0] S_WAIT = 5'd0, S_IDLE = 5'd1, S_ID_A = 5'd2, S_RTR_SRR = 5'd3, S_IDE = 5'd4,
                      S_ID_B = 5'd5, S_RTR = 5'd6, S_R1 = 5'd7, S_R0 = 5'd8, S_DLC = 5'd9,
                      S_DATA = 5'd10, S_CRC = 5'd11, S_CRC_DELIM = 5'd12, S_ACK = 5'd13,
-                     S_ACK_DELIM = 5'd14, S_EOF = 5'd15, S_INTER = 5'd16, S_DELIM = 5'd17;
+                     S_ACK_DELIM = 5'd14, S_EOF = 5'd15, S_INTER = 5'd16, S_DELIM = 5'd17,
+                     S_FLAG = 5'd18, S_AFTER = 5'd19;
 
     reg [4:0] state;
     reg [5:0] count;    // S_DATA: bits received. Other fields: bits left, minus 1
     reg       last;
     reg [2:0] run;
+    reg       finished; // the last end-of-frame bit was read, and it was good
 
     wire [14:0] crc;
     wire crc_ok     = (crc == 15'd0);
@@ -87,24 +101,66 @@ module can_bsp (
     wire [3:0] dlc_next  = {rx_dlc[2:0], bit_val};
     wire [2:0] last_byte = rx_dlc[3] ? 3'd7 : rx_dlc[2:0] - 3'd1;
 
+    wire in_frame   = (state >= S_ID_A) & (state <= S_EOF);
     wire own_start  = (state == S_IDLE) & ~tx;       // this node is sending a start bit
     wire send_start = (state == S_IDLE) & pending;
-    wire send_ack   = (state == S_ACK) & crc_ok;
+    wire send_ack   = (state == S_ACK) & crc_ok & ~is_tx;
+    wire send_flag  = (state == S_FLAG);
+    wire send_bit   = in_frame & is_tx & ~ser_bit;
 
     // The arbitration field: id, SRR or RTR, IDE, and RTR of an extended frame
-    wire arbitration = (state == S_ID_A) | (state == S_RTR_SRR) | (state == S_IDE) |
+    // A stuff bit in the place of IDE is not in it: a recessive one follows a dominant RTR of a standard frame.
+    wire arbitration = (state == S_ID_A) | (state == S_RTR_SRR) | ((state == S_IDE) & ~is_stuff) |
                        (state == S_ID_B) | (state == S_RTR);
-    // Sent dominant and read recessive is always an error, also for an ACK or a start bit.
+    // Sent dominant and read recessive is always an error, also for an ACK, a start bit or a flag.
     // Sent recessive and read dominant is fine in the ACK slot and lost arbitration in the
     // arbitration field, except for a stuff bit: there it is a stuff error.
     wire sent_0_read_1 = ~tx & bit_val;
-    wire sent_1_read_0 = is_tx & tx & ~bit_val;
+    wire sent_1_read_0 = is_tx & in_frame & tx & ~bit_val;
     wire bit_error     = sent_0_read_1 | (sent_1_read_0 & ~arbitration & (state != S_ACK));
     wire start_read    = ~bit_val & hard_en;
 
     assign ser_load = sample & start_read & pending;
     assign ser_next = sample & is_tx;
     assign hard_en  = (state == S_IDLE) | ((state == S_INTER) & field_end);
+
+    // What is wrong with the bit that is read now?
+    reg       wrong;
+    reg [2:0] code;
+    reg       overload;
+    always @* begin
+        wrong    = 1'b0;
+        code     = E_BIT;
+        overload = 1'b0;
+        if (bit_error) begin
+            wrong = 1'b1;
+        end else if (is_stuff) begin
+            wrong = (bit_val == last);
+            code  = E_STUFF;
+        end else begin
+            case (state)
+                S_CRC_DELIM: begin
+                    wrong = ~bit_val;
+                    code  = E_FORM;
+                end
+                S_ACK: begin                         // for a receiver either value is fine
+                    wrong = is_tx & bit_val & ~quiet;
+                    code  = E_ACK;
+                end
+                S_ACK_DELIM: begin
+                    wrong = ~crc_ok | ~bit_val;
+                    code  = crc_ok ? E_FORM : E_CRC;
+                end
+                S_EOF, S_DELIM: begin                // the last bit is special in both
+                    wrong    = ~bit_val & ~field_end & ~(quiet & (state == S_DELIM));
+                    overload = ~bit_val & field_end;
+                    code     = E_FORM;
+                end
+                S_INTER: overload = ~bit_val & ~field_end;
+                default: ;
+            endcase
+        end
+    end
 
     // The start bit is dominant and a 0 leaves a cleared CRC register at 0, so the
     // register can simply be held clear until the start bit is over.
@@ -124,14 +180,10 @@ module can_bsp (
         end
     endtask
 
-    task fail(input [1:0] code);
+    task send_a_flag;                                // for an error or an overload
         begin
-            rx_err      <= ~(is_tx | own_start);
-            tx_err      <= is_tx | own_start;
-            is_tx       <= 1'b0;
-            rx_err_code <= code;
-            state       <= S_DELIM;
-            count       <= 6'd7;
+            state <= quiet ? S_DELIM : S_FLAG;
+            count <= quiet ? 6'd7 : 6'd5;
         end
     endtask
 
@@ -149,27 +201,30 @@ module can_bsp (
             tx          <= 1'b1;
             is_tx       <= 1'b0;
             tx_acked    <= 1'b0;
+            finished    <= 1'b0;
             rx_id       <= 29'd0;
             rx_ext      <= 1'b0;
             rx_rtr      <= 1'b0;
             rx_dlc      <= 4'd0;
             rx_data     <= 64'd0;
-            rx_err_code <= 2'd0;
+            rx_err_code <= 3'd0;
         end else begin
             if (bit_start) begin
-                tx <= is_tx ? ser_bit : ~(send_start | send_ack);
-                if (is_tx & (state == S_INTER)) begin          // the last bit is over
-                    is_tx   <= 1'b0;
-                    tx_done <= 1'b1;
-                end
+                tx       <= ~(send_bit | send_start | send_ack | send_flag);
+                tx_done  <= finished;                // the last bit is over
+                finished <= 1'b0;
             end
-            if (sample & bit_error) begin
-                fail(E_BIT);
+            if (sample & wrong) begin
+                rx_err      <= ~(is_tx | own_start);
+                tx_err      <= is_tx | own_start;
+                is_tx       <= (is_tx | own_start) & ~quiet;
+                rx_err_code <= code;
+                send_a_flag;
+            end else if (sample & overload) begin
+                send_a_flag;
             end else if (sample & is_stuff) begin
                 last <= bit_val;
                 run  <= 3'd1;
-                if (bit_val == last)
-                    fail(E_STUFF);
             end else if (sample) begin
                 count <= count - 6'd1;
                 if (sent_1_read_0 & arbitration) begin
@@ -185,8 +240,13 @@ module can_bsp (
                         if (!bit_val)       count <= 6'd10;
                         else if (field_end) state <= S_IDLE;
                     end
-                    S_DELIM: begin                   // after an error or overload: 8 in a row
-                        if (!bit_val) begin
+                    S_FLAG: if (field_end) state <= S_AFTER;    // 6 dominant bits
+                    S_AFTER: if (bit_val) begin      // others may still send their flags
+                        state <= S_DELIM;
+                        count <= 6'd6;
+                    end
+                    S_DELIM: begin                   // 8 recessive bits, with the one in S_AFTER
+                        if (!bit_val) begin          // only in quiet mode: start again
                             count <= 6'd7;
                         end else if (field_end) begin
                             state <= S_INTER;
@@ -236,37 +296,30 @@ module can_bsp (
                         end
                     end
                     S_CRC: if (field_end) state <= S_CRC_DELIM;
-                    S_CRC_DELIM: begin
-                        if (!bit_val) fail(E_FORM);
-                        else          state <= S_ACK;
-                    end
-                    S_ACK: begin                     // either value is fine for a receiver
+                    S_CRC_DELIM: state <= S_ACK;
+                    S_ACK: begin
                         state <= S_ACK_DELIM;
                         if (is_tx) tx_acked <= ~bit_val;
                     end
                     S_ACK_DELIM: begin
                         state <= S_EOF;
                         count <= 6'd6;
-                        if (!crc_ok)       fail(E_CRC);
-                        else if (!bit_val) fail(E_FORM);
                     end
                     S_EOF: begin
-                        if (field_end) begin         // last bit: dominant is not an error here
-                            state <= bit_val ? S_INTER : S_DELIM;
-                            count <= bit_val ? 6'd2 : 6'd7;
-                        end else if (!bit_val) begin
-                            fail(E_FORM);
+                        if (field_end) begin
+                            state    <= S_INTER;
+                            count    <= 6'd2;
+                            finished <= is_tx;
                         end else if (count == 6'd1) begin
                             rx_valid <= ~is_tx;
                         end
                     end
-                    S_INTER: begin                   // 3 bits. A dominant third bit is a start of frame
-                        if (field_end) begin
-                            if (bit_val) state <= S_IDLE;
-                            else         start_of_frame;
-                        end else if (!bit_val) begin // overload. Sending the flag: milestone 2
-                            state <= S_DELIM;
-                            count <= 6'd7;
+                    S_INTER: if (field_end) begin    // 3 bits. A dominant third bit is a start of frame
+                        if (bit_val) begin
+                            state <= S_IDLE;
+                            is_tx <= 1'b0;
+                        end else begin
+                            start_of_frame;
                         end
                     end
                     default: state <= S_WAIT;

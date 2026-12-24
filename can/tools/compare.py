@@ -16,7 +16,7 @@ import canref
 from canref import BUILD, ROOT
 
 RTL = [f"rtl/{name}.v" for name in ("can_crc15", "can_btl", "can_txser", "can_bsp", "can_node")]
-CODES = {"0": "bit", "1": "stuff", "2": "form", "3": "crc"}
+CODES = {"0": "bit", "1": "stuff", "2": "form", "3": "crc", "4": "ack"}
 CLOCK_PS = 10_000
 
 

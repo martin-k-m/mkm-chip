@@ -6,12 +6,13 @@
 // receive side.
 //
 // To send: hold tx_valid until tx_ready is high. Then the frame is in the buffer and stays there
-// until tx_done or tx_err. The buffer holds one frame, and tx_ready is low while it is in use.
+// until tx_done. The buffer holds one frame, and tx_ready is low while it is in use.
 // When the node loses arbitration (tx_lost), it receives the other frame and then tries again by
-// itself. After an error (tx_err) it does not: the frame is dropped.
+// itself. The same holds after an error (tx_err) and when nobody acknowledges.
 // A length code of 9 to 15 is sent as it is, with 8 data bytes, as CAN 2.0 allows.
 //
-// The cfg_* inputs set the bit timing, see can_btl. Hold them while the node is out of reset.
+// cfg_quiet is a test mode: no error flags, no need for an ACK, and the frame is dropped at tx_err.
+// The other cfg_* inputs set the bit timing, see can_btl. Hold them while the node is out of reset.
 module can_node (
     input  wire        clk,
     input  wire        rst,
@@ -19,6 +20,7 @@ module can_node (
     input  wire [4:0]  cfg_tseg1,
     input  wire [3:0]  cfg_tseg2,
     input  wire [1:0]  cfg_sjw,
+    input  wire        cfg_quiet,
     input  wire        rx,
     output wire        tx,
 
@@ -41,7 +43,7 @@ module can_node (
     output wire [3:0]  rx_dlc,
     output wire [63:0] rx_data,
     output wire        rx_err,
-    output wire [1:0]  rx_err_code  // valid with rx_err and with tx_err
+    output wire [2:0]  rx_err_code  // valid with rx_err and with tx_err
 );
     wire bit_start, sample, bit_val, hard_en, is_tx, ser_load, ser_next, ser_bit;
 
@@ -56,7 +58,7 @@ module can_node (
     always @(posedge clk) begin
         if (rst) begin
             pending <= 1'b0;
-        end else if (tx_done | tx_err) begin
+        end else if (tx_done | (tx_err & cfg_quiet)) begin
             pending <= 1'b0;
         end else if (tx_valid & tx_ready) begin
             pending <= 1'b1;
@@ -74,7 +76,7 @@ module can_node (
         .dlc(dlc), .data(data), .bit_out(ser_bit));
 
     can_bsp u_bsp (
-        .clk(clk), .rst(rst), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
+        .clk(clk), .rst(rst), .quiet(cfg_quiet), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
         .pending(pending), .ser_bit(ser_bit), .ser_load(ser_load), .ser_next(ser_next), .tx(tx),
         .is_tx(is_tx), .tx_done(tx_done), .tx_acked(tx_acked), .tx_lost(tx_lost),
         .tx_err(tx_err), .hard_en(hard_en),
