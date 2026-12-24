@@ -82,7 +82,7 @@ module tb_can;
     end
 
     // ---------------------------------------------------------------- rx
-    integer     vec = -1, bitno = 0, per, gapbits, frac, glitch, nb, i, low = 0;
+    integer     vec = -1, bitno = 0, per, gapbits, frac, glitch, stepbit, step, nb, i, low = 0;
     reg [255:0] v;
     // the node sees the line 2 to 3 clocks late, so the bit number is delayed as well
     integer     vec1, vec2, vec3 = -1, bit1, bit2, bit3 = 0, ack_vec, ack_bit;
@@ -138,12 +138,14 @@ module tb_can;
             while (finished < accepted) @(posedge clka);
         end else if (mode == "rx") begin
             #(14 * N * 10);
-            while ($fscanf(fin, "%d %d %d %d %d %b", per, gapbits, frac, glitch, nb, v) == 6) begin
+            while ($fscanf(fin, "%d %d %d %d %d %d %d %b", per, gapbits, frac, glitch,
+                           stepbit, step, nb, v) == 8) begin
                 vec = vec + 1;
                 for (i = 0; i < nb; i = i + 1) begin
                     bitno = i;
                     line  = v[nb - 1 - i];
-                    #(per / 1000.0);
+                    // one bit can be shorter or longer, so that the next edge comes early or late
+                    #((per + (i == stepbit ? step : 0)) / 1000.0);
                 end
                 line = 1;
                 for (i = 0; i < gapbits; i = i + 1) begin

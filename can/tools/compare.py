@@ -171,15 +171,24 @@ def check_references(vectors, stats):
     return want, problems
 
 
-def rx_lines(vectors, want, clocks, rng, spread, glitches=True):
-    """Give each vector a bit time (off by up to `spread`), a pause and a random phase."""
+def rx_lines(vectors, want, clocks, rng, spread, noise=True):
+    """Give each vector a bit time (off by up to `spread`), a pause and a random phase.
+
+    With noise, some get a short dominant pulse in the pause. Others get one falling edge that is
+    1 clock further off than a resync can correct at once, with an otherwise exact bit time.
+    """
     lines = []
     for (_, wire), results in zip(vectors, want):
         period = round(clocks * CLOCK_PS * (1 + rng.uniform(-spread, spread)))
         clean = len(results) == 1 and results[0][0] == "ok" and wire[-1] == 1
-        gap = rng.choice([3, 3, 4, 7, 15]) if clean else rng.randint(26, 32)       # time to find an error and wait 11 bits
-        glitch = 3 if glitches and gap >= 14 and rng.random() < 0.3 else 0
-        lines.append(f"{period} {gap} {rng.randrange(period)} {glitch} {len(wire)} {''.join(map(str, wire))}")
+        gap = rng.choice([2, 2, 3, 3, 4, 7, 15]) if clean else rng.randint(26, 32)       # time to find an error and wait 11 bits
+        glitch = 3 if noise and gap >= 14 and rng.random() < 0.3 else 0
+        before_edge = [i for i in range(len(wire) - 1) if wire[i] == 1 and wire[i + 1] == 0]
+        step_bit, step = -1, 0
+        if noise and before_edge and rng.random() < 0.3:
+            period = clocks * CLOCK_PS
+            step_bit, step = rng.choice(before_edge), rng.choice([-1, 1]) * (clocks // 8 + 1) * CLOCK_PS
+        lines.append(f"{period} {gap} {rng.randrange(period)} {glitch} {step_bit} {step} {len(wire)} {''.join(map(str, wire))}")
     return lines
 
 
@@ -282,7 +291,7 @@ def tolerance():
         right = {}
         for step in range(-12, 13):              # quarters of a percent
             lines = []
-            for line in rx_lines(vectors, want, clocks, rng, 0, glitches=False):
+            for line in rx_lines(vectors, want, clocks, rng, 0, noise=False):
                 words = line.split()
                 words[0] = str(round(clocks * CLOCK_PS * (1 + step / 400)))
                 words[1] = "20"                  # a long pause, so one lost frame does not cost the next

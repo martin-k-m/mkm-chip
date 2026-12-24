@@ -59,6 +59,7 @@ MUTANTS = [
     ("node: follows the edge of its own ACK", NODE, "(~sending & ~ack)", "(~sending)"),
     ("timing: no hard sync", TIME, "falling & hard_en;", "1'b0;"),
     ("timing: late edges ignored", TIME, "wire late    = falling", "wire late    = 1'b0"),
+    ("timing: early edges ignored", TIME, "wire early   = falling", "wire early   = 1'b0"),
     ("timing: early edges step the wrong way", TIME, "cur = phase + SJW;", "cur = phase - SJW;"),
     ("timing: one flip-flop on the bus input", TIME, "sync1 <= sync0;", "sync1 <= rx;"),
 ]
