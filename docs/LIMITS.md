@@ -6,7 +6,7 @@
 - **No baud rate generator.** Bit time is an integer number of clocks (`CLKS_PER_BIT`). A rate that is not an integer divisor of the clock (for example 115200 baud from a 100 MHz clock is 868.06 clocks) is rounded, which is 0.007 % error here but can be more at other clocks.
 - **No receive FIFO, no interrupt.** The receiver gives one byte as a one-clock pulse. A consumer that is not ready at that clock loses the byte. `uart_tx` takes one byte at a time; `uart_tx_fifo` puts a 16 byte FIFO in front of it.
 - **Receiver sampling is a single sample per bit** at the middle. No majority vote over three samples, so one noise spike at that clock flips a bit.
-- **A line stuck low** (a break, or a cable pulled out with a pull-down) produces a framing error every 10 bit times; the receiver does not wait for the line to go high. It also arms itself at reset even if the line is low.
+- **A line stuck low** (a break, or a cable pulled out with a pull-down) produces one framing error. Then the receiver waits until the line is high again. It does arm itself at reset even if the line is low.
 - **The input synchronizer is two flip-flops.** Whether that is enough depends on the clock and the chip. Simulation cannot show it.
 - **Reset is synchronous and active high** and needs a clock. `ready` stays high during reset.
 - **`uart_tx` sends back-to-back frames 10 bit times plus one clock apart**, not exactly 10. The no-gap case is driven by the testbench itself.

@@ -74,9 +74,9 @@ make formal-plot    # redraws docs/img/fifo-counterexample.svg
 
 | What | Result |
 |---|---|
-| `make sim` | all four bit widths pass: 43 checks at 4, 8 and 16 clocks per bit, 62 at 100 |
+| `make sim` | all four bit widths pass: 178 checks at 4 clocks per bit, 310 at 8 and 16, 317 at 100 |
 | Clock tolerance, isolated frames (idle line after each frame; sweep in simulation, all 256 byte values, 100 clocks per bit, steps of 1 clock) | all 256 bytes right for sender bit widths of 95 to 105 clocks (-5 % to +5 %). At 94 and 106 clocks, 128 of 256 are wrong |
-| Clock tolerance, back-to-back frames (no idle time, the same 256 bytes in one stream) | all 256 bytes right for 96 to 105 clocks (-4 % to +5 %). At 95 clocks 1 of 256 is right, with 245 framing errors |
+| Clock tolerance, back-to-back frames (no idle time, the same 256 bytes in one stream) | all 256 bytes right for 96 to 105 clocks (-4 % to +5 %). At 95 clocks 0 of 256 are right, with 158 framing errors |
 | `make mutation` | 12 of 12 real bugs caught; the 13th (remove the input synchronizer) is not caught, as expected: simulation has no metastability |
 | `make synth` | no latches; generic cells: 89 (tx), 186 (rx); yosys iCE40 mapping estimate: tx 35 LUT4 and 20 flip-flops, rx 55 LUT4 and 31 flip-flops. This is an estimate with no place and route, no timing and no chip |
 

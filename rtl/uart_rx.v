@@ -6,7 +6,9 @@
 // no error). Otherwise it samples every CLKS_PER_BIT cycles, in the middle of each
 // bit: eight data bits, least significant first, then the stop bit.
 //   stop bit high -> `valid` is high for one clock and `data` holds the byte
-//   stop bit low  -> `frame_err` is high for one clock and no byte is delivered
+//   stop bit low  -> `frame_err` is high for one clock and no byte is delivered. The
+//                    line must then go high before a new frame can start. Otherwise
+//                    the rest of the low level would look like a start bit.
 // There is no buffer: `data` is only meaningful while `valid` is high, and the
 // next byte can arrive CLKS_PER_BIT * 9.5 cycles later at the earliest.
 // CLKS_PER_BIT must be at least 4. The two synchronizer flip-flops delay the view
@@ -31,6 +33,7 @@ module uart_rx #(
     reg [CW-1:0] count;
     reg [2:0]  bit_idx;
     reg [7:0]  shift;
+    reg        wait_high;          // after a low stop bit: no start before the line is high
 
     always @(posedge clk) begin
         if (rst) begin
@@ -40,6 +43,7 @@ module uart_rx #(
             count     <= {CW{1'b0}};
             bit_idx   <= 3'd0;
             shift     <= 8'd0;
+            wait_high <= 1'b0;
             data      <= 8'd0;
             valid     <= 1'b0;
             frame_err <= 1'b0;
@@ -50,7 +54,8 @@ module uart_rx #(
             frame_err <= 1'b0;
             case (state)
                 S_IDLE: begin
-                    if (!sync1) begin
+                    if (sync1) wait_high <= 1'b0;
+                    else if (!wait_high) begin
                         count <= {CW{1'b0}};
                         state <= S_START;
                     end
@@ -90,6 +95,7 @@ module uart_rx #(
                             valid <= 1'b1;
                         end else begin
                             frame_err <= 1'b1;
+                            wait_high <= 1'b1;
                         end
                     end else begin
                         count <= count + {{(CW-1){1'b0}},1'b1};
