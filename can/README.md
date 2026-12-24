@@ -23,15 +23,16 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | Good frames get through while two bit rates differ by (400 frames per step of 0.25 %, no delay) | 16 and 25 clocks per bit: -1.50 % to +2.25 %. 12 clocks: -1.00 % to +1.75 %. **This is not an oscillator tolerance**, see below | `make tolerance` |
 | One sender and two receivers, own clocks and delays, some bits read wrong by one node only | 1,500 frames, 1,522 receivers with a wrong bit. Every node reports what it must | `make bus` |
 | Short spikes inside a frame, away from the sample point | 500 frames, nothing lost | `make bus` |
-| Error counters alone, against the 12 fault confinement rules | 27 directed tests with numbers worked out by hand, 80 steps, and 400,000 random steps against a table in Python. All the same | `make fce` |
-| One wrong bit: every bit of 25 frames and the 14 bits after each, read wrong by all nodes, by the sender or by one receiver | 5,622 rounds, every bit, pin, role and counter as the Python node says. No frame is lost. 175 times a receiver got a frame twice, always when CAN itself does that | `make errors` |
+| Error counters alone, against the 12 fault confinement rules | 27 directed tests with numbers worked out by hand, 80 steps, and 400,000 random steps against a table in Python. All the same. A request to leave bus-off that lasts one clock works at each of 16 places in a bit | `make fce` |
+| One wrong bit: every bit after the start bit of 25 frames, and the 14 bits after each frame, read wrong by all nodes, by the sender or by one receiver | 5,622 rounds, every bit, pin, role and counter as the Python node says. No frame is lost. 175 times a receiver got a frame twice, always when CAN itself does that | `make errors` |
 | Many wrong bits, nodes start with different counters | 8,800 rounds, all the same, at 32 clocks per bit | `make errors-dense` |
 | the same rounds and delays at 16 clocks per bit | 14 of 8,800 differ. See "Limits found" | `make errors-dense` |
 | A wrong bit at each place of a frame, a flag, a delimiter and the pause, for active and passive nodes | 1,248 rounds, all the same | `make errors` |
+| A small part of all these rounds with prescaler 2 and 4, 16 quanta per bit | 749 rounds each, all the same | `make errors` |
 | A node alone on the bus | It tries for ever and its transmit counter stops at 128. 6 rounds, 894 tries | `make errors` |
 | A node that cannot pull the bus low any more | bus-off in 24 of 24 rounds. 18 were asked to come back and did, after exactly 128 groups of 11 recessive bits. 6 were not asked and stayed off | `make errors` |
 | The bus stuck dominant for 6 to 400 bits | 600 rounds, all the same | `make errors` |
-| Planted bugs in the error handling | 42 of 42 caught, and 24 of 24 in the counters alone | `make errors-mutants`, `make fce` |
+| Planted bugs in the error handling | 42 of 42 caught, and 25 of 25 in the counters alone | `make errors-mutants`, `make fce` |
 | Planted bugs in the rest | 51 of 52 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
 | Size of the node, yosys iCE40 estimate | 922 LUT4 and 340 flip-flops, no latches | `make synth` |
 | each part mapped alone | protocol 506 LUT4 and 160 flip-flops, serializer 151 and 28, bit timing 129 and 22, error counters 103 and 30 | `make synth` |
@@ -126,7 +127,7 @@ Four rules around it:
 
 **Overload flag.** It looks the same but counts nothing. It answers a dominant bit in the first two pause bits, in the last delimiter bit and, for a receiver, in the last end-of-frame bit.
 
-**Counters.** `can_fce` counts errors: mostly 8 for a transmitter, 1 for a receiver, and 1 back for a good frame. From 128 on the node is error passive. Its error flag is then recessive, and after sending it waits for 8 more bits. From 256 on the transmit side the node is bus-off and silent. It comes back when `recover` is high and the bus was then recessive for 128 times 11 bits. Both counters are 0 after that.
+**Counters.** `can_fce` counts errors: mostly 8 for a transmitter, 1 for a receiver, and 1 back for a good frame. From 128 on the node is error passive. Its error flag is then recessive, and after sending it waits for 8 more bits. From 256 on the transmit side the node is bus-off and silent. It comes back when `recover` was high for at least one clock during bus-off and the bus was then recessive for 128 times 11 bits. Both counters are 0 after that.
 
 **A frame can arrive twice.** The receivers take a frame at the last but one bit, the transmitter only at the last. If the transmitter alone finds an error in one of these two bits, it sends the frame again. CAN is like that, and the tests expect it.
 
@@ -152,7 +153,7 @@ ISO 11898-1 is not free and was not read. Four points are a choice of this desig
 
 One question is open: the hard sync is on from the sample point of the second pause bit to the sample point of the third. ISO 11898-1:2015 may also allow it for an edge earlier in the second bit. No free source was found that says so.
 
-**How it was checked.** `tools/noderef.py` is a second node, in Python, written from the Bosch text as one piece of sequential code, without a state machine. `make errors` lets three Verilog nodes play the same rounds and compares every bit read, the pin, the role, both counters, both states and every report. Each node reads its own bits wrong. The reference has no clocks. When several nodes may start in the same bit, a slower one can take the start bit of a faster one, and the test accepts that.
+**How it was checked.** `tools/noderef.py` is a second node, in Python, written from the Bosch text as one piece of sequential code, without a state machine. `make errors` lets three Verilog nodes play the same rounds and compares every bit read, the pin, the role, both counters, both states and every report. Each node reads its own bits wrong. The reference has no clocks. When several nodes may start in the same bit, a slower one can take the start bit of a faster one, and the test accepts that. Wrong bits do not cover every start bit: never the first one of a round, and never one that two or more nodes send together. A start bit that one node sends alone in a later try is covered.
 
 ## Adversarial tests and formal checks
 
@@ -160,7 +161,7 @@ One question is open: the hard sync is on from the sample point of the second pa
 
 `make formal` proves four things with yosys and z3, by bounded search and induction. The first two: the sender never puts six equal bits in the stuffed region, and inside a frame two sample points are one bit +- SJW apart, whatever the line does. The second one failed before the rules above were added. It assumes `hard_en` is low, a prescaler of 1, and one fixed set of segments and SJW for each of 12, 16 and 25 clocks per bit, so the 96 clock timing with prescaler 4 is not covered. 
 
-- **The counters** (`can_fce`): they change only by the amounts of the rules, bus-off ends only after 128 groups of 11 recessive bits, and a node that sees nothing but missing ACKs never gets to bus-off. Assumed: one event at a time.
+- **The counters** (`can_fce`): they change only by the amounts of the rules, bus-off ends only after 128 groups of 11 recessive bits, and a node that sees nothing but missing ACKs never gets to bus-off. This mostly limits what may change. That the counters do count when a rule asks for it is checked in simulation (`make fce`). Assumed: one event at a time.
 - **The protocol machine** (`can_bsp`), for any wire: a bus-off node never pulls the bus low, an error-passive node answers an error with 6 recessive bits, and every other flag is 6 dominant bits and then a recessive one. Assumed: samples and bit starts take turns, bus-off lasts 2 bits or more, and the test mode is off.
 
 Nothing is proven about what the receiver receives, or about the whole node.

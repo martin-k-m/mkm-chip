@@ -13,7 +13,9 @@
 // and L as in tb_bus. NEXT after a round.
 `timescale 1ns / 1ps
 module tb_err;
-    parameter integer N = 16;                        // clocks per bit
+    parameter integer N = 16;                        // quanta per bit
+    parameter integer BRP = 1;                       // clocks per quantum
+    localparam [7:0] CFG_BRP   = BRP - 1;
     parameter integer TSEG1 = N * 3 / 4 - 1, TSEG2 = N - 1 - TSEG1, SJW = N / 8;
     localparam [4:0] CFG_TSEG1 = TSEG1 - 1;
     localparam [3:0] CFG_TSEG2 = TSEG2 - 1;
@@ -55,7 +57,7 @@ module tb_err;
         always @(bus) seen[g] <= #(din[g] / 1000.0) bus;
         assign busy[g] = on[g] & (at < bits);
 
-        can_node dut (.cfg_brp(8'd0), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(1'b0),
+        can_node dut (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(1'b0),
             .clk(clk[g]), .rst(rst[g]), .rx(seen[g] ^ flip), .tx(tx[g]),
             .tx_valid(req), .tx_ready(ready), .tx_id(id[g]), .tx_ext(ext[g]), .tx_rtr(rtr[g]),
             .tx_dlc(dlc[g]), .tx_data(data[g]), .tx_done(done), .tx_acked(acked), .tx_lost(lost), .tx_err(failed),
@@ -79,8 +81,8 @@ module tb_err;
                 at = at + 1;
             end
             // A wrong bit lasts from the start of the bit to its end, as this node sees them. Two flip-flops
-            // follow, so it is set early.
-            if (dut.u_btl.q >= N - 3 || dut.u_btl.q <= TSEG1) flip <= counting & wrong[g][at];
+            // follow, so it is set 3 clocks before the node looks at the first quantum of the bit.
+            if (dut.u_btl.prescaler + (N - dut.u_btl.q) * BRP <= 3 || dut.u_btl.q <= TSEG1) flip <= counting & wrong[g][at];
             if (dut.u_btl.bit_start) block <= counting & dumb[g][at];
         end
 
@@ -120,12 +122,12 @@ module tb_err;
             #100 go = 1;
             waited = 0;
             #1 while (busy != 0 && waited < bits + 100) begin
-                #(N * 10);
+                #(N * BRP * 10);
                 waited = waited + 1;
             end
             if (busy != 0) $fdisplay(fout, "TIMEOUT");
-            #(N * 5) go = 0;                         // tx_done comes at the start of the next bit
-            #(N * 10) $fdisplay(fout, "NEXT");
+            #(N * BRP * 5) go = 0;                         // tx_done comes at the start of the next bit
+            #(N * BRP * 10) $fdisplay(fout, "NEXT");
         end
         $fdisplay(fout, "END");
         $fclose(fout);

@@ -24,7 +24,7 @@ from compare import CLOCK_PS, RTL, data_word, expected_frame, logged_frame, rand
 from noderef import Node, play
 
 NODES = 3
-N = 16                                           # clocks per bit
+N = 16                                           # quanta per bit, and clocks per bit with prescaler 1
 CODES = {"0": "bit", "1": "stuff", "2": "form", "3": "crc", "4": "ack"}
 IDLE_FRAME = (0, 0, 0, 0, ())
 MOST = 8000                                      # bits in one round
@@ -84,10 +84,10 @@ def number(bits):
     return sum(bit << k for k, bit in enumerate(bits))
 
 
-def compile_tb(rtl_dir=ROOT, name="err", clocks=N):
+def compile_tb(rtl_dir=ROOT, name="err", clocks=N, prescaler=1):
     os.makedirs(BUILD, exist_ok=True)
     exe = os.path.join(BUILD, name)
-    subprocess.run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", f"-Ptb_err.N={clocks}", "-s", "tb_err", "-o", exe]
+    subprocess.run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", f"-Ptb_err.N={clocks}", f"-Ptb_err.BRP={prescaler}", "-s", "tb_err", "-o", exe]
                    + [os.path.join(rtl_dir, path) for path in RTL] + [os.path.join(ROOT, "tb", "tb_err.v")], check=True)
     return exe
 
@@ -599,8 +599,31 @@ def mutants():
         sys.exit(f"missed: {missed}")
 
 
+def prescaler_job(job):
+    name, prescaler, exe = job
+    rounds, problems = rounds_for(name, 0, True, collections.Counter())
+    return prescaler, len(rounds), problems + differences(exe, rounds, name.replace(" ", "_"))
+
+
+def prescalers():
+    """A small part of all rounds, the ones with many wrong bits too, with 2 and 4 clocks per quantum."""
+    exes = {prescaler: compile_tb(name=f"err_prescaler{prescaler}", prescaler=prescaler) for prescaler in (2, 4)}
+    jobs = [(name, prescaler, exe) for prescaler, exe in exes.items() for name, _ in CHECKS]
+    count, bad, found = collections.Counter(), collections.Counter(), []
+    with multiprocessing.Pool() as pool:
+        for prescaler, rounds, problems in pool.imap(prescaler_job, jobs):
+            count[prescaler] += rounds
+            bad[prescaler] += len(problems)
+            found += problems
+    for prescaler, rounds in count.items():
+        print(f"prescaler {prescaler}, 16 quanta per bit: {rounds} rounds, {bad[prescaler]} differences", flush=True)
+    for text in found[:6]:
+        print("  DIFFERENT", text[:400])
+    return found
+
+
 def main():
-    bad = []
+    bad = prescalers()
     with multiprocessing.Pool() as pool:
         for name, (stats, problems) in run_all(compile_tb(), pool).items():
             print(f"{name}: {stats.pop('rounds')} rounds, {len(problems)} differences")
