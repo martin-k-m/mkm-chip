@@ -1,6 +1,6 @@
 # mkm-chip
 
-Small digital designs in Verilog, written to learn hardware design and to be able to explain every line. Most of the work is in the checking.
+A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register generator in Verilog and SystemVerilog, checked by testbenches that must catch planted bugs. Written to learn digital design and to be able to explain every line.
 
 **Nothing here has run on an FPGA, a chip or a board.** It ran in simulation (Icarus Verilog), in yosys and in formal solvers. See [docs/LIMITS.md](docs/LIMITS.md).
 
