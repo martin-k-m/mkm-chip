@@ -2,12 +2,13 @@
 """Checks the core with riscv-formal: a solver searches for a broken instruction.
 
 Each check asks: is there any program, any memory answer and any register content
-for which the instruction that finishes in clock N breaks the rule? N is the depth
-in formal/checks.cfg. "no counterexample" says nothing about later clocks: it is a
-bounded search, not a proof.
+for which the instruction that finishes in clock N breaks the rule? It is asked for
+every N from the first instruction to the last clock below. "no counterexample" says nothing about
+later clocks: it is a bounded search, not a proof.
 
-usage: formal.py design    every check on the real core; one counterexample fails the run
-       formal.py bugs      planted bugs: does the named check find a counterexample?
+usage: formal.py design    every check on the real core, which must pass
+       formal.py bugs      planted bugs: at which clock does the named check
+                           find the first counterexample?
 Needs sby, yosys and a solver on the PATH (.github/workflows/riscv-formal.yml).
 """
 import re
@@ -23,7 +24,9 @@ import rv
 URL = "https://github.com/YosysHQ/riscv-formal"
 COMMIT = "c992aa61fdfe0846c5ed90324c596202a1c69b76"
 HOME = rv.DEPS / "riscv-formal"
-LIMIT = 1500             # seconds for one check
+FIRST, LAST = 5, 25      # clocks to check. Clock 0 is the reset, 5 the first finish
+SHORTER = {"reg_ch0": 18, "cover": 15}       # these get slow much earlier
+LIMIT = 1500             # seconds for one solver run
 CORE = mutants.CORE
 
 # Bugs that the simulation list in mutants.py does not have.
@@ -50,7 +53,7 @@ BUGS = [
     ("trapped load still writes rd", "reg", True),
     ("x0 is forwarded from MEM", "insn_add", True),
     ("jump does not flush ID", "pc_fwd", True),
-    ("jump does not flush IF", "pc_bwd", True),
+    ("jump does not flush IF", "pc_fwd", True),
     ("stall beats a trap", "pc_fwd", True),
     ("a stalled instruction runs twice", "pc_fwd", True),
     ("predictor: not-taken guess is never checked", "insn_beq", True),
@@ -79,9 +82,9 @@ def fetch():
     rv.run(["git", "-C", HOME, "checkout", "-q", COMMIT])
 
 
-def generate(name, edit=None):
-    """Put the core (with one bug, if asked) in riscv-formal and write its check files."""
-    folder = HOME / "cores" / name
+def generate(name, clock, edit=None):
+    """Put the core (with one bug, if asked) in riscv-formal and write the checks for one clock."""
+    folder = HOME / "cores" / f"{name}_clock{clock}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
     for src in rv.RTL:
@@ -90,67 +93,79 @@ def generate(name, edit=None):
             assert text.count(edit[1]) == 1, f"{name}: the text to change must appear once"
             text = text.replace(edit[1], edit[2])
         (folder / src.name).write_text(text)
-    for file in ("wrapper.sv", "checks.cfg"):
-        shutil.copy(rv.ROOT / "formal" / file, folder)
+    shutil.copy(rv.ROOT / "formal/wrapper.sv", folder)
+    config = (rv.ROOT / "formal/checks.cfg").read_text()
+    config = re.sub(r"\bN$", str(clock), re.sub(r"\bT N$", f"{clock - 3} N", config, flags=re.M), flags=re.M)
+    (folder / "checks.cfg").write_text(config)
     rv.run([sys.executable, "../../checks/genchecks.py"], cwd=folder)
     return folder / "checks"
 
 
-def solve(folder, check):
-    """Returns (PASS, FAIL or what else happened, seconds, the solver's log)."""
+def solve(folder, check, clock):
+    """Returns (PASS, FAIL or what else happened, seconds, the log)."""
     start = time.time()
     p = subprocess.run(["timeout", str(LIMIT), "sby", "-f", f"{check}.sby"], cwd=folder,
                        capture_output=True, text=True)
-    status = folder / check / "status"
+    log, status = p.stdout + p.stderr, folder / check / "status"
     word = "TIMEOUT" if p.returncode == 124 else status.read_text().split()[0] if status.exists() else "ERROR"
-    return word, time.time() - start, p.stdout + p.stderr
+    # A pass counts only if the solver really looked at that clock.
+    if word == "PASS" and check != "cover" and f"Checking assertions in step {clock}.." not in log:
+        word = "NOT CHECKED"
+    return word, time.time() - start, log
 
 
-def depth(folder, check):
-    """The clock whose instruction is checked."""
-    return int(re.search(r"^skip (\d+)", (folder / f"{check}.sby").read_text(), re.M)[1])
+def clocks(check):
+    """The clocks to look at. liveness and unique need an instruction three clocks before."""
+    last = SHORTER.get(check, LAST)
+    first = last if check == "cover" else FIRST + 3 * check.startswith(("liveness", "unique"))
+    return range(first, last + 1)
 
 
 def design():
-    folder = generate("rv32_core")
-    checks = sorted(p.stem for p in folder.glob("*.sby"))
-    # the slow ones first, so that no processor idles at the end
-    checks.sort(key=lambda c: c.startswith("insn_"))
-    bad = 0
-
-    def job(check):
-        return check, *solve(folder, check)
-
+    folders = {n: generate("rv32_core", n) for n in range(FIRST, LAST + 1)}
+    checks = sorted((p.stem for p in folders[LAST].glob("*.sby")), key=lambda c: (c != "reg_ch0", c.startswith("insn_"), c))
+    runs = bad = 0
     with ThreadPoolExecutor(rv.JOBS) as pool:
-        for check, word, seconds, log in pool.map(job, checks):
-            bad += word != "PASS"
-            verdict = {"PASS": "no counterexample", "FAIL": "COUNTEREXAMPLE"}.get(word, word)
-            if check == "cover" and word == "PASS":
-                verdict = "every case reached"
-            print(f"{check.removesuffix('_ch0'):12} clock {depth(folder, check)}  {verdict:20} {seconds:5.0f} s", flush=True)
-            if word != "PASS":
-                print(log[-3000:], flush=True)
+        jobs = {c: {n: pool.submit(solve, folders[n], c, n) for n in clocks(c)} for c in checks}
+        for check in checks:
+            mine = {n: job.result() for n, job in jobs[check].items()}
+            wrong = {n: r for n, r in mine.items() if r[0] != "PASS"}
+            runs += len(mine)
+            bad += bool(wrong)
+            verdict = ("every case reached" if check == "cover" else "no counterexample") if not wrong else (
+                ", ".join(f"{r[0]} at {n}" for n, r in wrong.items()))
+            print(f"{check.removesuffix('_ch0'):12} clocks {min(mine):2} to {max(mine)}   {verdict:20}"
+                  f"{sum(r[1] for r in mine.values()):6.0f} s", flush=True)
+            if wrong:
+                print(next(iter(wrong.values()))[2][-3000:], flush=True)
     insns = sum(c.startswith("insn_") for c in checks)
-    print(f"formal: {len(checks) - bad} of {len(checks)} checks pass ({insns} instructions, "
-          f"{len(checks) - insns} others). Bounded: nothing is said about later clocks")
+    print(f"formal: {len(checks) - bad} of {len(checks)} checks pass ({insns} instructions, {len(checks) - insns} "
+          f"others), {runs} solver runs. Bounded: nothing is said about later clocks")
     return not bad and insns == 37
 
 
 def bugs():
     def job(item):
-        number, (name, check, _) = item
-        folder = generate(f"bug{number}", EDITS[name])
-        return solve(folder, f"{check}_ch0")
+        """Tries one clock after the other until there is a counterexample."""
+        number, (name, short, _) = item
+        check, seconds = f"{short}_ch0", 0
+        for clock in clocks(check):
+            word, took, log = solve(generate(f"bug{number}", clock, EDITS[name]), check, clock)
+            seconds += took
+            if word != "PASS":
+                break
+        return word, clock, seconds, log
 
     good = found = 0
-    print(f"{'planted bug':46}{'check':12}result")
+    print(f"{'planted bug':46}{'check':11}result")
     with ThreadPoolExecutor(rv.JOBS) as pool:
-        for (name, check, want), (word, seconds, log) in zip(BUGS, pool.map(job, enumerate(BUGS))):
+        for (name, check, want), (word, clock, seconds, log) in zip(BUGS, pool.map(job, enumerate(BUGS))):
             ok = word == ("FAIL" if want else "PASS")
             good += ok
             found += word == "FAIL"
-            verdict = {"PASS": "nothing found", "FAIL": "counterexample"}.get(word, word)
-            print(f"{name:46}{check:12}{verdict:16}{seconds:4.0f} s{'' if ok else '  UNEXPECTED'}", flush=True)
+            verdict = {"PASS": f"nothing found up to clock {clock}",
+                       "FAIL": f"counterexample at clock {clock}"}.get(word, word)
+            print(f"{name:46}{check:11}{verdict:32}{seconds:4.0f} s{'' if ok else '  UNEXPECTED'}", flush=True)
             if word not in ("PASS", "FAIL"):
                 print(log[-3000:], flush=True)
     wanted = sum(want for *_, want in BUGS)

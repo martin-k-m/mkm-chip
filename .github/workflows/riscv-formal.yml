@@ -33,7 +33,7 @@ jobs:
           echo "61ba759820e44f4d9abe73251e4625e977bcba0f0541a8f0b4e77c05ee4ab4db  $file" | sha256sum -c -
           tar xzf "$file"
           echo "$RUNNER_TEMP/oss-cad-suite/bin" >> "$GITHUB_PATH"
-      - run: yosys --version && sby --version && boolector --version
+      - run: yosys --version && sby --version && bitwuzla --version
       - run: make ${{ matrix.target }}
       # Every counterexample as a waveform, to open in GTKWave.
       - uses: actions/upload-artifact@v4
