@@ -159,6 +159,8 @@ def check_references(vectors, stats):
             stats["with a note, and mkm-can says something else"] += not same
             if verdict == "ok" and c_verdict == "ok":
                 problems.append(f"mkm-can takes a frame it should refuse: {notes}")
+            if notes == ["CRC and CRC delimiter both wrong"] and c_verdict != "crc":
+                problems.append(f"the CRC is wrong, but mkm-can says {c_verdict}")
             for note in notes:
                 stats[f"note: {note}"] += 1
         else:

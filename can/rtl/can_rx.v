@@ -10,8 +10,10 @@
 //             1 stuff  six equal bits in the stuffed area
 //             2 form   CRC delimiter, ACK delimiter or end of frame (bits 1 to 6) dominant
 //             3 crc    reported at the ACK delimiter, where CAN places it. If the CRC
-//                      delimiter is dominant too, it is reported there, still as crc.
-// After an error the receiver waits for 11 recessive bits in a row, as after reset.
+//                      delimiter is dominant, that is a form error, one bit earlier.
+// After an error or an overload the receiver waits for the delimiter, 8 recessive bits in
+// a row, and then for the pause of 3 bits. A dominant third pause bit is a start bit, so
+// the next frame can start after 10 recessive bits. After reset it waits for 11.
 //
 // Like real controllers it does not check SRR, r1 and r0, and it takes a length code of
 // 9 to 15 as 8 bytes (rx_dlc keeps the received code).
@@ -40,7 +42,7 @@ module can_rx (
     localparam [4:0] S_WAIT = 5'd0, S_IDLE = 5'd1, S_ID_A = 5'd2, S_RTR_SRR = 5'd3, S_IDE = 5'd4,
                      S_ID_B = 5'd5, S_RTR = 5'd6, S_R1 = 5'd7, S_R0 = 5'd8, S_DLC = 5'd9,
                      S_DATA = 5'd10, S_CRC = 5'd11, S_CRC_DELIM = 5'd12, S_ACK = 5'd13,
-                     S_ACK_DELIM = 5'd14, S_EOF = 5'd15, S_INTER = 5'd16;
+                     S_ACK_DELIM = 5'd14, S_EOF = 5'd15, S_INTER = 5'd16, S_DELIM = 5'd17;
 
     reg [4:0] state;
     reg [5:0] count;    // S_DATA: bits received. Other fields: bits left, minus 1
@@ -78,8 +80,8 @@ module can_rx (
         begin
             rx_err      <= 1'b1;
             rx_err_code <= code;
-            state       <= S_WAIT;
-            count       <= 6'd10;
+            state       <= S_DELIM;
+            count       <= 6'd7;
         end
     endtask
 
@@ -113,9 +115,17 @@ module can_rx (
                     run  <= (bit_val == last) ? run + 3'd1 : 3'd1;
                 end
                 case (state)
-                    S_WAIT: begin                    // 11 recessive bits in a row
+                    S_WAIT: begin                    // after reset: 11 recessive bits in a row
                         if (!bit_val)       count <= 6'd10;
                         else if (field_end) state <= S_IDLE;
+                    end
+                    S_DELIM: begin                   // after an error or overload: 8 in a row
+                        if (!bit_val) begin
+                            count <= 6'd7;
+                        end else if (field_end) begin
+                            state <= S_INTER;
+                            count <= 6'd2;
+                        end
                     end
                     S_IDLE: if (!bit_val) start_of_frame;
                     S_ID_A: begin
@@ -161,7 +171,7 @@ module can_rx (
                     end
                     S_CRC: if (field_end) state <= S_CRC_DELIM;
                     S_CRC_DELIM: begin
-                        if (!bit_val) fail(crc_ok ? E_FORM : E_CRC);
+                        if (!bit_val) fail(E_FORM);
                         else          state <= S_ACK;
                     end
                     S_ACK: state <= S_ACK_DELIM;     // either value is fine for a receiver
@@ -173,8 +183,8 @@ module can_rx (
                     end
                     S_EOF: begin
                         if (field_end) begin         // last bit: dominant is not an error here
-                            state <= bit_val ? S_INTER : S_WAIT;
-                            count <= bit_val ? 6'd2 : 6'd10;
+                            state <= bit_val ? S_INTER : S_DELIM;
+                            count <= bit_val ? 6'd2 : 6'd7;
                         end else if (!bit_val) begin
                             fail(E_FORM);
                         end else if (count == 6'd1) begin
@@ -185,9 +195,9 @@ module can_rx (
                         if (field_end) begin
                             if (bit_val) state <= S_IDLE;
                             else         start_of_frame;
-                        end else if (!bit_val) begin // overload frame: milestone 2
-                            state <= S_WAIT;
-                            count <= 6'd10;
+                        end else if (!bit_val) begin // overload. Sending the flag: milestone 2
+                            state <= S_DELIM;
+                            count <= 6'd7;
                         end
                     end
                     default: state <= S_WAIT;

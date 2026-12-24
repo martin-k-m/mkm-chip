@@ -4,6 +4,7 @@
   send     bits on the bus against mkm-can's encoder
   receive  bit strings, good and damaged, against the decoders
   loop     two copies of the same broken node talk to each other
+  race     a request to send while another node starts a frame
 The loop column shows why an outside reference is needed: a node that is wrong in the same
 way on both sides understands itself.
 """
@@ -39,7 +40,7 @@ MUTANTS = [
     ("receiver: CRC not checked", RX, "(crc == 15'd0)", "1'b1"),
     ("receiver: acknowledges a wrong CRC", RX, "(state == S_ACK) & crc_ok & ~listen", "(state == S_ACK) & ~listen"),
     ("receiver: ACK one bit late", RX, "ack <= (state == S_ACK) &", "ack <= (state == S_ACK_DELIM) &"),
-    ("receiver: CRC delimiter not checked", RX, "if (!bit_val) fail(crc_ok ? E_FORM : E_CRC);", "if (1'b0) fail(E_FORM);"),
+    ("receiver: CRC delimiter not checked", RX, "if (!bit_val) fail(E_FORM);\n                        else          state", "if (1'b0) fail(E_FORM);\n                        else          state"),
     ("receiver: ACK delimiter not checked", RX, "else if (!bit_val) fail(E_FORM);", ""),
     ("receiver: end of frame not checked", RX,
      "end else if (!bit_val) begin\n                            fail(E_FORM);",
@@ -50,11 +51,17 @@ MUTANTS = [
     ("receiver: data of the last frame stays", RX,
      "            rx_data <= 64'd0;\n        end\n    endtask", "        end\n    endtask"),
     ("receiver: ready again at once after an error", RX,
-     "state       <= S_WAIT;\n            count       <= 6'd10;\n        end\n    endtask",
-     "state       <= S_IDLE;\n            count       <= 6'd10;\n        end\n    endtask"),
+     "state       <= S_DELIM;\n            count       <= 6'd7;\n        end\n    endtask",
+     "state       <= S_IDLE;\n            count       <= 6'd7;\n        end\n    endtask"),
+    ("receiver: waits for 11 bits and the pause after an error", RX,
+     "state       <= S_DELIM;\n            count       <= 6'd7;\n        end\n    endtask",
+     "state       <= S_DELIM;\n            count       <= 6'd10;\n        end\n    endtask"),
+    ("receiver: no delimiter after a dominant last bit", RX, "bit_val ? S_INTER : S_DELIM", "S_INTER"),
     ("receiver: start bit in the third pause bit missed", RX, "else         start_of_frame;", "else         state <= S_WAIT;"),
     ("sender: starts after 2 pause bits", RX,
      "bus_idle = (state == S_IDLE)", "bus_idle = (state == S_IDLE) | ((state == S_INTER) & field_end)"),
+    ("sender: starts although the bus just went low", TX, "bus_idle & bit_start & bit_val", "bus_idle & bit_start"),
+    ("node: no sync while a request waits", NODE, "(~sending & ~ack)", "(~sending & ~ack & ~tx_valid)"),
     ("node: acknowledges its own frame", NODE, ".listen(sending)", ".listen(1'b0)"),
     ("node: follows the edge of its own ACK", NODE, "(~sending & ~ack)", "(~sending)"),
     ("timing: no hard sync", TIME, "falling & hard_en;", "1'b0;"),
@@ -71,7 +78,8 @@ def run(exe, frames, strings, want):
     """Number of differences seen by each comparison."""
     return [len(compare.check_tx(exe, 16, frames, random.Random(1))),
             len(compare.check_rx(exe, 16, strings, want, random.Random(2), spread=0.0085)),
-            len(compare.check_loop(exe, frames[:60]))]
+            len(compare.check_loop(exe, frames[:60])),
+            len(compare.check_race(exe, 16, 60, random.Random(3), collections.Counter()))]
 
 
 def main():
@@ -80,7 +88,7 @@ def main():
     strings = compare.rx_vectors(rng, 300, 300, 150, 3)
     want, problems = compare.check_references(strings, collections.Counter())
     compare.finish(problems)
-    print(f"{len(frames)} frames to send, {len(strings)} bit strings to receive, 60 frames between two nodes")
+    print(f"{len(frames)} frames to send, {len(strings)} bit strings to receive, 60 frames between two nodes, 60 races")
     clean = run(compare.compile_tb(16), frames, strings, want)
     print(f"{'the design as it is':52} {clean} differences")
     if any(clean):
@@ -99,14 +107,14 @@ def main():
             f.write(text.replace(old, new))
         counts = run(compare.compile_tb(16, copy, "mutant_tb"), frames, strings, want)
         seen = "  ".join(f"{word}: {'caught' if n else 'missed'}"
-                         for word, n in zip(("send", "receive", "loop"), counts))
+                         for word, n in zip(("send", "receive", "loop", "race"), counts))
         print(f"{name:52} {seen}", flush=True)
         caught += any(counts)
         only_outside += any(counts) and not counts[2]
         if any(counts) == (name in EXPECTED_MISS):
             unexpected.append(name)
     print(f"mutants: {caught} of {len(MUTANTS)} planted bugs caught, {len(EXPECTED_MISS)} cannot be seen in "
-          f"simulation. {only_outside} of the caught bugs pass when the node only talks to a copy of itself")
+          f"simulation. {only_outside} of the caught bugs pass the loop, where the node only talks to a copy of itself")
     if unexpected:
         sys.exit(f"unexpected: {unexpected}")
 
