@@ -10,5 +10,7 @@ SECTIONS
   .bss    : { *(.bss .bss.* .sbss .sbss.* COMMON) }
   _end = .;
   _stack_top = 0x80001000;
+  _fault_port = 0x10000008;   /* the LEDs */
+  _fault_code = 2;            /* red */
   ASSERT(_end <= 0x80000e00, "no room left for the stack")
 }
