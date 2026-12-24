@@ -1,6 +1,6 @@
 # can: a CAN 2.0 node with arbitration, error frames and error counters
 
-Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. After an error all nodes send error flags and the frame is sent again. A node with many errors goes error passive and then bus-off. **It is the protocol part of a CAN controller, in simulation only.** There are no registers, no receive buffer and no filters, and it was never compared with a controller by somebody else, so do not put it on a real bus yet. It is a step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
+Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. After an error all nodes send error flags and the frame is sent again. A node with many errors goes error passive and then bus-off. **It is the protocol part of a CAN controller, in simulation only.** It was tested in simulation on one bus with a controller by somebody else, the OpenCores CAN core. There are no registers, no receive buffer and no filters, and it never saw real hardware, so do not put it on a real bus yet. It is a step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
 
 **It ran in simulation (Icarus Verilog) and in yosys. It was not put on an FPGA or a chip, and it never saw a real CAN bus or a real CAN controller.** Built with Claude Code (Opus 5.6) as a coding assistant.
 
@@ -37,7 +37,51 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | Size of the node, yosys iCE40 estimate | 922 LUT4 and 340 flip-flops, no latches | `make synth` |
 | each part mapped alone | protocol 506 LUT4 and 160 flip-flops, serializer 151 and 28, bit timing 129 and 22, error counters 103 and 30 | `make synth` |
 
-The size is a mapping estimate. There was no place and route and no timing analysis.
+The size is a mapping estimate. For place and route see "Clock speed".
+
+## Against a controller by somebody else
+
+`make interop` puts our node on one bus with the [OpenCores CAN core](https://github.com/freecores/can) by Igor Mohor, written from 2002 to 2006. It has the registers of an SJA1000. It shares no author with this folder, so it can show a wrong idea that the Verilog, `noderef.py` and mkm-can have in common. CI fetches it at a pinned commit. It is not in this repository. The project has no license file, but its source files name the LGPL 2.1 or later as their license. The testbench uses it like a chip: it writes and reads its registers.
+
+**No bug was found in our node.** Everywhere the two disagree, the Bosch text says what our node does.
+
+| What | Result |
+|---|---|
+| Frames in both directions, standard and extended, data and remote, length codes 0 to 15. Only two nodes, so every ACK comes from the other design | 1,000 of 1,000 received and acknowledged |
+| Two and three nodes start together | 2,000 rounds. Our nodes won the first arbitration 1,163 times, the other core 837 times. All losers received the winner's frame and then sent their own |
+| the same 3,000 rounds bit by bit | every level, pin and counter is the same |
+| Every bit after the start bit of 5 frames, and 14 bits after each frame, read wrong by all nodes, by the sender or by one receiver | 1,452 rounds. Both designs sent flags in all of them, and the sender sent its frame again when it had to. No frame was lost. 118 times the other core gave out wrong data, see 1 below |
+| Those and more: random wrong bits, chosen places, error-passive nodes, a stuck bus, clocks up to 0.6 % off | 2,824 rounds. 2,332 are the same in every bit, pin and counter, 492 differ |
+| the same rounds, after changing the 7 places below in the other core | all 2,824 are the same |
+| Bus-off of the other core | silent in 12 of 12 rounds. 9 were asked to come back and did, after 128 groups of 11 recessive bits. It then waits for 11 more before it sends. Our node does not |
+| Bugs planted in our sender and receiver alike, which two copies of our node would not notice | 4 of 4 seen |
+
+**Where the other core differs from CAN 2.0.** Each one was read in the [Bosch text](https://customdesignspros.github.io/wp-content/uploads/CAN-specification.pdf) first. Then a small change was made in a copy of the other core that lives only during the test. With all changes no round differs. With any one of them missing, some do. So these seven explain everything that was seen.
+
+| | The other core | Bosch CAN 2.0 |
+|---|---|---|
+| 1 | When a frame breaks off in its data, a byte counter keeps its value. The next good frame then has its bytes in the wrong places in the receive buffer | Part B, 5: a frame without an error is valid |
+| 2 | It stays "transmitter" after it lost arbitration, and in a frame that follows its own without an idle bit. So it waits 8 bits as a receiver, takes a dominant last bit as an error, or counts on the wrong counter | Part B, 3.4: transmitter only of its own message, and only until it loses arbitration |
+| 3 | After a lost arbitration it does not join a frame that starts in the third pause bit | Part B, 3.2.5, note: it starts to send there |
+| 4 | A recessive stuff bit in the id that is read dominant also counts as lost arbitration | Part B, 8, rule 3, exception 2: a stuff error of a transmitter |
+| 5 | The same for the stuff bit right after RTR: it counts nothing | Part A, 8, rule 3, exception 2: only before the RTR bit. Part B does not say it |
+| 6 | For rule 6 it counts dominant bits during the passive flag, also when they are not in a row | Part B, 8, rule 6: 8 in a row after the flag |
+| 7 | An error-passive sender that reads a start bit in the last of its 8 suspend bits sends its id on top of it | Part B, 3.2.5: it becomes receiver |
+
+**What this does not show.** The rounds with wrong bits come from `errors.py`, and `noderef.py` says what is wanted there. The other core confirms it. The changes 2 to 7 were made by the same session that wrote our node, each from the text. The state error passive of the other core is not compared, because it changes only at the end of an error frame. After its bus-off a round is not compared any more, because an SJA1000 then needs its software. The rounds with clocks that are off compare the frames, not each bit.
+
+## Clock speed
+
+`make timing` places and routes the node for an iCE40 UP5K with yosys 0.72 and nextpnr 0.11.1, both pinned. `fpga/pnr_top.v` puts registers around it, because the node has more pins than the package.
+
+| | Node and registers around it | Slowest of 10 seeds | Median | Fastest |
+|---|---|---|---|---|
+| Bit timing can be changed | 977 LUT4, 1,276 of 5,280 logic cells | 19.0 MHz | 19.7 MHz | 20.5 MHz |
+| Bit timing fixed to 500 kbit/s from 12 MHz | 911 LUT4, 1,197 of 5,280 logic cells | 22.7 MHz | 23.1 MHz | 23.7 MHz |
+
+The node alone is 846 LUT4 and 341 flip-flops with this yosys. The slowest path goes from the bit timing to an error counter or the receive data.
+
+The board that the RISC-V SoC is made for runs at 12 MHz. **This is the estimate of nextpnr's timing model for this chip, not a measurement on one.** The node was placed alone. Together with the SoC, which itself makes about 13 MHz, it will be different. The ways from the rx pin and to the tx pin are not in these numbers.
 
 **Why an outside reference.** 36 of the 51 caught bugs pass when the node only talks to a copy of itself. A wrong CRC polynomial is one of them: both sides are wrong in the same way and agree.
 
@@ -69,6 +113,8 @@ Error handling brought two more. A recessive stuff bit right after the RTR bit o
 | `tb/tb_fce.v`, `tools/fce.py`, `tools/faultref.py` | the error counters alone, against the 12 fault confinement rules written as a table in Python |
 | `tools/compare.py` | makes the vectors and compares |
 | `tools/mutants.py` | plants 52 bugs, one at a time |
+| `tb/tb_interop.v`, `tools/interop.py` | our node and the OpenCores core on one bus |
+| `fpga/pnr_top.v`, `tools/pnr.py` | place and route for the iCE40 UP5K |
 | `tb/tb_err.v`, `tools/errors.py`, `tools/noderef.py` | three nodes with wrong bits, compared bit by bit with a node written in Python from the Bosch text |
 
 **Synchronization.** A CAN frame carries no clock. The receiver counts clocks inside each bit and reads the line once per bit, in these tests at three quarters. A sender's clock is always a little different, so the counter is corrected at each falling edge, because a bit starts there:
@@ -194,6 +240,8 @@ make bus        # three nodes, own clocks and delays, arbitration
 make errors     # error frames, retry, error passive, bus-off and recovery
 make errors-dense    # many wrong bits in several nodes
 make errors-mutants  # 42 planted bugs
+make interop    # our node and the OpenCores core on one bus
+make timing     # place and route, needs: pip install -r fpga/requirements.txt
 make demo       # two nodes start together and one goes quiet
 make tolerance  # how far may the bit rates differ?
 make mutants    # 52 planted bugs
@@ -204,7 +252,8 @@ make formal     # four proofs and their planted bugs; needs z3
 
 ## Not done
 
-- **No comparison with a controller by somebody else.** That is the next step. `noderef.py` was written in the same session as the Verilog, so both can share a wrong idea.
+- **No real hardware.** The OpenCores core is also only simulated here. No FPGA, no transceiver, no STM32.
+- The OpenCores core was not tested in its basic mode, with filters, with three samples per bit, or as the only one with a clock that is off.
 - A request cannot be taken back, and there is no one-shot mode. The node tries until the frame is out.
 - Two different frames with the same id at the same time are not tested. CAN forbids them.
 - mkm-can's simulator has no pause between frames. The test expects 3 recessive bits there, or 2 as seen by a slower node that reads a faster node's start bit in its third pause bit (43 times).
@@ -213,4 +262,4 @@ make formal     # four proofs and their planted bugs; needs z3
 - No registers, receive buffer, filters or interrupts, and no connection to the RISC-V core. A received frame stays on the outputs until the next start bit.
 - The delay in the tests is one number for each node and direction. No model of a real cable, of transceivers or of metastability.
 - No CAN FD.
-- The Verilog, `noderef.py` and mkm-can are separate code, but they have the same author and the same kind of AI assistant. A shared wrong idea about CAN would not show. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller.
+- The Verilog, `noderef.py` and mkm-can are separate code, but they have the same author and the same kind of AI assistant. `make interop` is the check against a wrong idea that they share. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller chip.
