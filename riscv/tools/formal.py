@@ -9,7 +9,8 @@ later clocks: it is a bounded search, not a proof.
 usage: formal.py design    every check on the real core, which must pass. The memories
                            refuse requests and answer late as the solver likes
        formal.py ram       the same with block RAM timing only, for more clocks
-       formal.py traps     the rules for traps and CSRs in formal/traps.sv, with both timings
+       formal.py traps     the rules for traps and CSRs in formal/traps.sv, with waits
+       formal.py traps-ram the same with block RAM timing
        formal.py bugs      planted bugs: at which clock does the named check
                            find the first counterexample?
        formal.py trap-bugs the same for the trap and CSR rules
@@ -258,7 +259,7 @@ def bugs(planted):
 
 if __name__ == "__main__":
     jobs = {"design": lambda: design("design"), "ram": lambda: design("ram"), "bugs": lambda: bugs(BUGS),
-            "traps": lambda: all([design("design", True), design("ram", True)]), "trap-bugs": lambda: bugs(TRAP_BUGS)}
+            "traps": lambda: design("design", True), "traps-ram": lambda: design("ram", True), "trap-bugs": lambda: bugs(TRAP_BUGS)}
     if len(sys.argv) != 2 or sys.argv[1] not in jobs:
         sys.exit(__doc__)
     fetch()

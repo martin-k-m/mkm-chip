@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [formal, formal-ram, formal-bugs, formal-traps, formal-trap-bugs]
+        target: [formal, formal-ram, formal-bugs, formal-traps, formal-traps-ram, formal-trap-bugs]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:

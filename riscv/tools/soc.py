@@ -158,14 +158,14 @@ def sources(name, top):
     for net, info in nets.items():
         if "_SB_" not in net and "$" not in net:
             for b in info["bits"]:
-                if isinstance(b, int) and b not in driver and (b not in names or (len(net), net) < (len(names[b]), names[b])):
+                if isinstance(b, int) and b not in driver and (b not in names or (net.count("."), len(net)) < (names[b].count("."), len(names[b]))):
                     names[b] = net
     known = {}
 
     def needs(bit):
         if bit not in known:
             known[bit] = frozenset().union(*map(needs, driver[bit])) if bit in driver else \
-                frozenset({re.sub(r"(\.\d+)+(_R?DATA.*)?$", "", names[bit])} if bit in names else ())
+                frozenset({re.sub(r"\[\d+\]$|(\.\d+)+(_\w+)?$", "", names[bit])} if bit in names else ())
         return known[bit]
 
     def find(net):

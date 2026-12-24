@@ -29,6 +29,7 @@ jobs:
       - run: make traps
       - run: make random N=1000
       - run: make programs
+      - run: python3 tools/programs.py 2                 # CPI of the LOAD_USE = 2 variant
       - run: python3 tools/programs.py 1 0               # CPI without forwarding
       - run: make synth
       # The committed figures must be what the simulation draws today.

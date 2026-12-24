@@ -6,7 +6,12 @@
 //
 // Where the specification leaves a choice, this is the choice of the core, and of
 // Spike: mtval is the instruction word, the bad address, the pc of an EBREAK, or 0
-// for an ECALL. After reset every CSR is 0, except MPP, which always reads 3.
+// for an ECALL.
+//
+// TRAP_WHEN compares the decision to trap in the checked clock. The other rules take
+// the core's own decision for the clocks before, which TRAP_WHEN checked there. That
+// spares the solver a second adder and comparison for every clock of the history.
+// So the rules belong together: one of them alone says less. After reset every CSR is 0, except MPP, which always reads 3.
 module rvfi_traps_check (
     input clock, reset, check,
     `RVFI_INPUTS
@@ -127,20 +132,16 @@ module rvfi_traps_check (
         endcase
     end
 
-    reg        traps;
-    reg [31:0] cause, value;
-    always @* begin
-        traps = 1'b1;
-        cause = 32'd0;
-        value = 32'd0;
-        if (!exists)                    begin cause = 32'd2;  value = insn;    end
-        else if (jumps && target[1])    begin cause = 32'd0;  value = target;  end
-        else if (insn == 32'h00100073)  begin cause = 32'd3;  value = pc;      end
-        else if (is_load && bad_address)  begin cause = 32'd4;  value = address; end
-        else if (is_store && bad_address) begin cause = 32'd6;  value = address; end
-        else if (insn == 32'h00000073)  begin cause = 32'd11; value = 32'd0;   end
-        else traps = 1'b0;
-    end
+    wire is_ecall  = insn == 32'h00000073;
+    wire is_ebreak = insn == 32'h00100073;
+    wire must_trap = !exists || (jumps && target[1]) || bad_address || is_ecall || is_ebreak;
+
+    // Each kind of instruction has one reason to trap, if it exists.
+    wire        traps = rvfi_trap;
+    wire [31:0] cause = !exists ? 32'd2 : is_ebreak ? 32'd3 : is_ecall ? 32'd11
+                      : is_load ? 32'd4 : is_store ? 32'd6 : 32'd0;
+    wire [31:0] value = !exists ? insn : is_ebreak ? pc : is_ecall ? 32'd0
+                      : (is_load || is_store) ? address : target;
 
     always @(posedge clock)
         if (reset) begin
@@ -173,7 +174,7 @@ module rvfi_traps_check (
     always @* if (!reset && check) begin
         assume (rvfi_valid);
 `ifdef TRAP_WHEN      // it traps exactly when it should
-        assert (rvfi_trap == traps);
+        assert (rvfi_trap == must_trap);
 `endif
 `ifdef TRAP_NEXT      // a trap goes to mtvec, MRET to mepc, other SYSTEM and FENCE to pc + 4
         if (traps)                assert (rvfi_pc_wdata == mtvec);
@@ -185,10 +186,9 @@ module rvfi_traps_check (
         if (traps || quiet || is_csr) assert (rvfi_mem_wmask == 4'd0 && rvfi_mem_rmask == 4'd0);
 `endif
 `ifdef CSR_READ       // an instruction that reads one of these CSRs gets the right value
-        if (!traps && is_csr && (`CSR_READ)) begin
-            assert (rvfi_rd_addr == insn[11:7]);
-            assert (rvfi_rd_wdata == (insn[11:7] == 5'd0 ? 32'd0 : csr_old));
-        end
+        assume (!traps && is_csr && (`CSR_READ));
+        assert (rvfi_rd_addr == insn[11:7]);
+        assert (rvfi_rd_wdata == (insn[11:7] == 5'd0 ? 32'd0 : csr_old));
 `endif
     end
 endmodule
