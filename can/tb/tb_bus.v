@@ -61,7 +61,7 @@ module tb_bus;
         always @(tx[g])          out[g] <= #(dout[g] / 1000.0) tx[g];
         always @(bus or flip[g] or spiking[g]) rx[g] <= #(din[g] / 1000.0) bus ^ flip[g] ^ spiking[g];
 
-        can_node dut (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode),
+        can_node dut (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode), .recover(1'b0), .tec(), .rec(), .passive(), .bus_off(),
             .clk(clk[g]), .rst(rst[g]), .rx(rx[g]), .tx(tx[g]),
             .tx_valid(req), .tx_ready(ready), .tx_id(id[g]), .tx_ext(ext[g]), .tx_rtr(rtr[g]),
             .tx_dlc(dlc[g]), .tx_data(data[g]), .tx_done(done), .tx_acked(acked), .tx_lost(lost), .tx_err(failed), .rx_valid(valid),

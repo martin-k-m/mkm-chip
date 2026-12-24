@@ -278,22 +278,23 @@ class Node:
                 raise Error("form")
 
 
-def play(nodes, bits, wrong=lambda k, nodes, wire: (0, 0, 0), dumb=lambda k: (0, 0, 0)):
+def play(nodes, bits, wrong=lambda k, nodes, wire: (0, 0, 0), dumb=lambda k, nodes: (0, 0, 0)):
     """Run the nodes on one wire. A node that is off the bus is None.
 
     wrong() says for each bit which nodes read it wrong, dumb() whose transmitter is broken: that node
-    cannot pull the bus low. Returns the log lines and the flips of each node, and the wire.
+    cannot pull the bus low. Returns the log lines, the flips and the broken bits of each node, and the wire.
     """
-    lines, flips, wire = [[] for _ in nodes], [[] for _ in nodes], []
+    lines, flips, broken, wire = [[] for _ in nodes], [[] for _ in nodes], [[] for _ in nodes], []
     k = 0
     while k < bits(k, nodes):
-        silent = dumb(k)
+        silent = dumb(k, nodes)
         level = min([1] + [node.out for node, quiet in zip(nodes, silent) if node and not quiet])
         flip = wrong(k, nodes, level)
         wire.append(level)
         for n, node in enumerate(nodes):
             flips[n].append(flip[n] if node else 0)
+            broken[n].append(silent[n])
             if node:
                 lines[n].append(node.step(level ^ flip[n]))
         k += 1
-    return lines, flips, wire
+    return lines, flips, broken, wire

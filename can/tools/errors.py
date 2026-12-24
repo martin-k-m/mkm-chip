@@ -32,10 +32,10 @@ MOST = 8000                                      # bits in one round
 class Round:
     """The settings of one round, and what the reference says about it."""
 
-    def __init__(self, label, frames, wrong=lambda k, nodes, wire: (0, 0, 0), dumb=lambda k: (0, 0, 0), counters=((0, 0),) * 3,
+    def __init__(self, label, frames, wrong=lambda k, nodes, wire: (0, 0, 0), dumb=lambda k, nodes: (0, 0, 0), counters=((0, 0),) * 3,
                  recover=0, on=(1, 1, 1), bits=None, delays=None, periods=(CLOCK_PS,) * 3, exact=True):
         self.label, self.frames, self.on, self.exact = label, frames, on, exact
-        self.nodes = [Node(frames[n], *counters[n], recover, confine=False) if on[n] else None for n in range(NODES)]
+        self.nodes = [Node(frames[n], *counters[n], recover) if on[n] else None for n in range(NODES)]
         quiet = 0
 
         def length(k, nodes):
@@ -54,8 +54,7 @@ class Round:
             return wrong(k, nodes, wire)
 
         self.starts = [set() for _ in range(NODES)]
-        self.lines, self.flips, self.wire = play(self.nodes, length, aimed, dumb)
-        self.dumb = [[dumb(k)[n] for k in range(len(self.wire))] for n in range(NODES)]
+        self.lines, self.flips, self.dumb, self.wire = play(self.nodes, length, aimed, dumb)
         text = [str(len(self.wire))]
         for n in range(NODES):
             ident, ext, rtr, dlc, data = frames[n] or IDLE_FRAME
@@ -254,7 +253,7 @@ def many_wrong_bits(rng, count, **more):
 
 # Places in the frame, as noderef.py names them. Each is aimed at on purpose, for the sender and for a receiver.
 PLACES = (["crc delimiter", "ack", "ack delimiter", "after the flag"] + [f"end of frame {i}" for i in range(1, 8)]
-          + [f"delimiter {i}" for i in range(2, 9)] + ["idle", "error flag", "overload flag"] + [f"pause {i}" for i in (1, 2, 3)])
+          + [f"delimiter {i}" for i in range(2, 9)] + ["idle", "error flag", "overload flag", "passive flag", "suspend"] + [f"pause {i}" for i in (1, 2, 3)])
 
 
 def aimed(rng, count, places, stats, **more):
@@ -292,6 +291,60 @@ def aimed(rng, count, places, stats, **more):
             yield one
 
 
+def some_counters(rng):
+    """Counters close to the places where something changes, or far from them."""
+    return tuple((rng.choice([0, 0, rng.randrange(256), rng.randint(118, 130), rng.randint(236, 255)]),
+                  rng.choice([0, 0, rng.randrange(136), rng.randint(118, 130)])) for _ in range(NODES))
+
+
+def counters_at_random(rng, count):
+    """Wrong bits at random, and every node starts with counters of its own. Half of the rounds come back from bus-off."""
+    for _ in range(count):
+        yield from many_wrong_bits(rng, 1, counters=some_counters(rng), recover=rng.randrange(2))
+
+
+def lone_node(rng, count):
+    """Nobody answers. The node tries for ever, and its transmit counter stops at 128 (rule 3, exception 1)."""
+    for k in range(count):
+        n = rng.randrange(NODES)
+        yield Round(f"lone node {k}", [random_frame(rng, 1) if m == n else None for m in range(NODES)],
+                    on=[int(m == n) for m in range(NODES)], bits=4000)
+
+
+def broken_transmitter(rng, count):
+    """A node cannot pull the bus low any more. It must get to bus-off, and the others go on.
+
+    Then its transmitter works again. In most rounds it comes back after 128 groups of 11 recessive bits and sends its
+    frame. In every third round it reads some dominant bits on the way.
+    """
+    for k in range(count):
+        n = rng.randrange(NODES)
+        frames = [random_frame(rng, 1) for _ in range(NODES)]
+        frames[n] = (0x7FF, 0, 0, 1, (k & 255,))        # the highest id, so the others send first
+        state = {"off": False}
+
+        def dumb(at, nodes, n=n, state=state):
+            state["off"] |= nodes[n].where == "off"
+            return tuple(int(m == n and at > 0 and not state["off"]) for m in range(NODES))
+
+        def wrong(at, nodes, wire, n=n, k=k, pick=random.Random(k)):
+            hit = k % 3 == 0 and nodes[n].where == "off" and pick.random() < 0.02
+            return tuple(int(m == n and hit) for m in range(NODES))
+        recover = int(k % 4 != 3)
+        one = Round(f"broken transmitter {k}", frames, wrong, dumb, recover=recover, delays=delays(rng), bits=4500)
+        one.victim, one.back = n, recover
+        yield one
+
+
+def stuck_bus(rng, count):
+    """The bus is dominant for some time, for all nodes (rule 6)."""
+    for k in range(count):
+        first, length = rng.randrange(1, 120), rng.choice([rng.randrange(6, 40), rng.randrange(40, 400)])
+        yield Round(f"stuck bus {k}, {length} bits from bit {first}", requests(rng),
+                    lambda at, _, wire, first=first, length=length: (int(first <= at < first + length and wire),) * NODES,
+                    counters=some_counters(rng) if k % 2 else ((0, 0),) * 3, delays=delays(rng), recover=1)
+
+
 def own_clocks(rng, count):
     """One wrong bit in the first frame, and the clocks of the nodes up to 0.6 % off, the limit of this bit timing."""
     for k in range(count):
@@ -314,10 +367,45 @@ def rounds_for(name, part, small, stats):
         return list(many_wrong_bits(rng, 100 if small else 800)), []
     if name == "wrong bits at a chosen place":
         return list(aimed(rng, 3 if small else 12, PLACES, stats)), []
-    return list(own_clocks(rng, 40 if small else 400)), []
+    if name == "own clocks":
+        return list(own_clocks(rng, 40 if small else 400)), []
+    if name == "counters and wrong bits at random":
+        return list(counters_at_random(rng, 150 if small else 800)), []
+    if name == "chosen place, error-passive nodes":
+        passive = ((130, 0), (128, 128), (0, 128))
+        return list(aimed(rng, 3 if small else 12, PLACES, stats, counters=passive)), []
+    if name == "lone node":
+        rounds = list(lone_node(rng, 1 if small else 6))
+        problems = []
+        for one in rounds:                       # the numbers of rule 3, not taken from the reference
+            for lines in one.lines:
+                counts = [line[3] for line in lines]
+                steps = list(dict.fromkeys(counts))
+                if lines and steps != list(range(0, 129, 8)):
+                    problems.append(f"{one.label}: transmit counter {steps}")
+                stats["tries"] += sum(what == "stopped: ack" for node in one.nodes if node for _, what, _ in node.events)
+        return rounds, problems
+    if name == "broken transmitter":
+        rounds, problems = list(broken_transmitter(rng, 4 if small else 12)), []
+        for one in rounds:
+            off = [k for k, line in enumerate(one.lines[one.victim]) if line[6]]
+            read = "".join(str(one.lines[one.victim][k][0]) for k in off)
+            if not off or (one.back and (off[-1] == len(one.wire) - 1 or one.nodes[one.victim].frame)):
+                problems.append(f"{one.label}: not off, or not back")
+            elif one.back:                       # rule 12, counted here a second time, after the bit with the wish
+                groups = sum(len(part) // 11 for part in read[1:].split("0"))
+                if groups != 128 or not read.endswith("1" * 11):
+                    problems.append(f"{one.label}: back after {groups} groups")
+                stats["came back after 128 groups"] += 1
+            else:
+                stats["not asked to come back, and stayed off"] += off[-1] == len(one.wire) - 1
+        return rounds, problems
+    return list(stuck_bus(rng, 40 if small else 300)), []
 
 
-CHECKS = (("one wrong bit", 5), ("wrong bits at random", 5), ("wrong bits at a chosen place", 2), ("own clocks", 2))
+CHECKS = (("one wrong bit", 5), ("wrong bits at random", 5), ("wrong bits at a chosen place", 2), ("own clocks", 2),
+          ("counters and wrong bits at random", 6), ("chosen place, error-passive nodes", 2), ("lone node", 1),
+          ("broken transmitter", 2), ("stuck bus", 2))
 
 
 def one_job(job):
@@ -328,6 +416,12 @@ def one_job(job):
     stats["rounds"] = len(rounds)
     stats["bits compared, all nodes together"] = sum(len(lines) for one in rounds if one.exact for lines in one.lines)
     for one in rounds:
+        for lines in one.lines:
+            for before, line in zip(lines, lines[1:]):
+                stats["became error passive"] += line[5] > before[5]
+                stats["became error active again"] += line[5] < before[5] and not before[6]
+                stats["became bus-off"] += line[6] > before[6]
+                stats["came back from bus-off"] += line[6] < before[6]
         for node in one.nodes:
             for _, what, _ in node.events if node else ():
                 stats[f"event {what}"] += 1
@@ -351,8 +445,8 @@ MUTANTS = [
     ("flag: 7 bits long", BSP, "quiet ? 6'd7 : 6'd5", "quiet ? 6'd7 : 6'd6"),
     ("flag: never sent", BSP, " | send_flag);", ");"),
     ("flag: a bit error inside it is ignored", BSP, "wire sent_0_read_1 = ~tx & bit_val;", "wire sent_0_read_1 = ~tx & bit_val & (state != S_FLAG);"),
-    ("delimiter: does not wait for the end of the other flags", BSP, "S_AFTER: if (bit_val) begin", "S_AFTER: begin"),
-    ("delimiter: 7 bits", BSP, "count <= 6'd6;\n                    end\n                    S_DELIM", "count <= 6'd5;\n                    end\n                    S_DELIM"),
+    ("delimiter: does not wait for the end of the other flags", BSP, "if (bit_val) begin\n                            state <= S_DELIM;", "if (1'b1) begin\n                            state <= S_DELIM;"),
+    ("delimiter: 7 bits", BSP, "state <= S_DELIM;\n                            count <= 6'd6;", "state <= S_DELIM;\n                            count <= 6'd5;"),
     ("delimiter: a dominant bit is ignored", BSP, "~(quiet & (state == S_DELIM))", "(state != S_DELIM)"),
     ("overload: no answer to a dominant bit in the pause", BSP, "S_INTER: overload = ~bit_val & ~field_end;", "S_INTER: ;"),
     ("overload: no answer to a dominant last bit", BSP, "overload = ~bit_val & field_end;", "overload = 1'b0;"),
@@ -365,6 +459,31 @@ MUTANTS = [
     ("role: forgotten at an error", BSP, "(is_tx | own_start) & ~quiet;", "1'b0;"),
     ("last bit: the sender does not check it", BSP, "wire sent_1_read_0 = is_tx & in_frame", "wire sent_1_read_0 = is_tx & in_frame & ~((state == S_EOF) & field_end)"),
     ("start bit: a wrong one is ignored", BSP, "wire sent_0_read_1 = ~tx & bit_val;", "wire sent_0_read_1 = ~tx & bit_val & (state != S_IDLE);"),
+    ("rule 1: the ACK of a receiver, read as recessive, is no error", BSP, "wire sent_0_read_1 = ~tx & bit_val;", "wire sent_0_read_1 = ~tx & bit_val & (state != S_ACK);"),
+    ("rule 2: also after an overload flag", BSP, "fresh <= wrong;", "fresh <= 1'b1;"),
+    ("rule 2: every dominant bit after the flag", BSP, "                        fresh <= 1'b0;\n", ""),
+    ("rule 3: a missing ACK is any error", BSP, "fc_no_ack      = (state == S_ACK) & is_tx;", "fc_no_ack      = 1'b0;"),
+    ("rule 3: a stuff error in the id is any error", BSP, "fc_arb_stuff   = is_stuff & sent_1_read_0 & arbitration;", "fc_arb_stuff   = 1'b0;"),
+    ("rule 3: exception 2 also for a stuff bit after RTR", BSP, "((state == S_IDE) & ~is_stuff)", "(state == S_IDE)"),
+    ("rules 4 and 5: an error in the flag is any error", BSP, "fc_in_flag     = (state == S_FLAG);", "fc_in_flag     = 1'b0;"),
+    ("rule 6: 7 dominant bits after an active flag", BSP, "// 6 dominant bits\n                        state <= S_AFTER;\n                        count <= 6'd7;", "\n                        state <= S_AFTER;\n                        count <= 6'd6;"),
+    ("rule 6: 7 dominant bits after a passive flag", BSP, "// 6 equal bits\n                        state <= S_AFTER;\n                        count <= 6'd7;", "\n                        state <= S_AFTER;\n                        count <= 6'd6;"),
+    ("rule 6: only once", BSP, "count <= 6'd7;           // 8 dominant", "count <= 6'd63;          // 8 dominant"),
+    ("rule 7: a sent frame counts at the ACK", BSP, "(is_tx & (state == S_EOF) & field_end)", "(is_tx & (state == S_ACK))"),
+    ("rule 8: a received frame counts at its end", BSP, "(~is_tx & (state == S_ACK) & crc_ok)", "(~is_tx & (state == S_EOF) & (count == 6'd1))"),
+    ("rule 9: a passive node sends an active flag", BSP, "(wrong & passive) ? S_PASSIVE_FLAG : S_FLAG", "S_FLAG"),
+    ("passive flag: over after 6 bits, equal or not", BSP, "if ((bit_val == last) & (run == 3'd5)) begin", "if (field_end) begin"),
+    ("passive flag: only recessive bits count", BSP, "if ((bit_val == last) & (run == 3'd5)) begin", "if (bit_val & last & (run == 3'd5)) begin"),
+    ("passive node: overload flag is passive too", BSP, "(wrong & passive)", "passive"),
+    ("passive node: gives no ACK", BSP, "& crc_ok & ~is_tx;", "& crc_ok & ~is_tx & ~passive;"),
+    ("suspend: missing", BSP, "(is_tx & passive) ? S_SUSPEND : S_IDLE", "S_IDLE"),
+    ("suspend: also for a receiver", BSP, "(is_tx & passive) ? S_SUSPEND : S_IDLE", "passive ? S_SUSPEND : S_IDLE"),
+    ("suspend: 7 bits", BSP, "is_tx <= is_tx & passive;\n                            count <= 6'd7;", "is_tx <= is_tx & passive;\n                            count <= 6'd6;"),
+    ("suspend: joins a frame of another node", BSP, "pending & ~(is_tx & passive);", "pending;"),
+    ("suspend: does not hear another node", BSP, "S_SUSPEND: begin                 // 8 bits\n                        if (!bit_val) begin", "S_SUSPEND: begin\n                        if (1'b0) begin"),
+    ("bus-off: the flag goes on", BSP, "tx       <= bus_off | ~(", "tx       <= ~(1'b0 | "),
+    ("bus-off: goes on as a receiver", BSP, "            if (bus_off) begin\n                state <= S_OFF;", "            if (1'b0) begin\n                state <= S_OFF;"),
+    ("bus-off: the frame is lost", NODE, "(tx_err & cfg_quiet)", "(tx_err & cfg_quiet) | bus_off"),
 ]
 
 
@@ -383,16 +502,26 @@ def plant(number):
     return compile_tb(copy, f"err_mutant{number}_tb")
 
 
+ROUNDS = {}                                      # the rounds for the planted bugs, made once for all of them
+
+
+def try_mutant(number):
+    exe = plant(number)
+    return [(name, len(differences(exe, rounds, name.split()[0]))) for name, rounds in ROUNDS.items()] if exe else None
+
+
 def mutants():
+    for name, _ in CHECKS:
+        rounds, problems = rounds_for(name, 0, True, collections.Counter())
+        if problems or differences(compile_tb(), rounds, "clean"):
+            sys.exit(f"errors mutants: the design itself fails: {name}")
+        ROUNDS[name] = rounds
     missed = []
     with multiprocessing.Pool() as pool:
-        if any(problems for _, problems in run_all(compile_tb(), True, pool).values()):
-            sys.exit("errors mutants: the design itself fails")
-        for number, (name, *_) in enumerate(MUTANTS):
-            exe = plant(number)
-            if not exe:
+        for (name, *_), counts in zip(MUTANTS, pool.imap(try_mutant, range(len(MUTANTS)))):
+            if counts is None:
                 sys.exit(f"{name}: the text is not there exactly once")
-            seen = [f"{check} {len(problems)}" for check, (_, problems) in run_all(exe, True, pool).items() if problems]
+            seen = [f"{check} {count}" for check, count in counts if count]
             print(f"{name:64} {', '.join(seen) or 'MISSED'}", flush=True)
             if not seen:
                 missed.append(name)
@@ -412,7 +541,9 @@ def main():
             for text in problems[:6]:
                 print("  DIFFERENT", text[:400])
             bad += problems
-            empty = [key for key in PLACES if name == "wrong bits at a chosen place" and not stats[f"place {key}"]]
+            reach = {"wrong bits at a chosen place": [key for key in PLACES if key not in ("passive flag", "suspend")],
+                     "chosen place, error-passive nodes": ["passive flag", "suspend"]}.get(name, [])
+            empty = [key for key in reach if not stats[f"place {key}"]]
             if empty:
                 bad.append(f"never reached: {empty}")
                 print("  NEVER REACHED", empty)

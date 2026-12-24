@@ -43,6 +43,9 @@ module tb_err;
         wire [3:0]  rdlc;
         wire [63:0] rdata;
         wire [2:0]  code;
+        wire [8:0]  tec;
+        wire [7:0]  rec;
+        wire        passive, bus_off;
         reg         req = 0, flip = 0, block = 0, counting = 0, over = 0;
         integer     at = 0;                          // the number of the bit that is read next
 
@@ -57,20 +60,8 @@ module tb_err;
             .tx_valid(req), .tx_ready(ready), .tx_id(id[g]), .tx_ext(ext[g]), .tx_rtr(rtr[g]),
             .tx_dlc(dlc[g]), .tx_data(data[g]), .tx_done(done), .tx_acked(acked), .tx_lost(lost), .tx_err(failed),
             .rx_valid(valid), .rx_id(rid), .rx_ext(rext), .rx_rtr(rrtr), .rx_dlc(rdlc), .rx_data(rdata),
-            .rx_err(err), .rx_err_code(code)
-`ifdef CONFINE
-            , .recover(recover[g]), .tec(), .rec(), .passive(), .bus_off()
-`endif
-            );
-`ifdef CONFINE
-        wire [8:0] tec = dut.tec;
-        wire [7:0] rec = dut.rec;
-        wire       passive = dut.passive, bus_off = dut.bus_off;
-`else
-        wire [8:0] tec = 0;
-        wire [7:0] rec = 0;
-        wire       passive = 0, bus_off = 0;
-`endif
+            .rx_err(err), .rx_err_code(code),
+            .recover(recover[g]), .tec(tec), .rec(rec), .passive(passive), .bus_off(bus_off));
 
         always @(posedge clk[g]) if (!rst[g] && go) begin
             // before the sample is counted: what the last bit led to
@@ -97,10 +88,8 @@ module tb_err;
             at = 0; counting = 0; over = 0; flip = 0; block = 0;
             if (on[g]) begin
                 @(negedge clk[g]);
-`ifdef CONFINE
                 dut.u_fce.tec = tec0[g];
                 dut.u_fce.rec = rec0[g];
-`endif
                 rst[g] = 0;
                 if (want[g]) begin
                     req = 1;

@@ -12,6 +12,7 @@
 // A length code of 9 to 15 is sent as it is, with 8 data bytes, as CAN 2.0 allows.
 //
 // cfg_quiet is a test mode: no error flags, no need for an ACK, and the frame is dropped at tx_err.
+// `recover` asks a node that is bus-off to come back, see can_fce. Held high, it always comes back by itself.
 // The other cfg_* inputs set the bit timing, see can_btl. Hold them while the node is out of reset.
 module can_node (
     input  wire        clk,
@@ -43,9 +44,17 @@ module can_node (
     output wire [3:0]  rx_dlc,
     output wire [63:0] rx_data,
     output wire        rx_err,
-    output wire [2:0]  rx_err_code  // valid with rx_err and with tx_err
+    output wire [2:0]  rx_err_code, // valid with rx_err and with tx_err
+
+    input  wire        recover,
+    output wire [8:0]  tec,         // transmit error counter
+    output wire [7:0]  rec,         // receive error counter
+    output wire        passive,     // error passive, also high in bus-off
+    output wire        bus_off
 );
     wire bit_start, sample, bit_val, hard_en, is_tx, ser_load, ser_next, ser_bit;
+
+    wire fc_tx, fc_err, fc_in_flag, fc_no_ack, fc_arb_stuff, fc_dom_passive, fc_dom_first, fc_dom_eight, fc_ok;
 
     reg        pending;
     reg [28:0] id;
@@ -76,10 +85,18 @@ module can_node (
         .dlc(dlc), .data(data), .bit_out(ser_bit));
 
     can_bsp u_bsp (
-        .clk(clk), .rst(rst), .quiet(cfg_quiet), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
+        .clk(clk), .rst(rst), .quiet(cfg_quiet), .passive(1'b0), .bus_off(1'b0), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
         .pending(pending), .ser_bit(ser_bit), .ser_load(ser_load), .ser_next(ser_next), .tx(tx),
         .is_tx(is_tx), .tx_done(tx_done), .tx_acked(tx_acked), .tx_lost(tx_lost),
         .tx_err(tx_err), .hard_en(hard_en),
         .rx_valid(rx_valid), .rx_id(rx_id), .rx_ext(rx_ext), .rx_rtr(rx_rtr), .rx_dlc(rx_dlc),
-        .rx_data(rx_data), .rx_err(rx_err), .rx_err_code(rx_err_code));
+        .rx_data(rx_data), .rx_err(rx_err), .rx_err_code(rx_err_code),
+        .fc_tx(fc_tx), .fc_err(fc_err), .fc_in_flag(fc_in_flag), .fc_no_ack(fc_no_ack), .fc_arb_stuff(fc_arb_stuff),
+        .fc_dom_passive(fc_dom_passive), .fc_dom_first(fc_dom_first), .fc_dom_eight(fc_dom_eight), .fc_ok(fc_ok));
+
+    can_fce u_fce (
+        .clk(clk), .rst(rst), .sample(sample), .bit_val(bit_val), .is_tx(fc_tx), .err(fc_err),
+        .in_flag(fc_in_flag), .no_ack(fc_no_ack), .arb_stuff(fc_arb_stuff), .dom_passive(fc_dom_passive),
+        .dom_first(fc_dom_first), .dom_eight(fc_dom_eight), .ok(fc_ok), .recover(recover),
+        .tec(tec), .rec(rec), .passive(passive), .bus_off(bus_off));
 endmodule

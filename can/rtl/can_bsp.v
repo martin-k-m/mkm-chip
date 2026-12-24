@@ -52,11 +52,19 @@
 // `quiet` is a test mode. The node then sends no flags, does not ask for an ACK (tx_acked tells) and
 // drops its frame after an error. The tests that play fixed bit strings use it.
 //
-// Not here yet: error counters. Every error flag is an active one.
+// Fault confinement. can_fce counts the errors. This module tells it what happened (the fc_* pins, each
+// high for the one clock of `sample`) and gets back the state of the node:
+//   passive  an error flag is 6 recessive bits, so it disturbs nobody. It is over after 6 equal bits
+//            on the bus, whatever they are. A passive node that has just sent also waits for 8 more
+//            bits after the pause (suspend transmission). If another node starts a frame before that,
+//            it receives. It still gives an ACK, and an overload flag is still dominant.
+//   bus_off  the node sends nothing at all. Its frame stays in the buffer until it is back.
 module can_bsp (
     input  wire        clk,
     input  wire        rst,
     input  wire        quiet,
+    input  wire        passive,
+    input  wire        bus_off,
     input  wire        bit_start,
     input  wire        sample,
     input  wire        bit_val,
@@ -78,19 +86,30 @@ module can_bsp (
     output reg  [3:0]  rx_dlc,
     output reg  [63:0] rx_data,     // byte 0 (first) in bits 7 to 0, unused bytes are 0
     output reg         rx_err,
-    output reg  [2:0]  rx_err_code
+    output reg  [2:0]  rx_err_code,
+    output wire        fc_tx,       // for can_fce: the role, and the events of its header
+    output wire        fc_err,
+    output wire        fc_in_flag,
+    output wire        fc_no_ack,
+    output wire        fc_arb_stuff,
+    output wire        fc_dom_passive,
+    output wire        fc_dom_first,
+    output wire        fc_dom_eight,
+    output wire        fc_ok
 );
     localparam [2:0] E_BIT = 3'd0, E_STUFF = 3'd1, E_FORM = 3'd2, E_CRC = 3'd3, E_ACK = 3'd4;
     localparam [4:0] S_WAIT = 5'd0, S_IDLE = 5'd1, S_ID_A = 5'd2, S_RTR_SRR = 5'd3, S_IDE = 5'd4,
                      S_ID_B = 5'd5, S_RTR = 5'd6, S_R1 = 5'd7, S_R0 = 5'd8, S_DLC = 5'd9,
                      S_DATA = 5'd10, S_CRC = 5'd11, S_CRC_DELIM = 5'd12, S_ACK = 5'd13,
                      S_ACK_DELIM = 5'd14, S_EOF = 5'd15, S_INTER = 5'd16, S_DELIM = 5'd17,
-                     S_FLAG = 5'd18, S_AFTER = 5'd19;
+                     S_FLAG = 5'd18, S_AFTER = 5'd19, S_PASSIVE_FLAG = 5'd20, S_SUSPEND = 5'd21,
+                     S_OFF = 5'd22;
 
     reg [4:0] state;
     reg [5:0] count;    // S_DATA: bits received. Other fields: bits left, minus 1
     reg       last;
     reg [2:0] run;
+    reg       fresh;    // an error flag of this node is out, and the bit after it was not read yet
     reg       finished; // the last end-of-frame bit was read, and it was good
 
     wire [14:0] crc;
@@ -122,7 +141,9 @@ module can_bsp (
 
     assign ser_load = sample & start_read & pending;
     assign ser_next = sample & is_tx;
-    assign hard_en  = (state == S_IDLE) | ((state == S_INTER) & field_end);
+    // A passive node that was the transmitter may not send again so soon, so it does not join
+    wire joins      = pending & ~(is_tx & passive);
+    assign hard_en  = (state == S_IDLE) | (state == S_SUSPEND) | ((state == S_INTER) & field_end);
 
     // What is wrong with the bit that is read now?
     reg       wrong;
@@ -162,6 +183,19 @@ module can_bsp (
         end
     end
 
+    // What can_fce must know. `is_tx` is still low while the own start bit is read
+    wire tell             = sample & ~quiet;
+    assign fc_tx          = is_tx | own_start;
+    assign fc_err         = tell & wrong;
+    assign fc_in_flag     = (state == S_FLAG);
+    assign fc_no_ack      = (state == S_ACK) & is_tx;
+    assign fc_arb_stuff   = is_stuff & sent_1_read_0 & arbitration;
+    assign fc_dom_passive = tell & (state == S_PASSIVE_FLAG) & ~bit_val;
+    assign fc_dom_first   = tell & (state == S_AFTER) & ~bit_val & fresh;
+    assign fc_dom_eight   = tell & (state == S_AFTER) & ~bit_val & field_end;
+    assign fc_ok          = tell & ~wrong & ((is_tx & (state == S_EOF) & field_end) |
+                                             (~is_tx & (state == S_ACK) & crc_ok));
+
     // The start bit is dominant and a 0 leaves a cleared CRC register at 0, so the
     // register can simply be held clear until the start bit is over.
     can_crc15 u_crc (.clk(clk), .clear(hard_en), .en(sample & stuffed & ~is_stuff),
@@ -175,15 +209,17 @@ module can_bsp (
             run     <= 3'd1;
             rx_id   <= 29'd0;
             rx_data <= 64'd0;
-            is_tx    <= pending;
+            is_tx    <= joins;
             tx_acked <= 1'b0;
         end
     endtask
 
     task send_a_flag;                                // for an error or an overload
         begin
-            state <= quiet ? S_DELIM : S_FLAG;
+            state <= quiet ? S_DELIM : (wrong & passive) ? S_PASSIVE_FLAG : S_FLAG;
             count <= quiet ? 6'd7 : 6'd5;
+            run   <= 3'd0;
+            fresh <= wrong;                          // rule 2 is about error flags only
         end
     endtask
 
@@ -202,6 +238,7 @@ module can_bsp (
             is_tx       <= 1'b0;
             tx_acked    <= 1'b0;
             finished    <= 1'b0;
+            fresh       <= 1'b0;
             rx_id       <= 29'd0;
             rx_ext      <= 1'b0;
             rx_rtr      <= 1'b0;
@@ -210,7 +247,7 @@ module can_bsp (
             rx_err_code <= 3'd0;
         end else begin
             if (bit_start) begin
-                tx       <= ~(send_bit | send_start | send_ack | send_flag);
+                tx       <= bus_off | ~(send_bit | send_start | send_ack | send_flag);
                 tx_done  <= finished;                // the last bit is over
                 finished <= 1'b0;
             end
@@ -231,7 +268,7 @@ module can_bsp (
                     is_tx   <= 1'b0;
                     tx_lost <= 1'b1;
                 end
-                if (stuffed) begin
+                if (stuffed | (state == S_PASSIVE_FLAG)) begin
                     last <= bit_val;
                     run  <= (bit_val == last) ? run + 3'd1 : 3'd1;
                 end
@@ -240,10 +277,22 @@ module can_bsp (
                         if (!bit_val)       count <= 6'd10;
                         else if (field_end) state <= S_IDLE;
                     end
-                    S_FLAG: if (field_end) state <= S_AFTER;    // 6 dominant bits
-                    S_AFTER: if (bit_val) begin      // others may still send their flags
-                        state <= S_DELIM;
-                        count <= 6'd6;
+                    S_FLAG: if (field_end) begin     // 6 dominant bits
+                        state <= S_AFTER;
+                        count <= 6'd7;
+                    end
+                    S_PASSIVE_FLAG: if ((bit_val == last) & (run == 3'd5)) begin    // 6 equal bits
+                        state <= S_AFTER;
+                        count <= 6'd7;
+                    end
+                    S_AFTER: begin                   // others may still send their flags
+                        fresh <= 1'b0;
+                        if (bit_val) begin
+                            state <= S_DELIM;
+                            count <= 6'd6;
+                        end else if (field_end) begin
+                            count <= 6'd7;           // 8 dominant bits, and the next 8
+                        end
                     end
                     S_DELIM: begin                   // 8 recessive bits, with the one in S_AFTER
                         if (!bit_val) begin          // only in quiet mode: start again
@@ -316,14 +365,30 @@ module can_bsp (
                     end
                     S_INTER: if (field_end) begin    // 3 bits. A dominant third bit is a start of frame
                         if (bit_val) begin
-                            state <= S_IDLE;
-                            is_tx <= 1'b0;
+                            state <= (is_tx & passive) ? S_SUSPEND : S_IDLE;
+                            is_tx <= is_tx & passive;
+                            count <= 6'd7;
                         end else begin
                             start_of_frame;
                         end
                     end
+                    S_SUSPEND: begin                 // 8 bits
+                        if (!bit_val) begin
+                            start_of_frame;
+                        end else if (field_end) begin
+                            state <= S_IDLE;
+                            is_tx <= 1'b0;
+                        end
+                    end
+                    S_OFF: ;
                     default: state <= S_WAIT;
                 endcase
+            end
+            if (bus_off) begin
+                state <= S_OFF;
+                is_tx <= 1'b0;
+            end else if (state == S_OFF) begin       // the bus was recessive for 11 bits just now
+                state <= S_IDLE;
             end
         end
     end

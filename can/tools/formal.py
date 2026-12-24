@@ -3,6 +3,8 @@
 
   can_txser       never six equal bits in the stuffed region, recessive after it
   can_btl         inside a frame the sample points stay CLKS_PER_BIT +- SJW apart
+  can_bsp         a bus-off node never pulls the bus low, an error-passive node answers an error with
+                  recessive bits only, and any other flag is 6 dominant bits, then a recessive one
   can_fce         the error counters change only by the CAN rules, bus-off ends only after 128 groups of
                   11 recessive bits, and a node that is alone on the bus never gets to bus-off
 
@@ -25,6 +27,7 @@ CHECKS = {
     "tx": ("can_txser", ["can_txser", "can_crc15"], "can_txser_props", [None], 20, 4),
     "timing": ("can_btl", ["can_btl"], "can_timing_props", [12, 16, 25], 60, 4),
     "fce": ("can_fce", ["can_fce"], "can_fce_props", [None], 50, 2),
+    "bsp": ("can_bsp", ["can_bsp", "crc_any"], "can_bsp_props", [None], 44, 3),
 }
 
 # (name, check, text that is there exactly once, replacement)
@@ -36,6 +39,9 @@ BUGS = [
     ("two synchronizations in one bit", "timing", "may   = last_sample & ~synced;", "may   = last_sample;"),
     ("a late edge moves the sample point by the whole error", "timing",
      "(q > jump) ? q - jump : 6'd0", "6'd0"),
+    ("protocol: bus-off does not stop the pin", "bsp", "tx       <= bus_off | ", "tx       <= "),
+    ("protocol: a passive node sends a dominant error flag", "bsp", "(wrong & passive) ? S_PASSIVE_FLAG : S_FLAG", "S_FLAG"),
+    ("protocol: an error flag of 7 bits", "bsp", "quiet ? 6'd7 : 6'd5", "quiet ? 6'd7 : 6'd6"),
     ("counters: no exception for a missing ACK", "fce", "~(no_ack & passive)", "1'b1"),
     ("counters: a sender's error can count for the receive counter", "fce", "rx_1 = ~is_tx & err", "rx_1 = err"),
     ("counters: the receive counter runs over", "fce", "(rx_1 | rx_8) & ~rec[7]", "(rx_1 | rx_8)"),
@@ -59,7 +65,7 @@ def build(name, check, value, helpers, edit=None, fast=False):
     os.makedirs(WORK, exist_ok=True)
     files = []
     for source in sources:
-        with open(os.path.join(ROOT, "rtl", source + ".v")) as f:
+        with open(os.path.join(ROOT, "formal" if source == "crc_any" else "rtl", source + ".v")) as f:
             text = f.read()
         if source == top:
             if edit:

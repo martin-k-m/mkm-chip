@@ -37,12 +37,12 @@ module tb_can;
     wire [2:0]  eca, ecb;
     wire        bus = txa & txb & line & ext_drive;
 
-    can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode),
+    can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode), .recover(1'b0), .tec(), .rec(), .passive(), .bus_off(),
             .clk(clka), .rst(rst), .rx(bus), .tx(txa),
         .tx_valid(va), .tx_ready(rda), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
         .tx_data(data), .tx_done(dna), .tx_acked(aka), .tx_lost(lsa), .tx_err(), .rx_valid(oka), .rx_id(ida), .rx_ext(exa),
         .rx_rtr(rra), .rx_dlc(dla), .rx_data(daa), .rx_err(era), .rx_err_code(eca));
-    can_node b (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode),
+    can_node b (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW), .cfg_quiet(quiet_mode), .recover(1'b0), .tec(), .rec(), .passive(), .bus_off(),
             .clk(clkb), .rst(rst_b), .rx(bus), .tx(txb),
         .tx_valid(vb), .tx_ready(rdb), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
         .tx_data(data), .tx_done(dnb), .tx_acked(akb), .tx_lost(), .tx_err(), .rx_valid(okb), .rx_id(idb), .rx_ext(exb),
