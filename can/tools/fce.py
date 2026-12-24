@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-from faultref import Counters, Event
+from faultref import GROUP, GROUPS, Counters, Event
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
@@ -92,10 +92,10 @@ def compile_tb(rtl_dir=ROOT, name="fce"):
     return exe
 
 
-def simulate(exe, lines):
+def simulate(exe, lines, *extra):
     with open(exe + ".in", "w") as f:
         f.write("\n".join(lines) + "\n")
-    subprocess.run(["vvp", "-n", exe, f"+IN={exe}.in", f"+OUT={exe}.out"], check=True, timeout=900, stdout=subprocess.DEVNULL)
+    subprocess.run(["vvp", "-n", exe, f"+IN={exe}.in", f"+OUT={exe}.out", *extra], check=True, timeout=900, stdout=subprocess.DEVNULL)
     with open(exe + ".out") as f:
         out = f.read().splitlines()
     return out[:-1] if out[-1:] == ["END"] else []
@@ -160,6 +160,16 @@ def differences(exe, lines, want, names):
     return [f"{name}: got {a}, wanted {b}" for a, b, name in zip(got, want, names) if a != b]
 
 
+def pulse_differences(exe):
+    """A request to come back that lasts one clock, at each place in a bit. It holds from the next sample on, and
+    then come 128 times 11 bits. At place 0 that sample is the one in the same clock."""
+    got = simulate(exe, [], "+PULSE")
+    want = [f"{place} {GROUPS * GROUP + (place > 0)}" for place in range(16)]
+    if len(got) != len(want):
+        return [f"rule 12: {len(got)} pulses, wanted {len(want)}"]
+    return [f"rule 12: request for one clock, place and bits until back: got {a}, wanted {b}" for a, b in zip(got, want) if a != b]
+
+
 FCE = "rtl/can_fce.v"
 # (name, text that is there exactly once, replacement)
 MUTANTS = [
@@ -184,7 +194,8 @@ MUTANTS = [
     ("rule 12: groups of 10", "run == 4'd10", "run == 4'd9"),
     ("rule 12: a dominant bit starts all groups again", "run <= 4'd0;                       // dominant", "begin run <= 4'd0; groups <= 7'd0; end"),
     ("rule 12: a dominant bit is ignored", "run <= 4'd0;                       // dominant", ";"),
-    ("rule 12: comes back without being asked", "recovering <= recover;", "recovering <= 1'b1;"),
+    ("rule 12: comes back without being asked", "recovering <= recover | asked;", "recovering <= 1'b1;"),
+    ("rule 12: a request between two samples is lost", "recovering <= recover | asked;", "recovering <= recover;"),
     ("rule 12: the receive counter stays", "rec        <= 8'd0;                // back", ""),
     ("the receive counter runs over", "(rx_1 | rx_8) & ~rec[7]", "(rx_1 | rx_8)"),
 ]
@@ -199,7 +210,7 @@ def work(runs):
 def mutants():
     tests, rand, _ = work(60)
     exe = compile_tb()
-    if differences(exe, *tests) or differences(exe, *rand):
+    if differences(exe, *tests) or pulse_differences(exe) or differences(exe, *rand):
         sys.exit("fce mutants: the design itself fails")
     missed = 0
     for i, (name, old, new) in enumerate(MUTANTS):
@@ -213,7 +224,7 @@ def mutants():
         with open(os.path.join(copy, FCE), "w") as f:
             f.write(text.replace(old, new))
         exe = compile_tb(copy, f"fce_mutant{i}")
-        first = differences(exe, *tests)
+        first = differences(exe, *tests) + pulse_differences(exe)
         second = differences(exe, *rand)
         rules = sorted({text.split(":")[0] for text in first}, key=lambda r: int(r.split()[1]))
         print(f"{name:66} directed: {', '.join(rules) or '-':24} random: {'caught' if second else '-'}", flush=True)
@@ -229,6 +240,9 @@ def main():
     first = differences(exe, *tests)
     rules = {rule for rule, *_ in DIRECTED}
     print(f"directed: {len(DIRECTED)} tests for {len(rules)} rules, {len(tests[0])} steps: {len(first)} differences")
+    pulses = pulse_differences(exe)
+    print(f"request to come back for one clock, at each of 16 places in a bit: {len(pulses)} differences")
+    first += pulses
     second = differences(exe, *rand)
     print(f"random: {len(rand[0])} steps in 1000 runs from reset: {len(second)} differences")
     print(f"  became passive {seen['passive']} times, bus-off {seen['off']} times, came back {seen['back']} times")
