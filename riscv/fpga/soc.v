@@ -1,13 +1,18 @@
 // A small computer for an iCEBreaker board (iCE40 UP5K): the RV32I core, block
 // RAM and one serial port. The program is part of the FPGA configuration.
 //
-//   0x8000_0000  RAM, 4 KiB, code and data (the address wraps around)
+//   0x8000_0000  RAM, 4 KiB, code and data
 //   0x1000_0000  write: send a byte. The store waits while the sender is busy.
 //                read: the received byte, and forget it
 //   0x1000_0004  read: bit 0 sender is free, bit 1 a byte was received,
 //                bit 2 a byte was lost (overrun), bit 3 a byte had a bad stop bit.
 //                Reading clears bits 2 and 3
 //   0x1000_0008  write: bit 0 green LED, bit 1 red LED
+//   0x1000_000c  nothing. A write does nothing, a read gives the state bits as at
+//                0x1000_0004 but clears none
+// Every other address traps in the core (causes 1, 5 and 7), so nothing here has to
+// look at the upper address bits. Only fetches can still arrive from there. They read
+// the RAM, which does no harm, and the core throws the answer away.
 `default_nettype none
 module soc #(
     parameter integer CLKS_PER_BIT = 104,     // 12 MHz / 115200 baud
@@ -41,7 +46,8 @@ module soc #(
     wire [3:0]  dmem_wstrb;
 
     rv32_core #(.RESET_PC(32'h8000_0000), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE),
-                .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD)) core (
+                .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD),
+                .RAM_BITS(12), .IO_BASE(32'h1000_0000), .IO_BITS(4)) core (
         .clk(clk), .rst(rst),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),

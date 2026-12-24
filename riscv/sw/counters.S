@@ -35,20 +35,20 @@ _start:
     csrr x7, minstret
     nop
     nop
-    csrr x8, minstret
+    csrr x13, minstret
     is   x6, 0
     is   x7, 1
-    is   x8, 4
+    is   x13, 4
 
     li   gp, 4                      # ---- 4: it has 64 bits, each half can be written
     csrwi minstreth, 5
     csrw minstret, x5
     csrr x6, minstret
     csrr x7, minstret
-    csrr x8, minstreth
+    csrr x13, minstreth
     is   x6, -1
     is   x7, 0
-    is   x8, 6
+    is   x13, 6
     csrw minstret, x5
     csrw minstreth, x5              # this write is not counted in the other half either
     csrr x6, minstret
@@ -71,20 +71,20 @@ _start:
     addi x6, x6, 1
     sw   x6, 0(a0)
     lw   x7, 0(a0)
-    csrr x8, minstret
-    is   x8, 4
+    csrr x13, minstret
+    is   x13, 4
     is   x7, 0x11223345
 
     li   gp, 7                      # ---- 7: set and clear bits. Without a write it counts
     csrwi minstret, 0
     csrrsi x6, minstret, 16
     csrrci x7, minstret, 16
-    csrrs x8, minstret, x0
-    csrr x9, minstret
+    csrrs x13, minstret, x0
+    csrr x12, minstret
     is   x6, 0
     is   x7, 16
-    is   x8, 0
-    is   x9, 1
+    is   x13, 0
+    is   x12, 1
 
     li   gp, 8                      # ---- 8: an instruction that traps does not retire
     la   s1, 2f
@@ -101,17 +101,17 @@ _start:
     csrwi mcycleh, 0
     csrwi mcycle, 0
     csrwi minstret, 0
-    li   x9, 50
+    li   x12, 50
 3:  lw   x6, 0(a0)
     sw   x6, 4(a0)
-    addi x9, x9, -1
-    bnez x9, 3b
+    addi x12, x12, -1
+    bnez x12, 3b
     csrr x7, mcycle
-    csrr x8, minstret
-    is   x8, 202                    # li, 50 rounds of 4, the read of mcycle
-    bltu x7, x8, fail
-    li   x9, 5000                   # and not wildly more
-    bgeu x7, x9, fail
+    csrr x13, minstret
+    is   x13, 202                    # li, 50 rounds of 4, the read of mcycle
+    bltu x7, x13, fail
+    li   x12, 5000                   # and not wildly more
+    bgeu x7, x12, fail
     reads mcycleh, 0
 
     li   gp, 10                     # ---- 10: mcycle has 64 bits, each half can be written
@@ -121,8 +121,8 @@ _start:
     nop
     csrr x6, mcycle
     reads mcycleh, 8
-    li   x9, 1000
-    bgeu x6, x9, fail
+    li   x12, 1000
+    bgeu x6, x12, fail
     csrw mcycle, x5                 # two clocks later at the latest it has wrapped again
     nop
     nop

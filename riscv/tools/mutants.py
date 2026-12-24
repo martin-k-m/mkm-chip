@@ -109,7 +109,28 @@ TRAP_MUTANTS = [
     ("misa claims a multiplier", CSR, "32'h40000100", "32'h40001100"),
     ("trap is lost during a load-use stall", CORE, "trap = ex_go && (illegal", "trap = ex_go && !stall && (illegal"),
     ("trap saves its state in every clock of a wait", CORE, ".trap(trap), .trap_cause",
-     ".trap(ex_valid && (illegal || bad_target || bad_data || ex_ecall || ex_ebreak)), .trap_cause"),
+     ".trap(ex_valid && (illegal || bad_target || bad_data || bad_access || ex_bad_pc || ex_ecall || ex_ebreak)), .trap_cause"),
+    # ---- access faults
+    ("load or store outside memory does not trap", CORE, "&& !in_ram && !in_io;", "&& 1'b0;"),
+    ("only the store traps outside memory", CORE, "bad_access   = (ex_load || ex_store)", "bad_access   = ex_store"),
+    ("RAM seems twice as big", CORE, "target_sum[31:RAM_BITS] == RESET_PC[31:RAM_BITS]",
+     "target_sum[31:RAM_BITS+1] == RESET_PC[31:RAM_BITS+1]"),
+    ("fetch outside memory does not trap", CORE, "ex_bad_pc  <= id_pc[31:RAM_BITS] != RESET_PC[31:RAM_BITS];",
+     "ex_bad_pc  <= 1'b0;"),
+    ("store access fault reports a load", CORE, "ex_store ? 4'd7 : 4'd5", "4'd5"),
+    ("mtval of a fetch fault is the word", CORE, "trap_cause = 4'd1;  trap_val = ex_pc;", "trap_cause = 4'd1;  trap_val = ex_insn;"),
+    ("a word from outside memory reports as illegal", CORE, "if (ex_bad_pc)       begin trap_cause = 4'd1;",
+     "if (ex_bad_pc)       begin trap_cause = 4'd2;"),
+    # ---- counters
+    ("mstatush does not exist", CSR, "12'h310: rdata = 32'd0;", "12'h310: begin rdata = 32'd0; known = 1'b0; end"),
+    ("the last event counter does not exist", CSR, "addr[4:0] >= 5'd3;", "addr[4:0] >= 5'd3 && addr[4:0] != 5'd31;"),
+    ("address 0xB01 exists", CSR, "addr[4:0] >= 5'd3;", "addr[4:0] >= 5'd1;"),
+    ("minstret counts a trapped instruction", CORE, ".retire(ex_go && !trap)", ".retire(ex_go)"),
+    ("minstret counts in every clock of a wait", CORE, ".retire(ex_go && !trap)", ".retire(ex_valid && !trap)"),
+    ("minstret has 32 bits", CSR, "minstret <= minstret + 64'd1;", "minstret[31:0] <= minstret[31:0] + 32'd1;"),
+    ("a write to minstreth is lost", CSR, "minstret[63:32] <= wdata;", ";"),
+    ("mcycle has 32 bits", CSR, "mcycle <= mcycle + 64'd1;", "mcycle[31:0] <= mcycle[31:0] + 32'd1;"),
+    ("mcycle counts instructions", CSR, "else                                   mcycle <=", "else if (retire)                       mcycle <="),
 ]
 # From the list above, but about traps. The rest of the bugs there is about other things.
 TRAP_MUTANTS += [m for m in MUTANTS if m[0] in (

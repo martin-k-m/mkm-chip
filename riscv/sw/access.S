@@ -23,7 +23,7 @@ _start:
     li   s1, 0x88
     csrw mstatus, s1
     li   x7, 77
-    li   x9, RAM_END
+    li   x12, RAM_END
 
     # ---- loads and stores
     arm  1, 5, 0
@@ -33,45 +33,45 @@ t1: lw   x7, 0(x0)
 t2: sw   x7, 0(x0)
     back 2
     arm  3, 5, RAM_END              # the first word behind the RAM
-t3: lw   x7, 0(x9)
+t3: lw   x7, 0(x12)
     back 3
     arm  4, 7, RAM_END
-t4: sw   x7, 0(x9)
+t4: sw   x7, 0(x12)
     back 4
     arm  5, 5, RAM_END+3
-t5: lbu  x7, 3(x9)
+t5: lbu  x7, 3(x12)
     back 5
     arm  6, 7, RAM_END+1
-t6: sb   x7, 1(x9)
+t6: sb   x7, 1(x12)
     back 6
     arm  7, 5, 0x7ffffffe           # the last halfword in front of it
-    li   x8, 0x80000000
-t7: lh   x7, -2(x8)
+    li   x13, 0x80000000
+t7: lh   x7, -2(x13)
     back 7
     arm  8, 7, 0x7ffffffe
-t8: sh   x7, -2(x8)
+t8: sh   x7, -2(x13)
     back 8
     arm  9, 5, 0xfffffffc
 t9: lw   x7, -4(x0)
     back 9
     arm  10, 5, 0x10000000          # a serial port in the small computer, nothing here
-    li   x8, 0x10000000
-t10: lb  x7, 0(x8)
+    li   x13, 0x10000000
+t10: lb  x7, 0(x13)
     back 10
     arm  11, 4, 2                   # misaligned wins
 t11: lw  x7, 2(x0)
     back 11
     arm  12, 6, RAM_END+1
-t12: sh  x7, 1(x9)
+t12: sh  x7, 1(x12)
     back 12
     is   x7, 77
     li   gp, 13                     # ---- 13: the edges of the RAM still work
     li   x6, 0x1234
-    sw   x6, -4(x9)
-    lbu  x5, -3(x9)
+    sw   x6, -4(x12)
+    lbu  x5, -3(x12)
     is   x5, 0x12
-    li   x8, 0x80000000
-    lw   x5, 0(x8)
+    li   x13, 0x80000000
+    lw   x5, 0(x13)
     lw   x6, _start
     bne  x5, x6, fail
 
@@ -103,7 +103,7 @@ b17: back 17
     la   x6, b17
     bne  x5, x6, fail
     fetches 18, RAM_END
-    jr   x9
+    jr   x12
     back 18
     fetches 19, 0x40000000          # through MRET
     li   x6, 0x40000000
@@ -111,10 +111,10 @@ b17: back 17
     mret
     back 19
     li   x6, 0x00000013             # a nop in the last word, then off the end
-    sw   x6, -4(x9)
+    sw   x6, -4(x12)
     fence.i
     fetches 20, RAM_END
-    jalr x0, -4(x9)
+    jalr x0, -4(x12)
     back 20
     arm  21, 0, 0x40000002          # misaligned: the jump traps, not the fetch
     li   x6, 0x40000000
@@ -123,14 +123,14 @@ t21: jalr x7, 2(x6)
     is   x7, 77
     fetches 22, 0x20000000          # twice from the same jump, so the predictor knows it
     li   x6, 0x20000000
-    li   x10, 2
+    li   x14, 2
 b22: jr  x6
     j    fail
 r22:
     is   s4, 1
     li   s4, 0
-    addi x10, x10, -1
-    bnez x10, b22
+    addi x14, x14, -1
+    bnez x14, b22
     finish
 
     .data
