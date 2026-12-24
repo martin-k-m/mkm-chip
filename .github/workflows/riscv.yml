@@ -25,6 +25,7 @@ jobs:
             riscv/deps/spike
           key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
       - run: make setup
+      - run: python3 tools/demo.py check                # sw/soc/hello.hex is current
       - run: make tests
       - run: make traps
       - run: make random N=1000
@@ -36,6 +37,34 @@ jobs:
       - run: make plot && git diff --exit-code docs/img
       - run: python3 tools/random_compare.py 200 0 2     # the LOAD_USE = 2 variant
       - run: make soc
+
+  # `make demo` the way a reader runs it: no RISC-V compiler, no cache. Once with
+  # the pinned yosys and nextpnr, once with the ones that Ubuntu ships.
+  demo:
+    strategy:
+      fail-fast: false
+      matrix:
+        tools: [pinned, ubuntu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - if: matrix.tools == 'pinned'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fpga"
+          "$RUNNER_TEMP/fpga/bin/pip" install -r fpga/requirements.txt
+          echo "$RUNNER_TEMP/fpga/bin" >> "$GITHUB_PATH"
+      - if: matrix.tools == 'ubuntu'
+        run: sudo apt-get install -y yosys nextpnr-ice40
+      - name: make demo, with no step skipped
+        shell: bash
+        run: |
+          time make demo | tee demo.log
+          ! grep -q 'skipped\|not run here' demo.log
 
   # The planted bugs take the longest, so they have a job of their own.
   bugs:

@@ -6,6 +6,57 @@ A small pipelined RISC-V core in Verilog with forwarding, load-use stalls, a bra
 
 ![Eleven instructions moving through the pipeline](docs/img/pipeline.svg)
 
+## Try it
+
+```sh
+sudo apt install make python3 iverilog yosys nextpnr-ice40     # Ubuntu
+pip install -r fpga/requirements.txt    # optional, in a virtual environment: the pinned tools used below
+make demo                               # about 2 minutes, no RISC-V compiler needed
+```
+
+It runs a small program on the computer of [SOC.md](SOC.md) in simulation, runs the synthesized iCE40 netlist, places and routes it, and prints this. Copied from a CI log, pinned tools:
+
+```text
+program: prebuilt sw/soc/hello.hex (no RISC-V compiler here; `make setup` fetches one)
+
+[1/3] simulating the Verilog of the small computer
+serial output, then the echo of one byte, "a", sent to it:
+  | Hello from RV32I
+  | primes: 2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59
+  | > A
+
+[2/3] the synthesized iCE40 netlist, same test
+  yosys 0.72: the netlist sends the same 75 bytes
+
+[3/3] place and route
+  nextpnr 0.11.1, seeds 1, 2, 3
+
+The core, counted in simulation, from reset until the greeting is sent
+  clocks                      76,101
+  instructions                2,421
+  CPI                         31.43, waits for the serial port included
+  CPI without those waits     1.13
+  waiting for the serial port 96.4% of all clocks
+  load-use stalls             0.4% of the clocks without waits
+  flushes (2 clocks each)     10.8% of the clocks without waits
+  predictor hit rate          76.1% of 620 branches and jumps
+
+Serial line, computed from simulated clocks at 12 MHz. Not measured on a board
+  throughput                  11,527 bytes/s while printing (the line allows about 11,500)
+  echo latency                84.4 us, 1,013 clocks: first bit in to first bit out, one byte
+
+iCE40 UP5K, the whole small computer. Tool estimates, no FPGA involved
+  LUT4 / flip-flops / BRAM    2,741 of 5,280 / 917 / 26 of 30
+  Fmax                        12.9 MHz, median of 3 seeds (12.9 to 13.1); the board clock is 12 MHz
+
+This has never run on an FPGA or a board.
+```
+
+- **The CPI of 31 is the serial port.** The program spends almost all its time waiting to send the next byte. The core's own CPI here is 1.13.
+- **Other tools give other estimates.** With Ubuntu 24.04's own yosys 0.33 and nextpnr 0.6, also run in CI: 2,688 LUT4 and **11.5 MHz, below the board's 12 MHz**. So 12 MHz depends on the tool version.
+- Without yosys or nextpnr the demo skips those steps and says so. Only Icarus Verilog is required.
+- The program is prebuilt in `sw/soc/hello.hex`, from `sw/soc/hello.c` with the GCC 15.2 that `make setup` fetches. `python3 tools/demo.py hex` builds it again. CI fails if it is out of date.
+
 ## Results
 
 Every number is from a CI run on 24 Dec 2026 (UTC), with Icarus Verilog, GCC 15.2 and Spike commit `df96bd60`. CI runs the same commands on every change here. The generic cell count is from yosys 0.33, everything about the iCE40 from yosys 0.72 and nextpnr.
@@ -271,6 +322,7 @@ What this does not cover:
 Linux on x86-64. Needs `make`, `iverilog`, `yosys`, `python3`, a C++ compiler and `dtc` (Ubuntu: `sudo apt install iverilog yosys device-tree-compiler g++`).
 
 ```sh
+make demo             # the small computer end to end, see Try it
 make setup            # once: compiler, riscv-tests and Spike into deps/ (about 5 GB, Spike takes minutes to build)
 make tests            # the official riscv-tests
 make random N=1000    # random programs against Spike, with coverage

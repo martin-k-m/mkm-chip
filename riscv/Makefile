@@ -1,4 +1,6 @@
 # RV32I core: every check has one target. See README.md for what each one checks.
+#   make demo       the small computer end to end, with numbers. Needs iverilog;
+#                   yosys and nextpnr-ice40 add the netlist and the estimates
 #   make setup      fetch the RISC-V compiler, riscv-tests and Spike into deps/
 #   make all        everything below, in order
 #   make soc        the small computer of fpga/soc.v in simulation (SOC.md)
@@ -10,9 +12,11 @@ PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all setup tests random mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean
+.PHONY: all demo setup tests random mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean
 all: tests traps random programs mutants trap-bugs synth soc
 
+demo:
+	@$(PY)/demo.py
 setup:
 	bash tools/setup.sh
 tests:
