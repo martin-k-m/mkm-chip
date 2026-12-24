@@ -55,7 +55,7 @@ def build(name, check, value, helpers, edit=None):
     path = os.path.join(WORK, name)
     param = f"chparam -set CLKS_PER_BIT {value} {top}; " if value else ""
     script = (f"read_verilog -formal {'-DHELPERS' if helpers else ''} {' '.join(files)}; {param}"
-              f"prep -top {top} -flatten; memory_nordff; opt -full; write_smt2 -wires {path}.smt2")
+              f"prep -top {top} -flatten; memory_nordff; opt -full; dffunmap; write_smt2 -wires {path}.smt2")
     subprocess.run(["yosys", "-q", "-p", script], check=True)
     return path + ".smt2"
 

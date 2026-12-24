@@ -102,6 +102,8 @@ def parse(lines, count):
         words = line.split()
         if words[0] == "M":
             log, base = logs[int(words[1])], int(words[2])
+        elif log is None:
+            pass                              # reset, before the first case
         elif words[0] == "V":
             log.rx.append(("ok", compare.logged_frame(words[2:])))
         elif words[0] == "E":
