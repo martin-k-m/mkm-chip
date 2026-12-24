@@ -68,7 +68,7 @@ module tb_two;
                 if (c == "\n") begin
                     $display("%s %0s", g ? "B" : "A", text);
                     text = 0; lines[g] = lines[g] + 1;
-                end else text = {text[8*99-1:0], c};
+                end else text = {text[8*99-1:0], c >= " " && c <= "~" ? c : 8'h3f};    // "?" for junk
             end
         end
     end endgenerate
