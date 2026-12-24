@@ -14,7 +14,8 @@ An event is what a node sees at one bit. Its fields:
            None            nothing
   in_flag  the error is a bit error inside an active error flag or an overload flag
   no_ack   the error is a missing ACK
-  arb_stuff  the error is a stuff bit in the arbitration field, sent recessive and read dominant
+  arb_stuff  the error is a stuff bit before the RTR bit, sent recessive and read dominant. "Before the RTR bit"
+             is in Part A only. Part B says "during arbitration"
 """
 import collections
 

@@ -3,8 +3,8 @@
 #   make all        everything below
 MKM_CAN := 15f4c8a1a1960388b822a127bfb375d6bd2e3fa7
 
-.PHONY: all deps fce compare bus demo tolerance mutants synth adversarial formal clean
-all: fce compare bus demo tolerance mutants synth adversarial formal
+.PHONY: all deps fce compare bus errors demo tolerance mutants synth adversarial formal clean errors-mutants
+all: fce compare bus errors demo tolerance mutants errors-mutants synth adversarial formal
 
 deps: deps/mkm-can/.fetched-$(MKM_CAN)
 deps/mkm-can/.fetched-$(MKM_CAN):
@@ -21,6 +21,10 @@ compare: deps
 	python3 tools/compare.py
 bus: deps
 	python3 tools/bus.py
+errors: deps
+	python3 tools/errors.py
+errors-mutants: deps
+	python3 tools/errors.py mutants
 demo: deps
 	python3 tools/bus.py demo
 tolerance: deps

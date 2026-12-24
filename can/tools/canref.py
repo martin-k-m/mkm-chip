@@ -78,6 +78,19 @@ def c_encode(frame, ack, arbitration_only=False):
     return list(out.bits[:out.arb_end if arbitration_only else out.n])
 
 
+def rtr_bit(frame):
+    """The place of the RTR bit on the wire, the last bit of arbitration. A stuff bit may still follow."""
+    wire, left, run = c_encode(frame, 0), 32 if frame[1] else 12, 1
+    for i in range(1, len(wire)):
+        if run == 5:
+            run = 1
+            continue
+        run = run + 1 if wire[i] == wire[i - 1] else 1
+        left -= 1
+        if left == 0:
+            return i
+
+
 class Bus:
     """mkm-can's bus simulator: who wins arbitration, and what does everybody receive?"""
 

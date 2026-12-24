@@ -25,6 +25,18 @@ jobs:
       - run: make demo
       - run: make tolerance
       - run: make synth
+  errors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: can
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: make deps
+      - run: make errors
+      - run: make errors-mutants
   mutants:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
