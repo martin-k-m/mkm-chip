@@ -6,7 +6,9 @@ for which the instruction that finishes in clock N breaks the rule? It is asked 
 every N from the first instruction to the last clock below. "no counterexample" says nothing about
 later clocks: it is a bounded search, not a proof.
 
-usage: formal.py design    every check on the real core, which must pass
+usage: formal.py design    every check on the real core, which must pass. The memories
+                           refuse requests and answer late as the solver likes
+       formal.py ram       the same with block RAM timing only, for more clocks
        formal.py bugs      planted bugs: at which clock does the named check
                            find the first counterexample?
 Needs sby, yosys and a solver on the PATH (.github/workflows/riscv-formal.yml).
@@ -24,8 +26,9 @@ import rv
 URL = "https://github.com/YosysHQ/riscv-formal"
 COMMIT = "c992aa61fdfe0846c5ed90324c596202a1c69b76"
 HOME = rv.DEPS / "riscv-formal"
-FIRST, LAST = 5, 15      # clocks to check. Clock 0 is the reset, 5 the first finish
-SHORTER = {"reg_ch0": 12, "cover": 15}       # these get slow much earlier
+FIRST = 5                # clocks to check. Clock 0 is the reset, 5 the first finish
+LAST = {"design": 15, "ram": 25}
+SHORTER = {("reg_ch0", "design"): 14, ("reg_ch0", "ram"): 18, ("cover", "ram"): 15}   # slow ones
 LIMIT = 900              # seconds for one solver run
 CORE = mutants.CORE
 # Every check that has to run. genchecks.py leaves one out silently if checks.cfg does.
@@ -103,9 +106,9 @@ def fetch():
     rv.run(["git", "-C", HOME, "checkout", "-q", COMMIT])
 
 
-def generate(name, clock, edit=None):
+def generate(name, clock, mode, edit=None):
     """Put the core (with one bug, if asked) in riscv-formal and write the checks for one clock."""
-    folder = HOME / "cores" / f"{name}_clock{clock}"
+    folder = HOME / "cores" / f"{name}_{mode}_clock{clock}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
     for src in rv.RTL:
@@ -117,6 +120,8 @@ def generate(name, clock, edit=None):
     shutil.copy(rv.ROOT / "formal/wrapper.sv", folder)
     config = (rv.ROOT / "formal/checks.cfg").read_text()
     config = re.sub(r"\bN$", str(clock), re.sub(r"\bT N$", f"{clock - 3} N", config, flags=re.M), flags=re.M)
+    if mode == "ram":
+        config = config.replace("[defines]\n", "[defines]\n`define BLOCK_RAM_TIMING\n")
     (folder / "checks.cfg").write_text(config)
     rv.run([sys.executable, "../../checks/genchecks.py"], cwd=folder)
     return folder / "checks"
@@ -135,21 +140,21 @@ def solve(folder, check, clock):
     return word, time.time() - start, log
 
 
-def clocks(check):
+def clocks(check, mode):
     """The clocks to look at. liveness and unique need an instruction three clocks before."""
-    last = SHORTER.get(check, LAST)
+    last = SHORTER.get((check, mode), LAST[mode])
     first = last if check == "cover" else FIRST + 3 * check.startswith(("liveness", "unique"))
     return range(first, last + 1)
 
 
-def design():
-    folders = {n: generate("rv32_core", n) for n in range(FIRST, LAST + 1)}
-    checks = sorted((p.stem for p in folders[LAST].glob("*.sby")), key=lambda c: (c != "reg_ch0", c.startswith("insn_"), c))
+def design(mode):
+    folders = {n: generate("rv32_core", n, mode) for n in range(FIRST, LAST[mode] + 1)}
+    checks = sorted((p.stem for p in folders[LAST[mode]].glob("*.sby")), key=lambda c: (c != "reg_ch0", c.startswith("insn_"), c))
     if set(checks) != EXPECTED:
         sys.exit(f"formal: the list of checks is wrong, missing or extra: {sorted(EXPECTED ^ set(checks))}")
     runs = bad = 0
     with ThreadPoolExecutor(rv.JOBS) as pool:
-        jobs = {c: {n: pool.submit(solve, folders[n], c, n) for n in clocks(c)} for c in checks}
+        jobs = {c: {n: pool.submit(solve, folders[n], c, n) for n in clocks(c, mode)} for c in checks}
         for check in checks:
             mine = {n: job.result() for n, job in jobs[check].items()}
             wrong = {n: r for n, r in mine.items() if r[0] != "PASS"}
@@ -172,8 +177,8 @@ def bugs():
         """Tries one clock after the other until there is a counterexample."""
         number, (name, short, _) = item
         check, seconds = f"{short}_ch0", 0
-        for clock in clocks(check):
-            word, took, log = solve(generate(f"bug{number}", clock, EDITS[name]), check, clock)
+        for clock in clocks(check, "design"):
+            word, took, log = solve(generate(f"bug{number}", clock, "design", EDITS[name]), check, clock)
             seconds += took
             if word != "PASS":
                 break
@@ -198,7 +203,7 @@ def bugs():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["design"], ["bugs"]):
+    if sys.argv[1:] not in (["design"], ["ram"], ["bugs"]):
         sys.exit(__doc__)
     fetch()
-    sys.exit(not (design() if sys.argv[1] == "design" else bugs()))
+    sys.exit(not (bugs() if sys.argv[1] == "bugs" else design(sys.argv[1])))

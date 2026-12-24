@@ -9,7 +9,7 @@ PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all setup tests random mutants programs synth plot formal formal-bugs soc soc-gates timing bitstream flash clean
+.PHONY: all setup tests random mutants programs synth plot formal formal-ram formal-bugs soc soc-gates timing bitstream flash clean
 all: tests random programs mutants synth soc
 
 setup:
@@ -28,6 +28,8 @@ plot:
 	$(PY)/plot.py
 formal:
 	$(PY)/formal.py design
+formal-ram:
+	$(PY)/formal.py ram
 formal-bugs:
 	$(PY)/formal.py bugs
 soc:
