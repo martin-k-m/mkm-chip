@@ -423,7 +423,7 @@ module rv32_core #(
     reg          ex_use_rs1, ex_use_rs2;
     reg          f_mem_valid, f_wb_valid;
     reg  [170:0] f_mem;
-    reg  [241:0] f_wb;
+    reg  [242:0] f_wb;
     reg  [31:0]  f_rdata;             // the last answer of the data memory
     reg  [63:0]  f_order;
 
