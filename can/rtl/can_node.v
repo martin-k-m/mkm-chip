@@ -85,7 +85,7 @@ module can_node (
         .dlc(dlc), .data(data), .bit_out(ser_bit));
 
     can_bsp u_bsp (
-        .clk(clk), .rst(rst), .quiet(cfg_quiet), .passive(1'b0), .bus_off(1'b0), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
+        .clk(clk), .rst(rst), .quiet(cfg_quiet), .passive(passive), .bus_off(bus_off), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
         .pending(pending), .ser_bit(ser_bit), .ser_load(ser_load), .ser_next(ser_next), .tx(tx),
         .is_tx(is_tx), .tx_done(tx_done), .tx_acked(tx_acked), .tx_lost(tx_lost),
         .tx_err(tx_err), .hard_en(hard_en),

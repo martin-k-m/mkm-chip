@@ -1,6 +1,6 @@
-# can: a CAN 2.0 frame transmitter and receiver with arbitration
+# can: a CAN 2.0 node with arbitration, error frames and error counters
 
-Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. After an error all nodes send error flags and the frame is sent again. **It is not a CAN controller:** the error counters are not connected yet, so a broken node would disturb the bus for ever. Do not put it on a bus with other nodes. It is a step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
+Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. After an error all nodes send error flags and the frame is sent again. A node with many errors goes error passive and then bus-off. **It is the protocol part of a CAN controller, in simulation only.** There are no registers, no receive buffer and no filters, and it was never compared with a controller by somebody else, so do not put it on a real bus yet. It is a step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
 
 **It ran in simulation (Icarus Verilog) and in yosys. It was not put on an FPGA or a chip, and it never saw a real CAN bus or a real CAN controller.** Built with Claude Code (Opus 5.6) as a coding assistant.
 
@@ -49,7 +49,7 @@ The planted bugs also showed three cases that no test covered: a start bit in th
 | `rtl/can_crc15.v` | the CRC, one bit at a time |
 | `rtl/can_bsp.v` | the one state machine that follows the frame on the bus, received or sent. Removes stuff bits, checks everything, and decides what goes on the bus |
 | `rtl/can_txser.v` | turns the frame in the buffer into bits: id to CRC, with stuff bits |
-| `rtl/can_fce.v` | the two error counters and the states error passive and bus-off. Not connected to the node yet |
+| `rtl/can_fce.v` | the two error counters and the states error passive and bus-off |
 | `rtl/can_node.v` | all together, with the buffer for one frame to send and two pins for a transceiver |
 | `tb/tb_can.v` | plays vectors from a file and logs what happens. It judges nothing |
 | `tb/tb_bus.v`, `tools/bus.py` | three nodes on one bus, each with its own clock, delay and wrong bits |
@@ -109,13 +109,52 @@ Four rules around it:
 
 **Test mode.** `cfg_quiet` turns off the flags, the retry and the need for an ACK. The tests that play fixed bit strings, damaged ones too, use it, because `follow()` and mkm-can's decoder know no flags. `make errors` tests the node without it, and so do arbitration, races, spikes and tolerance.
 
+## Errors and fault confinement
+
+**Error flag.** A node that finds an error sends 6 dominant bits from the next bit on (after a CRC error: after the ACK delimiter). That breaks the rules for everybody, so all nodes send a flag. Then they wait for the first recessive bit and 7 more, then the pause of 3 bits, and the frame goes out again with a new arbitration.
+
+**Overload flag.** It looks the same but counts nothing. It answers a dominant bit in the first two pause bits, in the last delimiter bit and, for a receiver, in the last end-of-frame bit.
+
+**Counters.** `can_fce` counts errors: mostly 8 for a transmitter, 1 for a receiver, and 1 back for a good frame. From 128 on the node is error passive. Its error flag is then recessive, and after sending it waits for 8 more bits. From 256 on the transmit side the node is bus-off and silent. It comes back when `recover` is high and the bus was then recessive for 128 times 11 bits. Both counters are 0 after that.
+
+**A frame can arrive twice.** The receivers take a frame at the last but one bit, the transmitter only at the last. If the transmitter alone finds an error in one of these two bits, it sends the frame again. CAN is like that, and the tests expect it.
+
+**Which rule was checked against which text**
+
+| Rule | Text |
+|---|---|
+| Fault confinement 1 to 12 | [Bosch CAN 2.0](https://customdesignspros.github.io/wp-content/uploads/CAN-specification.pdf), Part B, chapter 8, and the [CiA data link layer slides](https://star.inp.nsk.su/~kozak/canbus/candll.pdf). They say the same |
+| Rule 3, exception 2: only a stuff bit *before the RTR bit* | Bosch, Part A, chapter 7. Part B and the slides say only "during arbitration" |
+| The receive counter stops once it is at 128 or more | Bosch, addendum of 1997, point 4 |
+| Error flags, end of the passive flag after 6 equal bits, delimiter | Bosch, Part B, 3.2.3 |
+| Overload flag, three places | Bosch, Part B, 3.2.4. For the last end-of-frame bit: addendum, point 3 |
+| Pause, suspend transmission, late start in the third pause bit | Bosch, Part B, 3.2.5 |
+| When a frame is valid | Bosch, Part B, chapter 5 |
+| Hard sync in idle, suspend and the last pause bit | Bosch, addendum, point 5, and the slides |
+
+ISO 11898-1 is not free and was not read. Four points are a choice of this design, because the Bosch text leaves them open:
+
+- An error-passive node that has just sent does not join a frame that starts in its third pause bit. It receives.
+- A bit error inside the node's own flag starts a new flag and counts 8 once.
+- The frame in the buffer stays there over a bus-off.
+- Rule 8 allows 119 to 127. The node takes 127.
+
+One question is open: the hard sync is on from the sample point of the second pause bit to the sample point of the third. ISO 11898-1:2015 may also allow it for an edge earlier in the second bit. No free source was found that says so.
+
+**How it was checked.** `tools/noderef.py` is a second node, in Python, written from the Bosch text as one piece of sequential code, without a state machine. `make errors` lets three Verilog nodes with own delays play the same rounds and compares every bit read, the pin, the role, both counters, both states and every report. Each node reads its own bits wrong. The reference has no clocks. When several nodes may start in the same bit, a slower one can take the start bit of a faster one, and the test accepts that.
+
 ## Adversarial tests and formal checks
 
 `tb/tb_adv.v` drives the bus clock by clock. `make adversarial` runs glitches, spikes on the idle bus, start bits at every half clock, clock drift, cut frames, a stuck dominant line, random levels, reset at every bit, and requests back to back and during reception. Where the bus carries whole bits, `follow()` says what must be received.
 
-`make formal` proves two things with yosys and z3, by bounded search and induction: the sender never puts six equal bits in the stuffed region, and inside a frame two sample points are one bit +- SJW apart, whatever the line does. The second one failed before the rules above were added. It assumes `hard_en` is low, a prescaler of 1, and one fixed set of segments and SJW for each of 12, 16 and 25 clocks per bit, so the 96 clock timing with prescaler 4 is not covered. Nothing is proven about the receiver or the whole node.
+`make formal` proves four things with yosys and z3, by bounded search and induction. The first two: the sender never puts six equal bits in the stuffed region, and inside a frame two sample points are one bit +- SJW apart, whatever the line does. The second one failed before the rules above were added. It assumes `hard_en` is low, a prescaler of 1, and one fixed set of segments and SJW for each of 12, 16 and 25 clocks per bit, so the 96 clock timing with prescaler 4 is not covered. 
 
-**Limits found.** At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit they are smaller on the fast side: -0.75 % to +2.00 % at 16 clocks per bit, -0.75 % to +1.75 % at 12, -1.25 % to +2.00 % at 25 (`make adversarial`, 100 runs of 3 frames per step).
+- **The counters** (`can_fce`): they change only by the amounts of the rules, bus-off ends only after 128 groups of 11 recessive bits, and a node that sees nothing but missing ACKs never gets to bus-off. Assumed: one event at a time.
+- **The protocol machine** (`can_bsp`), for any wire: a bus-off node never pulls the bus low, an error-passive node answers an error with 6 recessive bits, and every other flag is 6 dominant bits and then a recessive one. Assumed: samples and bit starts take turns, bus-off lasts 2 bits or more, and the test mode is off.
+
+Nothing is proven about what the receiver receives, or about the whole node.
+
+**Limits found.** With many wrong bits in several nodes and the full delay, a node can read one bit too many or too few, because the nodes sync to different edges: 3 of 4,000 random rounds. With half the delay or without delay it was 0 of 4,000. So `make errors` uses half the delay for the rounds with many wrong bits, and the full delay for those with one. At 12 clocks per bit a 2 clock spike early in a start bit can still lose the frame. A spike of 2 clocks or more on an idle bus counts as a start bit, so a real start bit within the same bit is not synced to. The tolerance table above was measured with long pauses. For a frame that starts in the third pause bit they are smaller on the fast side: -0.75 % to +2.00 % at 16 clocks per bit, -0.75 % to +1.75 % at 12, -1.25 % to +2.00 % at 25 (`make adversarial`, 100 runs of 3 frames per step).
 
 ## Where it differs from mkm-can on purpose
 
@@ -140,8 +179,8 @@ make deps       # fetch mkm-can at the pinned commit
 make fce        # the error counters alone, rules 1 to 12
 make compare    # both directions and two nodes
 make bus        # three nodes, own clocks and delays, arbitration
-make errors     # error and overload flags, retry
-make errors-mutants
+make errors     # error frames, retry, error passive, bus-off and recovery
+make errors-mutants  # 43 planted bugs
 make demo       # two nodes start together and one goes quiet
 make tolerance  # how far may the bit rates differ?
 make mutants    # 52 planted bugs
@@ -152,7 +191,7 @@ make formal     # two properties and their planted bugs; needs z3
 
 ## Not done
 
-- **The error counters are a block of their own and not connected yet.** Every error flag is an active one.
+- **No comparison with a controller by somebody else.** That is the next step.
 - A request cannot be taken back, and there is no one-shot mode. The node tries until the frame is out.
 - Two different frames with the same id at the same time are not tested. CAN forbids them.
 - mkm-can's simulator has no pause between frames. The test expects 3 recessive bits there, or 2 as seen by a slower node that reads a faster node's start bit in its third pause bit (43 times).
@@ -161,4 +200,4 @@ make formal     # two properties and their planted bugs; needs z3
 - No registers, receive buffer, filters or interrupts, and no connection to the RISC-V core. A received frame stays on the outputs until the next start bit.
 - The delay in the tests is one number for each node and direction. No model of a real cable, of transceivers or of metastability.
 - No CAN FD.
-- The two implementations are separate code, but they have the same author and the same kind of AI assistant. A shared wrong idea about CAN would not show. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller.
+- The Verilog, `noderef.py` and mkm-can are separate code, but they have the same author and the same kind of AI assistant. A shared wrong idea about CAN would not show. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller.
