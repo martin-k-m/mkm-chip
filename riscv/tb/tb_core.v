@@ -70,8 +70,8 @@ module tb_core;
         end
     end
 
-    parameter LOAD_USE = 1, ALIGN_ADDER = 1;
-    rv32_core #(.RESET_PC(BASE), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER)) dut (
+    parameter LOAD_USE = 1, ALIGN_ADDER = 1, FORWARD = 1;
+    rv32_core #(.RESET_PC(BASE), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD)) dut (
         .clk(clk), .rst(rst),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),

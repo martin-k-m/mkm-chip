@@ -1,16 +1,17 @@
-# RV32I core: every check has one target. See README.md for what each one proves.
+# RV32I core: every check has one target. See README.md for what each one checks.
 #   make setup      fetch the RISC-V compiler, riscv-tests and Spike into deps/
 #   make all        everything below, in order
 #   make soc        the small computer of fpga/soc.v in simulation (SOC.md)
 #   make soc-gates  the same test on the iCE40 netlist
-#   make timing     place and route for the UP5K, clock speed over several seeds
+#   make timing     place and route for the UP5K: size and clock speed of the small
+#                   computer and of the core alone, over several seeds
 # The last two need: pip install -r fpga/requirements.txt
 PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all setup tests random mutants programs synth plot formal formal-ram formal-bugs soc soc-gates timing bitstream flash clean
-all: tests random programs mutants synth soc
+.PHONY: all setup tests random mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-trap-bugs soc soc-gates timing bitstream flash clean
+all: tests traps random programs mutants trap-bugs synth soc
 
 setup:
 	bash tools/setup.sh
@@ -22,6 +23,10 @@ programs:
 	$(PY)/programs.py
 mutants:
 	$(PY)/mutants.py
+traps:
+	$(PY)/traps.py
+trap-bugs:
+	$(PY)/traps.py bugs
 synth:
 	$(PY)/synth.py
 plot:
@@ -32,6 +37,10 @@ formal-ram:
 	$(PY)/formal.py ram
 formal-bugs:
 	$(PY)/formal.py bugs
+formal-traps:
+	$(PY)/formal.py traps
+formal-trap-bugs:
+	$(PY)/formal.py trap-bugs
 soc:
 	$(PY)/soc.py sim
 	$(PY)/soc.py bugs

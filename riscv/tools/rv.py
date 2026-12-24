@@ -37,12 +37,13 @@ def run(cmd, **kw):
 LOAD_USE = 1                                      # the default in rtl/rv32_core.v
 
 
-def build_sim(rtl=None, out=None, predict=True, load_use=LOAD_USE, align_adder=1):
+def build_sim(rtl=None, out=None, predict=True, load_use=LOAD_USE, align_adder=1, forward=1):
     """Compile the core and the testbench with Icarus Verilog."""
     BUILD.mkdir(exist_ok=True)
-    out = out or BUILD / f"sim{int(predict)}{load_use}{align_adder}"
+    out = out or BUILD / f"sim{int(predict)}{load_use}{align_adder}{forward}"
     run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", f"-Ptb_core.PREDICT={int(predict)}",
-         f"-Ptb_core.LOAD_USE={load_use}", f"-Ptb_core.ALIGN_ADDER={align_adder}", "-o", out,
+         f"-Ptb_core.LOAD_USE={load_use}", f"-Ptb_core.ALIGN_ADDER={align_adder}",
+         f"-Ptb_core.FORWARD={forward}", "-o", out,
          *(rtl or RTL), *TB])
     return out
 
@@ -257,7 +258,7 @@ class Predictor:
             self.table[index] = [step.pc, next_pc, 2]
 
 
-def timing(steps, predict=True, load_use=LOAD_USE):
+def timing(steps, predict=True, load_use=LOAD_USE, forward=1):
     """Replay the finished instructions against a model of the pipeline and the
     predictor. Returns (lost clocks as a list of (load-use, flush), None or the
     first place where the core's clock count differs from the model's).
@@ -282,7 +283,9 @@ def timing(steps, predict=True, load_use=LOAD_USE):
             regs[prev.rd] = prev.value or 0
         op = prev.insn & 0x7f
         flush = 0
-        if op == 0x03 and prev.rd:
+        if prev.rd and not forward:               # its reader is in ID while it is in WB
+            ready[prev.rd] = clock + 3
+        elif op == 0x03 and prev.rd:
             ready[prev.rd] = clock + 1 + load_use
         if prev.trap or prev.insn == 0x30200073 or (op == 0x0f and prev.insn >> 12 & 7 == 1) \
                 or guess != cur.pc:
@@ -296,9 +299,9 @@ def timing(steps, predict=True, load_use=LOAD_USE):
     return lost, None
 
 
-def check_timing(steps, predict=True, load_use=LOAD_USE):
+def check_timing(steps, predict=True, load_use=LOAD_USE, forward=1):
     """None, or the first surprise."""
-    return timing(steps, predict, load_use)[1]
+    return timing(steps, predict, load_use, forward)[1]
 
 
 def add_coverage(total, cov):

@@ -26,8 +26,10 @@ jobs:
           key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
       - run: make setup
       - run: make tests
+      - run: make traps
       - run: make random N=1000
       - run: make programs
+      - run: python3 tools/programs.py 1 0               # CPI without forwarding
       - run: make synth
       # The committed figures must be what the simulation draws today.
       - run: make plot && git diff --exit-code docs/img
@@ -53,6 +55,7 @@ jobs:
             riscv/deps/spike
           key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
       - run: make setup
+      - run: make trap-bugs
       - run: make mutants
 
   # The small computer on an iCE40 UP5K: synthesis, the netlist in simulation,
@@ -60,7 +63,7 @@ jobs:
   timing:
     needs: verify                                        # it fills the cache with the compiler
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: riscv
@@ -81,7 +84,7 @@ jobs:
           "$RUNNER_TEMP/fpga/bin/pip" install -r fpga/requirements.txt
           echo "$RUNNER_TEMP/fpga/bin" >> "$GITHUB_PATH"
       - run: make soc-gates
-      - run: make timing SEEDS=5
+      - run: make timing SEEDS=10
       - name: Pack the bitstream (not run on a board)
         run: yowasp-icepack build/soc/pnr-111-1.asc build/soc/soc.bin
       - uses: actions/upload-artifact@v4
@@ -96,4 +99,5 @@ jobs:
             riscv/build/soc/timing.json
             riscv/build/soc/pnr-110-*.log
             riscv/build/soc/pnr-111-*.log
+            riscv/build/soc/pnr-core-111-*.log
             riscv/build/soc/pnr-111-1.asc
