@@ -65,7 +65,7 @@
         assert (g_active_left == 3'd0 || state == S_FLAG);
         assert (!g_after || g_read == 1'b0 || state == S_AFTER);
         assert (!g_after || g_read || (state == S_FLAG && count == 6'd0));
-        assert (g_passive_left == 3'd0 || (state == S_PASSIVE_FLAG && run + g_passive_left <= (g_read ? 3'd6 : 3'd5)));
+        assert (g_passive_left == 3'd0 || (state == S_PASSIVE_FLAG && {1'b0, run} + {1'b0, g_passive_left} <= (g_read ? 4'd6 : 4'd5)));
     end
     always @(posedge clk) if (!init) begin
         assert (g_active_left <= 3'd6 && g_passive_left <= 3'd6);

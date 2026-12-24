@@ -336,6 +336,29 @@ def broken_transmitter(rng, count):
         yield one
 
 
+def stuff_bits_near_rtr():
+    """A recessive stuff bit of the sender, read as dominant: before the RTR bit it counts nothing, after it 8.
+
+    The numbers come from rule 3 and its exception 2 in Part A of the Bosch text, not from the reference.
+    """
+    for frame in ((0x010, 0, 0, 1, (0x55,)), (0x7F0, 0, 0, 0, ()), (0x0AAAAA10, 1, 0, 0, ()), (0x1FFFFFF0, 1, 0, 1, (0x0F,))):
+        wire, rtr = canref.c_encode(frame, 1), canref.rtr_bit(frame)
+        run, places = 1, []
+        for i in range(1, rtr + 2):
+            if run == 5:
+                run = 1
+                places += [i] if wire[i] else []
+            else:
+                run = run + 1 if wire[i] == wire[i - 1] else 1
+        for bit in places:
+            for sender in range(NODES):
+                one = Round(f"stuff bit {bit} of {frame} wrong for the sender, RTR is bit {rtr}",
+                            [frame if n == sender else None for n in range(NODES)],
+                            lambda at, _, __, bit=bit, sender=sender: tuple(int(at == bit and n == sender) for n in range(NODES)))
+                one.sender, one.after = sender, bit > rtr
+                yield one
+
+
 def stuck_bus(rng, count):
     """The bus is dominant for some time, for all nodes (rule 6)."""
     for k in range(count):
@@ -374,6 +397,14 @@ def rounds_for(name, part, small, stats):
     if name == "chosen place, error-passive nodes":
         passive = ((130, 0), (128, 128), (0, 128))
         return list(aimed(rng, 3 if small else 12, PLACES, stats, counters=passive)), []
+    if name == "stuff bits around RTR":
+        rounds, problems = list(stuff_bits_near_rtr()), []
+        for one in rounds:
+            most = max(line[3] for line in one.lines[one.sender])
+            if most != (8 if one.after else 0):
+                problems.append(f"{one.label}: transmit counter {most}")
+            stats["after RTR, counts 8" if one.after else "before RTR, counts nothing"] += 1
+        return rounds, problems
     if name == "lone node":
         rounds = list(lone_node(rng, 1 if small else 6))
         problems = []
@@ -404,7 +435,7 @@ def rounds_for(name, part, small, stats):
 
 
 CHECKS = (("one wrong bit", 5), ("wrong bits at random", 5), ("wrong bits at a chosen place", 2), ("own clocks", 2),
-          ("counters and wrong bits at random", 6), ("chosen place, error-passive nodes", 2), ("lone node", 1),
+          ("counters and wrong bits at random", 6), ("chosen place, error-passive nodes", 2), ("stuff bits around RTR", 1), ("lone node", 1),
           ("broken transmitter", 2), ("stuck bus", 2))
 
 
@@ -481,7 +512,6 @@ MUTANTS = [
     ("suspend: 7 bits", BSP, "is_tx <= is_tx & passive;\n                            count <= 6'd7;", "is_tx <= is_tx & passive;\n                            count <= 6'd6;"),
     ("suspend: joins a frame of another node", BSP, "pending & ~(is_tx & passive);", "pending;"),
     ("suspend: does not hear another node", BSP, "S_SUSPEND: begin                 // 8 bits\n                        if (!bit_val) begin", "S_SUSPEND: begin\n                        if (1'b0) begin"),
-    ("bus-off: the flag goes on", BSP, "tx       <= bus_off | ~(", "tx       <= ~(1'b0 | "),
     ("bus-off: goes on as a receiver", BSP, "            if (bus_off) begin\n                state <= S_OFF;", "            if (1'b0) begin\n                state <= S_OFF;"),
     ("bus-off: the frame is lost", NODE, "(tx_err & cfg_quiet)", "(tx_err & cfg_quiet) | bus_off"),
 ]

@@ -180,7 +180,7 @@ make fce        # the error counters alone, rules 1 to 12
 make compare    # both directions and two nodes
 make bus        # three nodes, own clocks and delays, arbitration
 make errors     # error frames, retry, error passive, bus-off and recovery
-make errors-mutants  # 43 planted bugs
+make errors-mutants  # 42 planted bugs
 make demo       # two nodes start together and one goes quiet
 make tolerance  # how far may the bit rates differ?
 make mutants    # 52 planted bugs

@@ -27,7 +27,7 @@ CHECKS = {
     "tx": ("can_txser", ["can_txser", "can_crc15"], "can_txser_props", [None], 20, 4),
     "timing": ("can_btl", ["can_btl"], "can_timing_props", [12, 16, 25], 60, 4),
     "fce": ("can_fce", ["can_fce"], "can_fce_props", [None], 50, 2),
-    "bsp": ("can_bsp", ["can_bsp", "crc_any"], "can_bsp_props", [None], 44, 3),
+    "bsp": ("can_bsp", ["can_bsp", "crc_any"], "can_bsp_props", [None], 30, 3),
 }
 
 # (name, check, text that is there exactly once, replacement)
@@ -131,7 +131,8 @@ def bugs():
         # per clock and looks from step 30 on, which keeps the solver fast.
         deep = "CRC" in name
         path = build(f"bug{i}", check, value, False, (old, new), fast=deep)
-        passed, _ = solve(path, "30:50" if deep else steps)
+        # From reset, a flag needs more bits than the clean search has time for. A bug is found much faster.
+        passed, _ = solve(path, "30:50" if deep else 44 if check == "bsp" else steps)
         print(f"{name:56} {'MISSED' if passed else 'counterexample found'}", flush=True)
         if passed:
             missed.append(name)

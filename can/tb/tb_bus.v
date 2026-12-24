@@ -152,7 +152,7 @@ module tb_bus;
             go = 1;
             quiet  = 0;
             waited = 0;
-            while ((waiting != 0 || quiet < 20 * 4) && waited < 4 * 2000) begin
+            while ((waiting != 0 || quiet < 20 * 4) && waited < 4 * 800) begin
                 #(tbit / 4000.0);
                 quiet  = bus ? quiet + 1 : 0;
                 waited = waited + 1;
