@@ -34,8 +34,8 @@ From the CI run of 24 Dec 2026 (UTC), with yosys 0.33. Most vectors run at 16 cl
 | The bus stuck dominant for 6 to 400 bits | 600 rounds, all the same | `make errors` |
 | Planted bugs in the error handling | 42 of 42 caught, and 25 of 25 in the counters alone | `make errors-mutants`, `make fce` |
 | Planted bugs in the rest | 51 of 52 caught. The other one, a single flip-flop on the bus input, cannot be seen in simulation | `make mutants` |
-| Size of the node, yosys iCE40 estimate | 922 LUT4 and 340 flip-flops, no latches | `make synth` |
-| each part mapped alone | protocol 506 LUT4 and 160 flip-flops, serializer 151 and 28, bit timing 129 and 22, error counters 103 and 30 | `make synth` |
+| Size of the node, yosys iCE40 estimate | 906 LUT4 and 341 flip-flops, no latches | `make synth` |
+| each part mapped alone | protocol 506 LUT4 and 160 flip-flops, serializer 151 and 28, bit timing 129 and 22, error counters 107 and 31 | `make synth` |
 
 The size is a mapping estimate. There was no place and route and no timing analysis.
 

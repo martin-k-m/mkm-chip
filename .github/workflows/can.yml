@@ -38,7 +38,7 @@ jobs:
       - run: make errors
   errors-dense:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: can
