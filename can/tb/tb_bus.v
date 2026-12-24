@@ -5,7 +5,8 @@
 // A round is one line for the bus and one line for each node:
 //   bit time in ps, for the flips (the sender's), start gap in ps
 //   clock period, delay to the wire, delay from the wire (ps), request? (0/1), when (ps),
-//   id, ext, rtr, dlc, data, number of the bit to flip (-1: none)
+//   id, ext, rtr, dlc, data, number of the bit to flip (-1: none),
+//   spikes: first one (ps after the first start bit), how many, length (ps), distance (ps)
 // The bits are counted from the first start bit on the wire. A round is over when all
 // requests are finished and the wire was recessive for 20 bits.
 `timescale 1ns / 1ps
@@ -13,11 +14,12 @@ module tb_bus;
     parameter integer N = 16;
     localparam integer NODES = 3;
 
-    reg  [NODES-1:0] clk = 0, rst = {NODES{1'b1}}, flip = 0, out = {NODES{1'b1}}, rx = {NODES{1'b1}}, waiting = 0;
+    reg  [NODES-1:0] clk = 0, rst = {NODES{1'b1}}, flip = 0, out = {NODES{1'b1}}, rx = {NODES{1'b1}}, waiting = 0, spiking = 0;
     wire [NODES-1:0] tx;
     wire             bus = &out;
 
     integer per [0:NODES-1], dout [0:NODES-1], din [0:NODES-1], when_ [0:NODES-1], flipbit [0:NODES-1];
+    integer spike [0:NODES-1], spikes [0:NODES-1], spikelen [0:NODES-1], spikegap [0:NODES-1];
     reg         want [0:NODES-1], ext [0:NODES-1], rtr [0:NODES-1];
     reg  [28:0] id   [0:NODES-1];
     reg  [3:0]  dlc  [0:NODES-1];
@@ -49,7 +51,7 @@ module tb_bus;
 
         always #(per[g] / 2000.0) clk[g] = ~clk[g];
         always @(tx[g])          out[g] <= #(dout[g] / 1000.0) tx[g];
-        always @(bus or flip[g]) rx[g]  <= #(din[g] / 1000.0) bus ^ flip[g];
+        always @(bus or flip[g] or spiking[g]) rx[g] <= #(din[g] / 1000.0) bus ^ flip[g] ^ spiking[g];
 
         can_node #(.CLKS_PER_BIT(N)) dut (.clk(clk[g]), .rst(rst[g]), .rx(rx[g]), .tx(tx[g]),
             .tx_valid(req), .tx_ready(ready), .tx_id(id[g]), .tx_ext(ext[g]), .tx_rtr(rtr[g]),
@@ -83,6 +85,15 @@ module tb_bus;
             #(tbit / 1000.0) flip[g] = 0;
         end
 
+        integer k;
+        always @(posedge first) if (spikes[g] > 0) begin
+            #(spike[g] / 1000.0);
+            for (k = 0; k < spikes[g]; k = k + 1) begin
+                spiking[g] = 1; #(spikelen[g] / 1000.0);
+                spiking[g] = 0; #((spikegap[g] - spikelen[g]) / 1000.0);
+            end
+        end
+
         always @(negedge go) begin
             $fdisplay(fout, "H %0d %0d %b", g, nheard, heard);
             heard  = 0;
@@ -101,13 +112,13 @@ module tb_bus;
         end
         fin  = $fopen(in_name, "r");
         fout = $fopen(out_name, "w");
-        for (n = 0; n < NODES; n = n + 1) begin per[n] = 10_000; dout[n] = 0; din[n] = 0; flipbit[n] = -1; end
+        for (n = 0; n < NODES; n = n + 1) begin per[n] = 10_000; dout[n] = 0; din[n] = 0; flipbit[n] = -1; spikes[n] = 0; end
         #100 rst = 0;
         #(14 * N * 10);
         while ($fscanf(fin, "%d %d", tbit, gap) == 2) begin
             for (n = 0; n < NODES; n = n + 1)
-                got = $fscanf(fin, "%d %d %d %b %d %h %b %b %h %h %d", per[n], dout[n], din[n], want[n], when_[n],
-                              id[n], ext[n], rtr[n], dlc[n], data[n], flipbit[n]);
+                got = $fscanf(fin, "%d %d %d %b %d %h %b %b %h %h %d %d %d %d %d", per[n], dout[n], din[n], want[n], when_[n],
+                              id[n], ext[n], rtr[n], dlc[n], data[n], flipbit[n], spike[n], spikes[n], spikelen[n], spikegap[n]);
             #(gap / 1000.0);
             for (n = 0; n < NODES; n = n + 1) waiting[n] = want[n];
             t0 = $time;

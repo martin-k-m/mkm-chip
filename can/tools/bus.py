@@ -30,14 +30,15 @@ def compile_bus(clocks=16, rtl_dir=ROOT, name="bus"):
 class Node:
     """The settings of one node for one round, and the text line for them."""
 
-    def __init__(self, period, out_ps, in_ps, frame=None, when=0, flip=-1):
+    def __init__(self, period, out_ps, in_ps, frame=None, when=0, flip=-1, spikes=(0, 0, 0, 0)):
         self.period, self.out_ps, self.in_ps = period, out_ps, in_ps
-        self.frame, self.when, self.flip = frame, when, flip
+        self.frame, self.when, self.flip, self.spikes = frame, when, flip, spikes
 
     def line(self):
         ident, ext, rtr, dlc, data = self.frame or IDLE_NODE
         return (f"{self.period} {self.out_ps} {self.in_ps} {int(self.frame is not None)} {self.when} "
-                f"{ident:x} {ext} {rtr} {dlc:x} {data_word(data):x} {self.flip}")
+                f"{ident:x} {ext} {rtr} {dlc:x} {data_word(data):x} {self.flip} "
+                + " ".join(map(str, self.spikes)))
 
 
 def simulate(exe, rounds, extra=()):
@@ -161,11 +162,38 @@ def check_turns(exe, clocks, count, rng, stats, delay_ps=CLOCK_PS):
     return differences("turns", simulate(exe, rounds), want)
 
 
+# --------------------------------------------------------------- short spikes
+
+def check_spikes(exe, clocks, count, rng, stats):
+    """1 to 3 spikes of one clock inside one bit of the frame, away from the place where it is read.
+
+    They turn a recessive bit dominant for a moment, or a dominant one recessive. Nothing may be lost.
+    """
+    rounds, want = [], []
+    for _ in range(count):
+        sender, (tbit, nodes) = turns_round(rng, clocks, CLOCK_PS // 4, spread=0.0005)
+        wire = canref.c_encode(nodes[sender].frame, 1)
+        for n, node in enumerate(nodes):
+            node.flip = -1
+            if n != sender:
+                bit = rng.randrange(1, len(wire))
+                at = rng.randint(CLOCK_PS, 3 * CLOCK_PS)
+                node.spikes = (bit * tbit + at, rng.randint(1, 3), CLOCK_PS + 100, 5 * CLOCK_PS // 2)
+                stats["with spikes in a " + ("recessive" if wire[bit] else "dominant") + " bit"] += 1
+        rounds.append((tbit, nodes))
+        want.append(turns_expected(sender, nodes, collections.Counter()))
+    return differences("spikes", simulate(exe, rounds), want)
+
+
 def main():
     stats = collections.Counter()
     count = 1500
-    problems = check_turns(compile_bus(16), 16, count, random.Random("bus"), stats)
+    exe = compile_bus(16)
+    problems = check_turns(exe, 16, count, random.Random("bus"), stats)
     print(f"three nodes, own clocks and delays: {count} frames, {len(problems)} differences")
+    found = check_spikes(exe, 16, 500, random.Random("spikes"), stats)
+    print(f"short spikes inside a frame: 500 frames, {len(found)} differences")
+    problems += found
     for key, value in stats.items():
         print(f"  {value:6} {key}")
     finish(problems)
