@@ -1,6 +1,6 @@
 # mkm-chip
 
-A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register generator in Verilog and SystemVerilog, checked by testbenches that must catch planted bugs. Written to learn digital design and to be able to explain every line.
+A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register generator in Verilog and SystemVerilog, checked by testbenches that must catch planted bugs.
 
 **Nothing here has run on an FPGA, a chip or a board.** It ran in simulation (Icarus Verilog), in yosys and in formal solvers. See [docs/LIMITS.md](docs/LIMITS.md).
 
@@ -13,7 +13,7 @@ A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register g
 - A solver finds no program that breaks one of the 37 RV32I instructions in the first 15 clocks after reset with memories that wait as they like, or 25 with block RAM timing. This is a bounded search with riscv-formal, not a proof: `make formal formal-ram`
 - Traps and CSRs: 13 of 13 official `rv32mi` tests that fit this core, three directed tests, all 4,096 CSR addresses compared with Spike, and 12 formal rules with no counterexample in the first 15 clocks with waits, or 25 with block RAM timing (fewer for the two counters). Also bounded, not a proof. 43 of 43 planted trap bugs are caught in simulation, and all 42 that were tried in the formal check: `make traps trap-bugs formal-traps formal-traps-ram formal-trap-bugs`
 - Planted bugs in simulation: 50 of 50 caught (`make mutants`). In the formal check: 34 of those 50 were tried and 32 caught, and 6 new ones were all caught. The other 16 were not tried there (`make formal-bugs`)
-- It also sits in a small computer with block RAM and a serial port, placed and routed for an iCE40 FPGA: 13.0 MHz, a tool estimate for a 12 MHz board. No board was used. The same tools say what the predictor and forwarding cost: `make timing`, [the table](riscv/README.md#what-the-predictor-and-forwarding-cost)
+- It also sits in a small computer with block RAM and a serial port, placed and routed for an iCE40 FPGA: 13.0 MHz, a tool estimate for a 12 MHz board (with Ubuntu 24.04's own tools the estimate is 11.5 MHz, below it). No board was used. The same tools say what the predictor and forwarding cost: `make timing`, [the table](riscv/README.md#what-the-predictor-and-forwarding-cost)
 
 **2. UART and asynchronous FIFO** (this folder): a serial port, and a FIFO between two clocks.
 
@@ -22,9 +22,9 @@ A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register g
 
 **3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 24 of 24 planted bugs are caught: `python3 scripts/mutants.py`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
 
-**4. [can](can/): a CAN 2.0 node** with arbitration, error frames and bus-off, compared bit by bit with separate C and Python code. It also sits in the small RISC-V computer: [two of them](riscv/CAN.md) exchange 4,095 byte messages over one simulated wire. In simulation only.
+**4. [can](can/): a CAN 2.0 node with arbitration, error frames and bus-off**, compared bit by bit with separate C and Python code and tested on one simulated bus with the OpenCores CAN core. It also sits in the small RISC-V computer: [two of them](riscv/CAN.md) exchange 4,095 byte messages over one simulated wire. That computer nearly fills the FPGA: 96 % of the logic cells and every block RAM, by a tool estimate. In simulation only.
 
-**Not done:** no hardware, no cache, no interrupts. The formal checks of the processor are bounded, and it does not have every machine-mode register. CI runs every check above.
+**Not done:** no hardware, no cache, no interrupts. The formal checks of the processor are bounded and do not cover the setting that the computer with CAN uses (`LOAD_USE = 2`), and it does not have every machine-mode register. Metastability is not modelled, so a missing synchronizer is not caught. The planted bugs were chosen by the project. CI runs every check above.
 
 **AI help:** built with Claude Code (Sonnet 5.5, Sonnet 5.6 and Opus 5.6) as a coding assistant, the checks included. To follow the designs, read [EXPLAIN.md](EXPLAIN.md) and [riscv/EXPLAIN.md](riscv/EXPLAIN.md).
 
