@@ -1,22 +1,30 @@
 # mkm-chip
 
-A small 8N1 UART (transmitter and receiver) in Verilog, with a self-checking testbench, a mutation check and a synthesis check. It also has an asynchronous FIFO that carries bytes from a fast system clock to the transmitter's clock, and a check of that FIFO's safety properties with a formal solver. Written to learn digital design and to be able to explain every line.
+Small digital designs in Verilog, written to learn hardware design and to be able to explain every line. Most of the work is in the checking.
 
-**Everything here ran in simulation (Icarus Verilog), in yosys and in a formal solver (z3). Nothing was put on an FPGA, a chip or a board, and no real serial port was connected.** See [docs/LIMITS.md](docs/LIMITS.md).
+**Nothing here has run on an FPGA, a chip or a board.** It ran in simulation (Icarus Verilog), in yosys and in formal solvers. See [docs/LIMITS.md](docs/LIMITS.md).
 
-AI help: this was written with Claude Code (Sonnet 5.5, Sonnet 5.6 for the async FIFO, and Opus 5.6 for its formal check) as a coding assistant. Read [EXPLAIN.md](EXPLAIN.md) to follow the design.
+## Two-minute summary
 
-## Three parts
+**1. [riscv](riscv/): a five-stage RV32I processor** with forwarding, a load-use stall, a branch predictor and traps. Commands run in `riscv/`.
 
-- **UART and FIFO** (this folder): a serial port and a FIFO between two clocks.
-- **[regforge](regforge/)**: one register map in; a register block (simple bus or AMBA APB), C header and testbench out.
-- **[riscv](riscv/)**: a five-stage RV32I processor, checked against the official tests and Spike.
+- 43 of 43 official `rv32ui` tests pass: `make tests`
+- 1,000 random programs, 1.2 million instructions, match the reference simulator Spike: `make random N=1000`
+- A solver finds no program that breaks one of the 37 RV32I instructions in the first 25 clocks after reset. This is a bounded search with riscv-formal, not a proof: `make formal`
+- 33 of 33 planted bugs are caught in simulation, and 24 of 26 by the formal check: `make mutants`, `make formal-bugs`
 
-All are checked in simulation only.
+**2. UART and asynchronous FIFO** (this folder): a serial port, and a FIFO between two clocks.
 
-A UVM-style testbench in Python (cocotb and pyuvm) for regforge's APB block is in **[uvm](uvm/)**.
+- The FIFO's safety properties hold for any number of steps at depth 4 and 16, by induction, under the assumptions below: `make formal`
+- 80,000 words crossed the two clocks in order, at 100 pairs of clock periods: `make fifo-sim`
 
-## What is in it
+**3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 24 of 24 planted bugs are caught: `python3 scripts/mutants.py`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
+
+**Not done:** no hardware, no cache, no interrupts. The formal check of the processor leaves out the CSRs and most traps. CI runs every check above.
+
+**AI help:** built with Claude Code (Sonnet 5.5, Sonnet 5.6 and Opus 5.6) as a coding assistant, the checks included. To follow the designs, read [EXPLAIN.md](EXPLAIN.md) and [riscv/EXPLAIN.md](riscv/EXPLAIN.md).
+
+## What is in this folder
 
 | File | What |
 |---|---|

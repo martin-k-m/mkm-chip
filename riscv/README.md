@@ -17,6 +17,7 @@ Measured on 23 Dec 2026 with Icarus Verilog, yosys, GCC 15.2 and Spike commit `d
 | Timing of the same programs | every clock matches a second model of the pipeline and the predictor, written in Python | `make random N=1000` |
 | Coverage of hazards, flushes, predictions, traps and byte lanes | 116 of 116 cases hit, the rarest 514 times. 3 cases that must never happen: seen 0 times | `make random N=1000` |
 | Planted bugs | 33 of 33 caught, 9 of them in the predictor | `make mutants` |
+| Bounded formal check with riscv-formal | no counterexample for the 37 RV32I instructions up to clock 25 after reset. 24 planted bugs give one, all by clock 9. [Details](#bounded-formal-check) | `make formal`, `make formal-bugs` |
 | CPI on six C programs | 1.00 to 1.27 with the predictor, 1.26 to 1.61 without | `make programs` |
 | Size, yosys estimate | 10,539 generic cells, 2,555 flip-flops. iCE40 mapping: 2,335 LUT4, 698 flip-flops, 10 block RAMs | `make synth` |
 | Cost of the predictor | without it: 7,948 generic cells, 1,601 flip-flops; iCE40 2,021 LUT4, 581 flip-flops | `make synth` |
@@ -85,6 +86,68 @@ Each row is one bug put in a copy of the core. The numbers say how many tests or
 - The official `fence_i` test passes without the FENCE.I flush. It jumps to the new code, and the flush of that jump hides the bug.
 - `rv32ui` tests user-level instructions, so it is no surprise that it misses most trap bugs. The machine-mode suite `rv32mi` was not run.
 
+### Bounded formal check
+
+[riscv-formal](https://github.com/YosysHQ/riscv-formal) (commit `c992aa61`) has its own model of every RV32I instruction. A simulation tries some programs. Here a solver looks for any program, any memory answers and any register contents that make the core break a rule. The core reports each finished instruction through an RVFI port that only this check compiles.
+
+**It is a bounded search, not a proof.** Clock 0 is the reset and the first instruction finishes in clock 5. Nothing is said about later clocks than the ones in the table.
+
+| Check | What must be true | Clocks | Result |
+|---|---|---|---|
+| `insn_*`, 37 checks | result, next pc, memory address, byte lanes and store data are right, and a misaligned access or jump traps | 5 to 25 | no counterexample |
+| `reg` | an instruction reads the value that the last older instruction wrote | 5 to 18 | no counterexample |
+| `pc_fwd` | the next instruction to finish is the one at the next pc, also into a trap handler | 5 to 25 | no counterexample |
+| `liveness` | the next instruction finishes at most 3 clocks later | 8 to 25 | no counterexample |
+| `ill` | the all-zero instruction traps and writes nothing | 5 to 25 | no counterexample |
+| `bus_imem` | the instruction is the word that the memory holds at its pc | 5 to 25 | no counterexample |
+| `bus_dmem` | a load sees the older stores, and nothing else writes | 5 to 25 | no counterexample |
+| `pc_bwd`, `causal`, `unique` | instructions finish once and in order | 5 or 8 to 25 | no counterexample, but see below |
+| `cover` | ten finished instructions, a right guess of the predictor and a trap with its handler all fit in 15 clocks | 15 | all reached |
+
+From the CI run of 24 Dec 2026 (UTC): 954 solver runs, yosys 0.72 and bitwuzla 0.9.1. No bug was found in the core.
+
+`make formal-bugs` shows that the checks can fail. It tries one clock after the other until the solver finds a counterexample:
+
+| Planted bug | Check | Result |
+|---|---|---|
+| no forwarding from MEM to rs1 | `reg` | counterexample at clock 6 |
+| no forwarding from WB to rs2 | `reg` | counterexample at clock 7 |
+| WB wins over MEM (older value) | `reg` | counterexample at clock 7 |
+| no register file bypass for rs2 | `reg` | counterexample at clock 8 |
+| no load-use stall | `reg` | counterexample at clock 6 |
+| load-use stall ignores rs2 | `reg` | counterexample at clock 6 |
+| trapped load still writes rd | `reg` | counterexample at clock 9 |
+| x0 is forwarded from MEM | `insn_add` | counterexample at clock 6 |
+| jump does not flush ID | `pc_fwd` | counterexample at clock 6 |
+| jump does not flush IF | `pc_fwd` | counterexample at clock 7 |
+| stall beats a trap | `pc_fwd` | counterexample at clock 8 |
+| a stalled instruction runs twice | `pc_fwd` | counterexample at clock 7 |
+| predictor: not-taken guess is never checked | `insn_beq` | counterexample at clock 8 |
+| predictor: a non-jump is never checked | `insn_addi` | counterexample at clock 8 |
+| branch compares the old rs2 | `insn_blt` | counterexample at clock 6 |
+| branch offset is not sign-extended | `insn_bne` | counterexample at clock 5 |
+| JALR keeps bit 0 of the target | `insn_jalr` | counterexample at clock 5 |
+| LB is not sign-extended | `insn_lb` | counterexample at clock 5 |
+| SH always writes the low half | `insn_sh` | counterexample at clock 5 |
+| SRA shifts in zeros | `insn_sra` | counterexample at clock 5 |
+| opcode 0 is not illegal | `ill` | counterexample at clock 5 |
+| ID takes the next word during a stall | `bus_imem` | counterexample at clock 7 |
+| trapped store still writes memory | `bus_dmem` | counterexample at clock 8 |
+| stall does not look at ex_valid | `liveness` | counterexample at clock 8 |
+| FENCE.I does not flush | `pc_fwd` | nothing found up to clock 25 |
+| stall after every load | `liveness` | nothing found up to clock 25 |
+| jump does not flush IF, again | `pc_bwd` | nothing found up to clock 25 |
+
+The last three are outside what these checks can see. FENCE.I matters only when a program rewrites its own code. A stall after every load is slow but correct, and still within the 3 clocks. `pc_bwd` is explained below. The simulation above catches both bugs.
+
+What this does not cover:
+
+- CSR instructions and values, `mret`, `ecall`, `ebreak`, `fence`, `fence.i` and `wfi` have no check of their own. They can be anywhere in the history, so the register and pc checks see them. That a trap happens is checked for misaligned addresses and the all-zero word only. `mepc`, `mcause`, `mtval` and other illegal instructions are not checked.
+- The memories answer in the same clock, as everywhere here. Their values are free: two reads of one address may differ. Only `bus_imem` and `bus_dmem` hold one address constant or follow its stores. No check ties the two memories together, so self-modifying code is outside.
+- Reset is held for one clock and never used again. The registers start with any value.
+- `pc_bwd`, `causal` and `unique` are made for cores that finish instructions out of order. This core has one exit and a counter there, so they can hardly fail. The last row of the table shows it for `pc_bwd`. No bug was planted for the other two.
+- The RVFI port has the same author as the core. If it reports something wrong, a check can miss a bug.
+
 ### Clocks per instruction
 
 ![Where the clocks go in six C programs](docs/img/cpi.svg)
@@ -111,6 +174,8 @@ make random N=1000    # random programs against Spike, with coverage
 make programs         # CPI of six C programs
 make mutants          # 33 planted bugs
 make synth            # yosys cell counts
+make formal           # bounded formal check. Needs sby, yosys and bitwuzla, not `make setup`
+make formal-bugs      # 26 planted bugs for the formal check
 make plot             # draws the figures again (after make programs)
 ```
 
@@ -127,6 +192,8 @@ make plot             # draws the figures again (after make programs)
 | `tools/randprog.py` | the random program generator |
 | `tools/rv.py` | runs the core and Spike, compares them, holds the timing model |
 | `tools/mutants.py` | the planted bugs |
+| `tools/formal.py` | runs riscv-formal on the core and on planted bugs |
+| `formal/checks.cfg`, `formal/wrapper.sv` | which checks run, and the core with free memories around it |
 | `sw/misaligned.S` | trap handler that does misaligned loads and stores in software |
 
 ## Limits
@@ -137,5 +204,6 @@ make plot             # draws the figures again (after make programs)
 - RV32I with `Zicsr` and `Zifencei`, machine mode only. No interrupts, no M or C extension.
 - The core traps on misaligned loads and stores. The official test `ma_data` passes with the software handler above, which is linked in for that test only.
 - Spike is compared after the run, from two logs. It is the same check as lockstep, but it does not stop the simulation at the first difference.
+- The formal check is bounded: 25 clocks after reset, 18 for the register check. It is no proof either.
 - Random tests and coverage are not proof, and the coverage list was written by the author of the core.
 - Cell counts are a mapping estimate from yosys. No place and route, and no clock speed is claimed.

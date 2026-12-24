@@ -68,9 +68,11 @@ BUGS = [
     ("ID takes the next word during a stall", "bus_imem", True),
     ("trapped store still writes memory", "bus_dmem", True),
     ("stall does not look at ex_valid", "liveness", True),
-    # Outside what these checks can see.
+    # Outside what these checks can see. pc_bwd waits for a younger instruction that
+    # finishes before an older one, which cannot happen in this pipeline.
     ("FENCE.I does not flush", "pc_fwd", False),
     ("stall after every load", "liveness", False),
+    ("jump does not flush IF", "pc_bwd", False),
 ]
 
 
@@ -170,7 +172,7 @@ def bugs():
                 print(log[-3000:], flush=True)
     wanted = sum(want for *_, want in BUGS)
     print(f"formal: a counterexample for {found} of {wanted} planted bugs that these checks should see. "
-          f"{len(BUGS) - wanted} more are outside what they can see")
+          f"In {len(BUGS) - wanted} more runs the bug is outside what the check can see")
     return good == len(BUGS)
 
 

@@ -78,6 +78,10 @@ Before the predictor, a return address (from `jal`) could never be forwarded: a 
 
 **5. Planted bugs.** `tools/mutants.py` breaks the core in 33 ways, one at a time, and records which checks notice.
 
+**6. A bounded formal check.** Random programs only find what they happen to try. riscv-formal turns the core into logic and asks a solver for any program that breaks a rule. Example: `reg` picks one register and one instruction, remembers the last value written to that register, and compares it with the value the instruction used in EX. If forwarding or the stall is wrong, the solver can build a program that shows it. Take away the load-use stall and it needs only two instructions, a load and its user.
+
+The solver looks at a fixed number of clocks after the reset. The pipeline is five stages deep and every planted bug shows by clock 9, so 25 clocks leave some room. But that is an argument, not a proof. The tables and the gaps are in the [README](README.md#bounded-formal-check).
+
 ## Weak points
 
 - Memory answers in the same clock. Real memory and caches do not. There is no way to wait for slow memory, so this core cannot be connected to one as it is.
@@ -85,5 +89,5 @@ Before the predictor, a return address (from `jal`) could never be forwarded: a 
 - `WFI` does nothing, which the spec allows. It is not compared with Spike, because Spike waits there for an interrupt.
 - The CSRs are only checked as far as the random programs read them. `misa`, the id registers and odd values in `mstatus` are not covered.
 - The coverage list, the random generator and the planted bugs have the same author as the core. The official tests and Spike do not.
-- Random testing is not proof. There is no formal check of this core.
+- Random testing is not proof. The formal check is bounded to the first clocks after a reset and leaves out the CSRs.
 - No timing analysis was run, so the clock speed is unknown. The path from forwarding through the adder to the pc is probably the longest.
