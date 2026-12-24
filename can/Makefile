@@ -3,8 +3,8 @@
 #   make all        everything below
 MKM_CAN := 15f4c8a1a1960388b822a127bfb375d6bd2e3fa7
 
-.PHONY: all deps compare bus demo tolerance mutants synth adversarial formal clean
-all: compare bus demo tolerance mutants synth adversarial formal
+.PHONY: all deps fce compare bus demo tolerance mutants synth adversarial formal clean
+all: fce compare bus demo tolerance mutants synth adversarial formal
 
 deps: deps/mkm-can/.fetched-$(MKM_CAN)
 deps/mkm-can/.fetched-$(MKM_CAN):
@@ -14,6 +14,9 @@ deps/mkm-can/.fetched-$(MKM_CAN):
 	git -C deps/mkm-can checkout -q FETCH_HEAD
 	touch $@
 
+fce:
+	python3 tools/fce.py
+	python3 tools/fce.py mutants
 compare: deps
 	python3 tools/compare.py
 bus: deps
