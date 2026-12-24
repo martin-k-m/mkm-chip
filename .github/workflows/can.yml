@@ -36,6 +36,41 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y iverilog
       - run: make deps
       - run: make errors
+  interop:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [talk, errors, each]
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: can
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      # The other CAN controller comes from freecores/can at the commit in the Makefile.
+      - run: make deps deps-interop
+      - run: make interop-${{ matrix.check }}
+  timing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: can
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install yosys and nextpnr at the pinned versions
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fpga"
+          "$RUNNER_TEMP/fpga/bin/pip" install -r fpga/requirements.txt
+          echo "$RUNNER_TEMP/fpga/bin" >> "$GITHUB_PATH"
+      - run: make timing
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: can-timing
+          path: can/build/pnr/*.json
   errors-dense:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
