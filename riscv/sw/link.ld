@@ -12,4 +12,6 @@ SECTIONS
   .bss    : { *(.bss .bss.* .sbss .sbss.* COMMON) }
   _end = .;
   _stack_top = 0x80020000;
+  _fault_port = tohost;
+  _fault_code = 3;            /* the run ends as "case 1 failed" */
 }

@@ -25,10 +25,118 @@ jobs:
             riscv/deps/spike
           key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
       - run: make setup
+      - run: python3 tools/demo.py check                # sw/soc/hello.hex is current
       - run: make tests
+      - run: make traps
+        if: ${{ !cancelled() }}
+      - run: make reset
+        if: ${{ !cancelled() }}
+      - run: python3 tools/soc.py faults
+        if: ${{ !cancelled() }}
       - run: make random N=1000
       - run: make programs
-      - run: make mutants
+      - run: python3 tools/programs.py 2                 # CPI of the LOAD_USE = 2 variant
+      - run: python3 tools/programs.py 1 0               # CPI without forwarding
       - run: make synth
       # The committed figures must be what the simulation draws today.
       - run: make plot && git diff --exit-code docs/img
+      # The other variants of the core, on random programs too.
+      - run: python3 tools/random_compare.py 200 0 LOAD_USE=2
+      - run: python3 tools/random_compare.py 200 0 PREDICT=0
+      - run: python3 tools/random_compare.py 200 0 FORWARD=0
+      - run: python3 tools/random_compare.py 200 0 ALIGN_ADDER=0
+      - run: make soc
+
+  # `make demo` the way a reader runs it: no RISC-V compiler, no cache. Once with
+  # the pinned yosys and nextpnr, once with the ones that Ubuntu ships.
+  demo:
+    strategy:
+      fail-fast: false
+      matrix:
+        tools: [pinned, ubuntu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - if: matrix.tools == 'pinned'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fpga"
+          "$RUNNER_TEMP/fpga/bin/pip" install -r fpga/requirements.txt
+          echo "$RUNNER_TEMP/fpga/bin" >> "$GITHUB_PATH"
+      - if: matrix.tools == 'ubuntu'
+        run: sudo apt-get install -y yosys nextpnr-ice40
+      - name: make demo, with no step skipped
+        shell: bash
+        run: |
+          time make demo | tee demo.log
+          ! grep -q 'skipped\|not run here' demo.log
+
+  # The planted bugs take the longest, so they have a job of their own.
+  bugs:
+    needs: verify                                        # it fills the cache with the compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog device-tree-compiler
+      - uses: actions/cache@v4
+        with:
+          path: |
+            riscv/deps/gcc
+            riscv/deps/riscv-tests
+            riscv/deps/spike
+          key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
+      - run: make setup
+      - run: make trap-bugs
+      - run: make mutants
+
+  # The small computer on an iCE40 UP5K: synthesis, the netlist in simulation,
+  # place and route, static timing. No board is involved. Fails below 12 MHz.
+  timing:
+    needs: verify                                        # it fills the cache with the compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog device-tree-compiler
+      - uses: actions/cache@v4
+        with:
+          path: |
+            riscv/deps/gcc
+            riscv/deps/riscv-tests
+            riscv/deps/spike
+          key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
+      - run: make setup
+      - name: Install yosys and nextpnr at the pinned versions
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fpga"
+          "$RUNNER_TEMP/fpga/bin/pip" install -r fpga/requirements.txt
+          echo "$RUNNER_TEMP/fpga/bin" >> "$GITHUB_PATH"
+      - run: make soc-gates
+      - run: make timing SEEDS=10
+      - name: Pack the bitstream (not run on a board)
+        run: yowasp-icepack build/soc/pnr-111-1.asc build/soc/soc.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitstream
+          path: riscv/build/soc/soc.bin
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing
+          path: |
+            riscv/build/soc/timing.json
+            riscv/build/soc/pnr-110-*.log
+            riscv/build/soc/pnr-111-*.log
+            riscv/build/soc/pnr-core-111-*.log
+            riscv/build/soc/pnr-111-1.asc
