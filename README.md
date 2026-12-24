@@ -22,7 +22,7 @@ A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register g
 
 **3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 24 of 24 planted bugs are caught: `python3 scripts/mutants.py`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
 
-**4. [can](can/): a CAN 2.0 frame transmitter and receiver**, compared bit by bit with separate C code.
+**4. [can](can/): a CAN 2.0 frame transmitter and receiver with arbitration**, compared bit by bit with separate C code.
 
 **Not done:** no hardware, no cache, no interrupts. The formal checks of the processor are bounded, and it does not have every machine-mode register. CI runs every check above.
 

@@ -6,6 +6,7 @@
    or different in a few places. follow() takes the CAN 2.0 view there and writes a note. Where it writes
    no note, both must agree. compare.py checks that.
 """
+import collections
 import ctypes
 import os
 import subprocess
@@ -30,17 +31,23 @@ class Bits(ctypes.Structure):
 
 
 def load():
-    """Compile mkm-can's can.c, unchanged, into a shared library."""
+    """Compile mkm-can's can.c and can_bus.c, unchanged, into a shared library."""
     os.makedirs(BUILD, exist_ok=True)
     path = os.path.join(BUILD, "libmkmcan.so")
     subprocess.run(["gcc", "-O2", "-shared", "-fPIC", "-I", os.path.join(DEPS, "include"),
-                    os.path.join(DEPS, "src", "can.c"), "-o", path], check=True)
+                    os.path.join(DEPS, "src", "can.c"), os.path.join(DEPS, "src", "can_bus.c"), "-o", path], check=True)
     lib = ctypes.CDLL(path)
     lib.can_crc.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint]
     lib.can_crc.restype = ctypes.c_uint32
     lib.can_encode_bits.argtypes = [ctypes.POINTER(Frame), ctypes.c_bool, ctypes.POINTER(Bits)]
     lib.can_decode_bits.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(Frame),
                                     ctypes.POINTER(ctypes.c_bool)]
+    lib.can_bus_init.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    lib.can_bus_add_node.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    lib.can_bus_send.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(Frame)]
+    lib.can_bus_recv.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(Frame)]
+    lib.can_bus_step.argtypes = [ctypes.c_void_p]
+    lib.can_bus_step.restype = ctypes.c_bool
     return lib
 
 
@@ -49,17 +56,60 @@ LIB = load()
 
 # A frame here is a tuple: (id, ext, rtr, dlc, data bytes). Remote frames have no data bytes.
 
-def c_encode(frame, ack):
-    """The wire bits of a frame according to mkm-can."""
+def to_c(frame):
     ident, ext, rtr, dlc, data = frame
     f = Frame(id=ident, flags=ext * EXT | rtr * RTR, len=dlc)
     for i, byte in enumerate(data):
         f.data[i] = byte
+    return f
+
+
+def from_c(f):
+    rtr = (f.flags >> 1) & 1
+    return f.id, f.flags & 1, rtr, f.len, () if rtr else tuple(f.data[:f.len])
+
+
+def c_encode(frame, ack, arbitration_only=False):
+    """The wire bits of a frame according to mkm-can, or only those up to the end of arbitration."""
     out = Bits()
-    status = LIB.can_encode_bits(ctypes.byref(f), bool(ack), ctypes.byref(out))
+    status = LIB.can_encode_bits(ctypes.byref(to_c(frame)), bool(ack), ctypes.byref(out))
     if status != 0:
         raise ValueError(f"mkm-can refuses to encode {frame}: {status}")
-    return list(out.bits[:out.n])
+    return list(out.bits[:out.arb_end if arbitration_only else out.n])
+
+
+class Bus:
+    """mkm-can's bus simulator: who wins arbitration, and what does everybody receive?"""
+
+    def __init__(self, nodes):
+        self.memory = ctypes.create_string_buffer(1 << 18)      # more than sizeof(can_bus_t)
+        self.nodes = nodes
+        self.waiting = collections.Counter()
+        if LIB.can_bus_init(self.memory, 500_000) != 0:
+            raise ValueError("can_bus_init")
+        for n in range(nodes):
+            if LIB.can_bus_add_node(self.memory, False) != n:
+                raise ValueError("can_bus_add_node")
+
+    def send(self, node, frame):
+        if LIB.can_bus_send(self.memory, node, ctypes.byref(to_c(frame))) != 0:
+            raise ValueError(f"can_bus_send refuses {frame}")
+        self.waiting[node] += 1
+
+    def step(self):
+        """Play one frame. Returns (nodes that sent it, frame), or None if nobody had one."""
+        if not LIB.can_bus_step(self.memory):
+            return None
+        received, f = {}, Frame()
+        for n in range(self.nodes):
+            if LIB.can_bus_recv(self.memory, n, ctypes.byref(f)) == 0:
+                received[n] = from_c(f)
+        senders = [n for n in range(self.nodes) if n not in received]
+        if len(set(received.values())) != 1 or not all(self.waiting[n] for n in senders):
+            raise ValueError(f"mkm-can's bus: unexpected {received}")
+        for n in senders:
+            self.waiting[n] -= 1
+        return senders, next(iter(received.values()))
 
 
 def c_decode(wire):
@@ -80,9 +130,7 @@ def c_decode(wire):
         return verdict, n, None
     if f.flags & ~(EXT | RTR):
         return f"flags {f.flags}", n, None
-    rtr = (f.flags >> 1) & 1
-    data = () if rtr else tuple(f.data[:f.len])
-    return verdict, n, (f.id, f.flags & 1, rtr, f.len, data)
+    return verdict, n, from_c(f)
 
 
 def crc15(bits):

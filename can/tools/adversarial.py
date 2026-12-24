@@ -81,7 +81,7 @@ class Log:
 
     def sent(self, clocks, k, length):
         """The k-th frame on the tx pin: (start time, `length` bits). The node's own ACK pulses
-        are on the same pin, so a frame is looked for from the moment its request was taken."""
+        are on the same pin, so the testbench logs which edges are start bits."""
         start = next((t for t, level in self.edges if not level and t >= self.accepted[k]), None)
         if start is None:
             return None, []
@@ -158,7 +158,7 @@ def expect_sent(case, frames, spacing=False):
     """These frames on the tx pin, bit for bit, each reported done and not acknowledged."""
     def check(log):
         if len(log.accepted) != len(frames) or len(log.done) != len(frames):
-            return f"{len(log.accepted)} requests taken and {len(log.done)} done, wanted {len(frames)}"
+            return f"{len(log.accepted)} frames started and {len(log.done)} done, wanted {len(frames)}"
         before = None
         for k, frame in enumerate(frames):
             wire = canref.build(frame, 0)
@@ -371,6 +371,28 @@ def attack_reset_rx(new, clocks, rng, scale):
         case.checks.append(check)
 
 
+def attack_reset_request(new, clocks, rng, scale):
+    """Reset at every bit of a received frame, with a request right after it: wait for the end of the frame."""
+    wire = canref.c_encode(PLAIN, 1)
+    for bit in range(1, len(wire) - 11):
+        case = new(f"reset and request in bit {bit} of a received frame")
+        case.send(wire[:bit])
+        case.ops.append("R 1")
+        case.hold(wire[bit], 3 * CLOCK)
+        case.ops += ["F", "R 0"]
+        case.request(ZEROS)
+        case.hold(wire[bit], case.bit - 3 * CLOCK)
+        case.send(wire[bit + 1:])
+        end = case.time
+        case.idle(90)
+
+        def check(log, end=end, case=case):
+            if any(t < end for t, level in log.edges if level == 0):
+                return "own bits on the bus before the other frame was over"
+            return expect_sent(case, [ZEROS])(log)
+        case.checks.append(check)
+
+
 def attack_reset_tx(new, clocks, rng, scale):
     """Reset at every bit of a frame that the node sends."""
     wire = canref.build(PLAIN, 0)
@@ -442,7 +464,7 @@ def attack_request_during_rx(new, clocks, rng, scale):
 
 
 ATTACKS = [attack_glitch_start, attack_glitch_one, attack_glitch_many, attack_glitch_run, attack_spike_on_idle,
-           attack_phase, attack_drift, attack_truncated, attack_stuck, attack_garbage, attack_reset_rx,
+           attack_phase, attack_drift, attack_truncated, attack_stuck, attack_garbage, attack_reset_rx, attack_reset_request,
            attack_reset_tx, attack_back_to_back, attack_request_during_rx]
 
 
@@ -492,24 +514,22 @@ def third_bit(exe, clocks):
     return 0 not in bad and low <= -2 and high >= 2
 
 
-TIME, TX, RX = "rtl/can_bit_timing.v", "rtl/can_tx.v", "rtl/can_rx.v"
+TIME, SER, BSP = "rtl/can_btl.v", "rtl/can_txser.v", "rtl/can_bsp.v"
 
 # (name, file, text that is there exactly once, replacement)
 MUTANTS = [
-    ("timing: a second resync in one bit", TIME, "may     = ~synced & last;", "may     = last;"),
-    ("timing: resync after a dominant sample", TIME, "may     = ~synced & last;", "may     = ~synced;"),
-    ("timing: a second hard sync inside the start bit", TIME, "(held != HOLD) & falling", "falling"),
-    ("timing: a 1 clock spike locks the hard sync", TIME, "(CLKS_PER_BIT / 8 > 1) ? CLKS_PER_BIT / 8 : 2;", "1;"),
-    ("sender: reset leaves the line as it is", TX,
-     "            line      <= 1'b1;\n        end else if (accept)", "        end else if (accept)"),
-    ("sender: reset does not stop the frame", TX,
-     "state     <= S_IDLE;\n            count     <= 6'd0;", "count     <= 6'd0;"),
-    ("sender: the run of the frame before stays", TX,
-     "last      <= 1'b0;\n            run       <= 3'd1;", "last      <= 1'b0;"),
-    ("sender: starts while another frame is on the bus", TX, "~busy & bus_idle & bit_start", "~busy & bit_start"),
-    ("receiver: no wait for 11 recessive bits after reset", RX,
+    ("timing: a second resync in one bit", TIME, "may   = last_sample & ~synced;", "may   = last_sample;"),
+    ("timing: resync after a dominant sample", TIME, "may   = last_sample & ~synced;", "may   = ~synced;"),
+    ("timing: a second hard sync inside the start bit", TIME, "hard_en & (held != hold);", "hard_en;"),
+    ("timing: a 1 clock spike locks the hard sync", TIME, "(cfg_sjw == 2'd0) ? 3'd2 : jump[2:0];", "3'd1;"),
+    ("sender: reset leaves the line as it is", BSP, "            tx          <= 1'b1;\n", ""),
+    ("sender: reset does not stop the frame", BSP, "            is_tx       <= 1'b0;\n            tx_acked    <=", "            tx_acked    <="),
+    ("sender: the run of the frame before stays", SER,
+     "last  <= 1'b0;\n            run   <= 3'd1;", "last  <= 1'b0;"),
+    ("sender: starts while another frame is on the bus", BSP, "(state == S_IDLE) & pending;", "pending;"),
+    ("receiver: no wait for 11 recessive bits after reset", BSP,
      "state       <= S_WAIT;\n            count", "state       <= S_IDLE;\n            count"),
-    ("receiver: a dominant bit does not restart the delimiter", RX,
+    ("receiver: a dominant bit does not restart the delimiter", BSP,
      "if (!bit_val) begin\n                            count <= 6'd7;",
      "if (!bit_val) begin\n                            count <= count;"),
 ]

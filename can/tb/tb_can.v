@@ -5,11 +5,18 @@
 //   +MODE=rx    the testbench plays bit strings, each at its own speed. The log holds
 //               frames, errors and ACK pulses, with the number of the bit they came in.
 //   +MODE=race  node a gets a request to send close to the moment when the testbench starts
-//               a frame. Node b listens.
+//               a frame, or during a frame after which the testbench starts the next one in
+//               the third pause bit. The testbench stops when it loses arbitration. Node b listens.
 //   +MODE=loop  nodes a and b, on clocks that differ by 0.4 %, send in turns.
 `timescale 1ns / 1ps
 module tb_can;
-    parameter integer N = 16;
+    // The same bit timing for all nodes. Without other values: 1 clock per quantum, sample at 3/4.
+    parameter integer N = 16;                        // clocks per bit
+    parameter integer BRP = 1, TSEG1 = N * 3 / 4 - 1, TSEG2 = N / BRP - 1 - TSEG1, SJW = N / 8;
+    localparam [7:0] CFG_BRP   = BRP - 1;
+    localparam [4:0] CFG_TSEG1 = TSEG1 - 1;
+    localparam [3:0] CFG_TSEG2 = TSEG2 - 1;
+    localparam [1:0] CFG_SJW   = SJW - 1;
 
     reg clka = 0, clkb = 0, rst = 1, rst_b = 1;
     always #5.00 clka = ~clka;
@@ -21,7 +28,7 @@ module tb_can;
     reg         ext, rtr;
     reg  [3:0]  dlc;
     reg  [63:0] data;
-    wire        txa, txb, rda, rdb, dna, dnb, aka, akb, oka, okb, era, erb;
+    wire        txa, txb, rda, rdb, lsa, dna, dnb, aka, akb, oka, okb, era, erb;
     wire [28:0] ida, idb;
     wire        exa, exb, rra, rrb;
     wire [3:0]  dla, dlb;
@@ -29,13 +36,15 @@ module tb_can;
     wire [1:0]  eca, ecb;
     wire        bus = txa & txb & line & ext_drive;
 
-    can_node #(.CLKS_PER_BIT(N)) a (.clk(clka), .rst(rst), .rx(bus), .tx(txa),
+    can_node a (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+            .clk(clka), .rst(rst), .rx(bus), .tx(txa),
         .tx_valid(va), .tx_ready(rda), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
-        .tx_data(data), .tx_done(dna), .tx_acked(aka), .rx_valid(oka), .rx_id(ida), .rx_ext(exa),
+        .tx_data(data), .tx_done(dna), .tx_acked(aka), .tx_lost(lsa), .tx_err(), .rx_valid(oka), .rx_id(ida), .rx_ext(exa),
         .rx_rtr(rra), .rx_dlc(dla), .rx_data(daa), .rx_err(era), .rx_err_code(eca));
-    can_node #(.CLKS_PER_BIT(N)) b (.clk(clkb), .rst(rst_b), .rx(bus), .tx(txb),
+    can_node b (.cfg_brp(CFG_BRP), .cfg_tseg1(CFG_TSEG1), .cfg_tseg2(CFG_TSEG2), .cfg_sjw(CFG_SJW),
+            .clk(clkb), .rst(rst_b), .rx(bus), .tx(txb),
         .tx_valid(vb), .tx_ready(rdb), .tx_id(id), .tx_ext(ext), .tx_rtr(rtr), .tx_dlc(dlc),
-        .tx_data(data), .tx_done(dnb), .tx_acked(akb), .rx_valid(okb), .rx_id(idb), .rx_ext(exb),
+        .tx_data(data), .tx_done(dnb), .tx_acked(akb), .tx_lost(), .tx_err(), .rx_valid(okb), .rx_id(idb), .rx_ext(exb),
         .rx_rtr(rrb), .rx_dlc(dlb), .rx_data(dab), .rx_err(erb), .rx_err_code(ecb));
 
     reg [8*8-1:0]   mode;
@@ -104,10 +113,13 @@ module tb_can;
     end
 
     // -------------------------------------------------------------- loop
-    integer waited;
+    integer         waited, arb, nlead, k;
+    reg [255:0]     lead;
+    reg             beaten;
     always @(posedge clka) if ((mode == "loop" || mode == "race") && !rst) begin
         if (oka) $fdisplay(fout, "R a %h %b %b %h %h", ida, exa, rra, dla, daa);
         if (era) $fdisplay(fout, "E a %0d", eca);
+        if (lsa) $fdisplay(fout, "L a");
     end
     always @(posedge clkb) if ((mode == "loop" || mode == "race") && !rst) begin
         if (okb) $fdisplay(fout, "R b %h %b %b %h %h", idb, exb, rrb, dlb, dab);
@@ -163,7 +175,8 @@ module tb_can;
             #(20 * N * 10);
         end else if (mode == "race") begin
             @(posedge clkb) #1 rst_b = 0;
-            while ($fscanf(fin, "%d %d %h %h %h %h %h %d %b", per, frac, id, ext, rtr, dlc, data, nb, v) == 9) begin
+            while ($fscanf(fin, "%d %d %h %h %h %h %h %d %d %b %d %b", per, frac, id, ext, rtr, dlc, data,
+                           arb, nb, v, nlead, lead) == 12) begin
                 #(20 * N * 10 + frac / 1000.0);
                 fork
                     begin                                    // the request, `per` ps from now
@@ -177,6 +190,13 @@ module tb_can;
                     end
                     begin                                    // the other frame, one bit from now
                         #(N * 10);
+                        for (k = 0; k < nlead; k = k + 1) begin
+                            line = lead[nlead - 1 - k];
+                            #(N * 10);
+                        end
+                        line = 1;
+                        if (nlead != 0) #(2 * N * 10);
+                        beaten = 0;
                         if (txa) begin
                             line = 0;
                             #22;                             // the input flip-flops of node a need 2 clocks
@@ -187,9 +207,10 @@ module tb_can;
                         end else begin
                             $fdisplay(fout, "P");
                             #(N * 10 - 22);
-                            for (i = 1; i < nb; i = i + 1) begin
+                            for (i = 1; i < nb && !beaten; i = i + 1) begin
                                 line = v[nb - 1 - i];
                                 #(N * 5);
+                                beaten = (i < arb) && line && !bus;   // a real node would stop as well
                                 if (i == nb - 9) $fdisplay(fout, "K %b", !txa);   // node a's own ACK
                                 #(N * 5);
                             end

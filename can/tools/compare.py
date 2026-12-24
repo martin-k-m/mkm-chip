@@ -2,7 +2,7 @@
 """Compare the Verilog CAN node with mkm-can's C encoder and decoder, bit by bit.
 
   python3 tools/compare.py            everything at 16 clocks per bit, and less at 12 and 25
-  python3 tools/compare.py tolerance  how far may the sender's bit rate be off?
+  python3 tools/compare.py tolerance  how far may two bit rates be apart, in good frames without delay?
 
 Needs iverilog, gcc and deps/mkm-can (make deps). Exits with 1 on any difference.
 """
@@ -15,8 +15,8 @@ import sys
 import canref
 from canref import BUILD, ROOT
 
-RTL = [f"rtl/{name}.v" for name in ("can_crc15", "can_bit_timing", "can_tx", "can_rx", "can_node")]
-CODES = {"1": "stuff", "2": "form", "3": "crc"}
+RTL = [f"rtl/{name}.v" for name in ("can_crc15", "can_btl", "can_txser", "can_bsp", "can_node")]
+CODES = {"0": "bit", "1": "stuff", "2": "form", "3": "crc"}
 CLOCK_PS = 10_000
 
 
@@ -246,20 +246,48 @@ def received(node, frame):
     return f"R {node} {ident:08x} {ext} {rtr} {dlc:x} {data:016x}"
 
 
+def rivals(rng, count):
+    """Frames for one arbitration. Their ids are close, so it often takes many bits to decide.
+
+    Two different frames never have the same id, RTR and IDE: CAN does not allow that.
+    """
+    base, low = rng.randrange(1 << 11), rng.randrange(1 << 18)
+    frames, heads = [], []
+    while len(frames) < count:
+        _, ext, rtr, dlc, data = random_frame(rng)
+        top = rng.choice([base, base, base ^ 1 << rng.randrange(11), rng.randrange(1 << 11)])
+        rest = rng.choice([low, low ^ 1 << rng.randrange(18), rng.randrange(1 << 18)])
+        frame = (top << 18 | rest if ext else top, ext, rtr, dlc, data)
+        head = canref.c_encode(frame, 0, arbitration_only=True)
+        if head not in heads:
+            frames.append(frame)
+            heads.append(head)
+    return frames
+
+
 def check_race(exe, clocks, count, rng, stats):
     """Node a gets a request up to one bit before or after the testbench starts a frame.
 
-    If a has not started within the delay of its input flip-flops, it must receive and acknowledge
-    that frame and send its own afterwards. If a was first (or as good as), the testbench gives way:
-    two senders at once is arbitration, which is not there yet. Node b listens to everything.
+    If the request is there when a reads the start bit, a takes part in the arbitration, and mkm-can's
+    simulator says who wins. If it comes later, a must receive and acknowledge that frame first. In
+    a third of the rounds the testbench starts in the third pause bit of an earlier frame, and the
+    request is already there. If a has started itself before, the testbench does not send.
     """
     lines, cases = [], []
-    for _ in range(count):
-        own, other = random_frame(rng), random_frame(rng)
+    for k in range(count):
+        own, other = rivals(rng, 2)
+        lead = random_frame(rng) if k % 3 == 0 else None
         wire = canref.c_encode(other, 0)
-        lines.append(f"{rng.randrange(2 * clocks * CLOCK_PS)} {rng.randrange(clocks * CLOCK_PS)} "
-                     f"{tx_line(own, len(wire))} {''.join(map(str, wire))}")
-        cases.append((own, other))
+        when = rng.randrange(2 * clocks * CLOCK_PS) + (10 * clocks * CLOCK_PS if lead else 0)
+        head = canref.c_encode(other, 0, arbitration_only=True)
+        lines.append(f"{when} {rng.randrange(clocks * CLOCK_PS)} {tx_line(own, len(head))} {len(wire)} "
+                     f"{''.join(map(str, wire))} " + (f"{len(canref.c_encode(lead, 1))} " + "".join(map(str, canref.c_encode(lead, 1))) if lead else "0 1"))
+        # The node reads the start bit 1 to 2 clocks after it, plus the way to the sample point. The
+        # request comes with the next falling clock edge and is in the buffer half a clock later.
+        read = clocks + clocks * 3 // 4
+        first, last = when / CLOCK_PS + 0.5, when / CLOCK_PS + 1.5
+        joins = {True} if lead or last <= read + 1 else {False} if first > read + 2 else {True, False}
+        cases.append((own, other, lead, joins))
     log = simulate(exe, "race", lines)
     problems = [] if log[-1:] == ["END"] else ["race: no end of simulation"]
     rounds, current = [], []
@@ -271,13 +299,30 @@ def check_race(exe, clocks, count, rng, stats):
             current.append(line)
     if len(rounds) != count:
         problems.append(f"race: {len(rounds)} rounds, wanted {count}")
-    for k, (got, (own, other)) in enumerate(zip(rounds, cases)):
-        waited = "P" in got
-        stats["waited" if waited else "first"] += 1
-        want = [received("b", own), "T a 1"]
-        want += ["P", "K 1", received("a", other), received("b", other)] if waited else ["C"]
-        if got != sorted(want):
-            problems.append(f"race: round {k}: got {got}, wanted {sorted(want)}")
+    for k, (got, (own, other, lead, joins)) in enumerate(zip(rounds, cases)):
+        first = [received("a", lead), received("b", lead)] if lead else []
+        sent = [received("b", own), "T a 1"]
+        whole = ["P", "K 1", received("a", other), received("b", other)]
+        if "P" not in got:
+            kind, want = "first", sent + ["C"]
+            if lead:
+                problems.append(f"race: round {k}: started before the pause was over")
+        elif "L a" not in got and "K 1" in got:
+            kind, want = "too late, received first", whole + sent
+            if False not in joins:
+                problems.append(f"race: round {k}: did not take part in the arbitration")
+        else:
+            bus = canref.Bus(3)
+            bus.send(0, own)
+            bus.send(2, other)
+            winners, _ = bus.step()
+            kind = ("won" if winners == [0] else "lost") + (", start bit in the third pause bit" if lead else "")
+            want = sent + ["P"] if winners == [0] else ["L a"] + whole + sent
+            if True not in joins:
+                problems.append(f"race: round {k}: took part although the request came after the start bit")
+        stats[kind] += 1
+        if got != sorted(first + want):
+            problems.append(f"race: round {k}: got {got}, wanted {sorted(first + want)}")
     return problems
 
 
@@ -325,8 +370,9 @@ def main():
 
         races = collections.Counter()
         found = check_race(exe, clocks, looped // 2, rng, races)
-        print(f"  request while another node starts: {looped // 2} rounds, the node waited in {races['waited']} "
-              f"and was first in {races['first']}: {len(found)} differences", flush=True)
+        print(f"  request while another node starts: {looped // 2} rounds: {len(found)} differences", flush=True)
+        for kind, number in sorted(races.items()):
+            print(f"    {number:5} {kind}")
         problems += found
     print("\nReceive side, all three together:")
     for key in sorted(stats):
@@ -336,7 +382,11 @@ def main():
 
 
 def tolerance():
-    """Good frames only, the sender off by a fixed amount. Prints a table."""
+    """Good frames only, no delay, the sender off by a fixed amount. Prints a table.
+
+    This is a difference between two bit rates. It is not an oscillator tolerance: that also needs
+    room for delay and for error flags, and both ends share it. bus.py has the formula.
+    """
     for clocks in (12, 16, 25):
         exe = compile_tb(clocks)
         rng = random.Random(f"tolerance {clocks}")
@@ -364,7 +414,7 @@ def tolerance():
             low -= 1
         while right.get(high + 1) == len(vectors):
             high += 1
-        print(f"  all right from {low / 4:+.2f} % to {high / 4:+.2f} %", flush=True)
+        print(f"  two nodes may be apart from {low / 4:+.2f} % to {high / 4:+.2f} % here (not an oscillator tolerance)", flush=True)
         if right[0] != len(vectors) or low > -2 or high < 2:
             sys.exit("tolerance: less than 0.5 % each way")
 
