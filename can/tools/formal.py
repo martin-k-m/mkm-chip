@@ -3,6 +3,8 @@
 
   can_txser       never six equal bits in the stuffed region, recessive after it
   can_btl         inside a frame the sample points stay CLKS_PER_BIT +- SJW apart
+  can_fce         the error counters change only by the CAN rules, bus-off ends only after 128 groups of
+                  11 recessive bits, and a node that is alone on the bus never gets to bus-off
 
 Each is checked by a bounded search (bmc) from reset and by induction. Both passing means
 the property holds for any number of clocks. The properties are in formal/*.vh.
@@ -22,6 +24,7 @@ WORK = os.path.join(ROOT, "build", "formal")
 CHECKS = {
     "tx": ("can_txser", ["can_txser", "can_crc15"], "can_txser_props", [None], 20, 4),
     "timing": ("can_btl", ["can_btl"], "can_timing_props", [12, 16, 25], 60, 4),
+    "fce": ("can_fce", ["can_fce"], "can_fce_props", [None], 50, 2),
 }
 
 # (name, check, text that is there exactly once, replacement)
@@ -33,7 +36,22 @@ BUGS = [
     ("two synchronizations in one bit", "timing", "may   = last_sample & ~synced;", "may   = last_sample;"),
     ("a late edge moves the sample point by the whole error", "timing",
      "(q > jump) ? q - jump : 6'd0", "6'd0"),
+    ("counters: no exception for a missing ACK", "fce", "~(no_ack & passive)", "1'b1"),
+    ("counters: a sender's error can count for the receive counter", "fce", "rx_1 = ~is_tx & err", "rx_1 = err"),
+    ("counters: the receive counter runs over", "fce", "(rx_1 | rx_8) & ~rec[7]", "(rx_1 | rx_8)"),
+    ("counters: goes below 0", "fce", "ok & is_tx & (tec != 9'd0)", "ok & is_tx"),
+    ("counters: back from bus-off at once", "fce", "groups == 7'd127", "groups == 7'd0"),
 ]
+
+
+def lower():
+    """Newer versions of yosys keep an assert in a cell that write_smt2 leaves out, until it is lowered."""
+    major, minor = re.search(r"Yosys (\d+)\.(\d+)", subprocess.run(["yosys", "-V"], capture_output=True, text=True,
+                                                                  check=True).stdout).groups()
+    return "async2sync; chformal -lower; " if (int(major), int(minor)) >= (0, 40) else ""
+
+
+LOWER = lower()
 
 
 def build(name, check, value, helpers, edit=None, fast=False):
@@ -56,8 +74,11 @@ def build(name, check, value, helpers, edit=None, fast=False):
     path = os.path.join(WORK, name)
     param = f"chparam -set CLKS_PER_BIT {value} {top}; " if value else ""
     script = (f"read_verilog -formal {'-DHELPERS' if helpers else ''} {'-DFAST' if fast else ''} {' '.join(files)}; {param}"
-              f"prep -top {top} -flatten; memory_nordff; opt -full; dffunmap; write_smt2 -wires {path}.smt2")
+              f"prep -top {top} -flatten; {LOWER}memory_nordff; opt -full; dffunmap; write_smt2 -wires {path}.smt2")
     subprocess.run(["yosys", "-q", "-p", script], check=True)
+    with open(path + ".smt2") as f:
+        if "yosys-smt2-assert" not in f.read():
+            sys.exit(f"formal: no property left in {path}.smt2, so a proof would say nothing")
     return path + ".smt2"
 
 
