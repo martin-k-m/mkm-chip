@@ -145,8 +145,10 @@ def check_references(vectors, stats):
     """mkm-can and follow() must agree wherever follow() has no note. Returns the expected results."""
     want, problems = [], []
     for kind, wire in vectors:
-        verdict, at, frame, ack_at, notes = canref.follow(wire)
-        want.append((verdict, at, frame, ack_at))
+        results = canref.follow_all(wire)
+        want.append([result[:4] for result in results])
+        stats["bit strings with more than one result"] += len(results) > 1
+        verdict, at, frame, _, notes = results[0]
         start = wire.index(0)
         c_verdict, c_read, c_frame = canref.c_decode(wire[start:])
         same = c_verdict == verdict and c_frame == frame
@@ -172,17 +174,17 @@ def check_references(vectors, stats):
 def rx_lines(vectors, want, clocks, rng, spread, glitches=True):
     """Give each vector a bit time (off by up to `spread`), a pause and a random phase."""
     lines = []
-    for (_, wire), (verdict, *_) in zip(vectors, want):
+    for (_, wire), results in zip(vectors, want):
         period = round(clocks * CLOCK_PS * (1 + rng.uniform(-spread, spread)))
-        clean = verdict == "ok" and wire[-1] == 1
-        gap = rng.choice([3, 3, 4, 7, 15]) if clean else rng.randint(14, 20)
+        clean = len(results) == 1 and results[0][0] == "ok" and wire[-1] == 1
+        gap = rng.choice([3, 3, 4, 7, 15]) if clean else rng.randint(26, 32)       # time to find an error and wait 11 bits
         glitch = 3 if glitches and gap >= 14 and rng.random() < 0.3 else 0
         lines.append(f"{period} {gap} {rng.randrange(period)} {glitch} {len(wire)} {''.join(map(str, wire))}")
     return lines
 
 
 def check_rx(exe, clocks, vectors, want, rng, spread=0.005):
-    """One result per bit string, at the right bit, and an ACK pulse only where it belongs."""
+    """The right results for each bit string, at the right bits, and an ACK pulse only where it belongs."""
     log = simulate(exe, "rx", rx_lines(vectors, want, clocks, rng, spread))
     problems = [] if log[-1:] == ["END"] else ["rx: no end of simulation"]
     events, acks = collections.defaultdict(list), collections.defaultdict(list)
@@ -194,11 +196,11 @@ def check_rx(exe, clocks, vectors, want, rng, spread=0.005):
             events[words[1]].append((CODES.get(words[3], "?"), words[2], None))
         elif words[0] == "A":
             acks[words[1]].append((words[2], words[3]))
-    for k, ((kind, _), (verdict, at, frame, ack_at)) in enumerate(zip(vectors, want)):
-        expected = [(verdict, str(at), expected_frame(frame) if frame else None)]
+    for k, ((kind, _), results) in enumerate(zip(vectors, want)):
+        expected = [(verdict, str(at), expected_frame(frame) if frame else None) for verdict, at, frame, _ in results]
         if events[str(k)] != expected:
             problems.append(f"rx: vector {k} ({kind}): got {events[str(k)]}, wanted {expected}")
-        expected = [] if ack_at is None else [(str(ack_at), str(clocks))]
+        expected = [(str(ack_at), str(clocks)) for *_, ack_at in results if ack_at is not None]
         if acks[str(k)] != expected:
             problems.append(f"rx: vector {k} ({kind}): ACK pulses {acks[str(k)]}, wanted {expected}")
     return problems
@@ -290,7 +292,7 @@ def tolerance():
                 words = line.split()
                 if words[0] == "V":
                     frames[words[1]] = logged_frame(words[3:])
-            right[step] = sum(frames.get(str(k)) == expected_frame(w[2]) for k, w in enumerate(want))
+            right[step] = sum(frames.get(str(k)) == expected_frame(w[0][2]) for k, w in enumerate(want))
         print(f"{clocks} clocks per bit, right frames out of {len(vectors)}, sender's bit time off by:")
         print("  " + "  ".join(f"{step / 4:+.2f}%:{count}" for step, count in right.items()))
         low = high = 0

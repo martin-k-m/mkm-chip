@@ -17,7 +17,7 @@ BUILD = os.path.join(ROOT, "build")
 EXT, RTR = 1, 2                                  # CAN_FLAG_EXT, CAN_FLAG_RTR
 STATUS = {0: "ok", -4: "stuff", -5: "crc", -6: "form"}
 TRUNCATED = -3
-PAD = [1] * 14                                   # idle bus after a frame
+PAD = [1] * 24                                   # idle bus after a frame
 
 
 class Frame(ctypes.Structure):
@@ -120,13 +120,35 @@ class Bad(Exception):
     pass
 
 
-def follow(line):
-    """What a CAN 2.0 receiver must do with these bits on an idle bus.
+def follow_all(line):
+    """Every result a receiver must give for these bits, in order.
+
+    There can be more than one: damage can make 11 recessive bits in a row in the middle of a
+    frame. After an error that means "bus idle", so the next dominant bit is a new start bit.
+    """
+    wire = line + PAD
+    results, start = [], 0
+    while 0 in wire[start:]:
+        results.append(follow(wire, start))
+        verdict, at = results[-1][:2]
+        if verdict == "ok" and wire[at + 1] == 1:
+            start = at + 4                       # last end-of-frame bit, then 2 bits of the pause
+            if 0 in wire[at + 2:start]:
+                raise ValueError("overload frame: not modelled")
+            continue
+        start = at + 1 if verdict != "ok" else at + 2
+        while start < len(wire) and wire[start:start + 11] != [1] * 11:
+            start += 1
+        start += 11
+    return results
+
+
+def follow(wire, start):
+    """What a CAN 2.0 receiver must do with the first frame on this wire, idle at bit `start`.
 
     Returns (verdict, number of the bit where it is known, frame, ACK slot to drive or None, notes).
     """
-    wire = line + PAD
-    pos = wire.index(0)                          # recessive bits before that are still idle bus
+    pos = wire.index(0, start)                   # recessive bits before that are still idle bus
     raw, notes, run, ack_at = [], [], [], None
 
     def unstuff():
