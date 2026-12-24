@@ -1,0 +1,31 @@
+// Formal property of rtl/can_bit_timing.v. tools/formal.py puts this text inside a scratch
+// copy of the module, just before `endmodule`. The bus is free in every clock, so every
+// kind of noise is included.
+//
+// Inside a frame (hard_en low) CAN 2.0 allows one synchronization per bit, by at most SJW.
+// So two sample points are never closer than CLKS_PER_BIT - SJW clocks and never further
+// apart than CLKS_PER_BIT + SJW, whatever the line does.
+
+    reg init = 1'b1;
+    always @(posedge clk) init <= 1'b0;
+    always @* if (init) assume (rst);
+    always @* if (!init) assume (!rst);
+    always @* assume (!hard_en);
+
+    reg       g_seen = 1'b0;                 // there was a sample point before
+    reg [7:0] g_since = 8'd0;                // clocks since then, stops at 255
+    always @(posedge clk) begin
+        if (rst) begin
+            g_seen  <= 1'b0;
+            g_since <= 8'd0;
+        end else if (sample) begin
+            g_seen  <= 1'b1;
+            g_since <= 8'd1;
+        end else if (g_since != 8'd255)
+            g_since <= g_since + 8'd1;
+    end
+
+    always @(posedge clk) if (!init && !rst && g_seen) begin
+        sample_not_early: assert (!sample || g_since >= CLKS_PER_BIT - (CLKS_PER_BIT / 8));
+        sample_not_late: assert (g_since <= CLKS_PER_BIT + (CLKS_PER_BIT / 8));
+    end
