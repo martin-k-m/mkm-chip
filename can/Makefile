@@ -3,8 +3,9 @@
 #   make all        everything below
 MKM_CAN := 15f4c8a1a1960388b822a127bfb375d6bd2e3fa7
 
-.PHONY: all deps fce compare bus errors demo tolerance mutants synth adversarial formal clean errors-mutants errors-dense
-all: fce compare bus errors demo tolerance mutants errors-dense errors-mutants synth adversarial formal
+# In CI, make regs runs in the workflow soc-can.
+.PHONY: all deps regs fce compare bus errors demo tolerance mutants synth adversarial formal clean errors-mutants errors-dense
+all: regs fce compare bus errors demo tolerance mutants errors-dense errors-mutants synth adversarial formal
 
 deps: deps/mkm-can/.fetched-$(MKM_CAN)
 deps/mkm-can/.fetched-$(MKM_CAN):
@@ -14,6 +15,9 @@ deps/mkm-can/.fetched-$(MKM_CAN):
 	git -C deps/mkm-can checkout -q FETCH_HEAD
 	touch $@
 
+regs:
+	python3 tools/regs.py
+	python3 tools/regs.py mutants
 fce:
 	python3 tools/fce.py
 	python3 tools/fce.py mutants
