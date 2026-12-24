@@ -2,6 +2,7 @@
 """Errors on a bus with three nodes, bit by bit against a reference in Python (noderef.py).
 
   python3 tools/errors.py          all checks
+  python3 tools/errors.py delay    the rounds with many wrong bits again, with the longest delays
   python3 tools/errors.py mutants  plant bugs; every one must be noticed
 
 Each node reads its own bits wrong. The reference plays a round first. Then tb/tb_err.v plays it on three Verilog
@@ -55,13 +56,18 @@ class Round:
 
         self.starts = [set() for _ in range(NODES)]
         self.lines, self.flips, self.dumb, self.wire = play(self.nodes, length, aimed, dumb)
+        self.counters, self.recover, self.periods, self.delays = counters, recover, periods, delays or ((0, 0),) * NODES
+
+    def text(self, with_delay=True):
+        """The lines for the testbench."""
+        on, periods, counters, recover, frames = self.on, self.periods, self.counters, self.recover, self.frames
         text = [str(len(self.wire))]
         for n in range(NODES):
             ident, ext, rtr, dlc, data = frames[n] or IDLE_FRAME
-            out, back = delays[n] if delays else (0, 0)
+            out, back = self.delays[n] if with_delay else (0, 0)
             text.append(f"{on[n]} {periods[n]} {out} {back} {recover} {counters[n][0]} {counters[n][1]} {int(frames[n] is not None)} "
                         f"{ident:x} {ext} {rtr} {dlc:x} {data_word(data):x} {number(self.flips[n]):x} {number(self.dumb[n]):x}")
-        self.text = "\n".join(text) + "\n"
+        return "\n".join(text) + "\n"
 
     def want(self, n):
         """What the log must hold for node n: lines of bits, and the events after them."""
@@ -78,19 +84,19 @@ def number(bits):
     return sum(bit << k for k, bit in enumerate(bits))
 
 
-def compile_tb(rtl_dir=ROOT, name="err"):
+def compile_tb(rtl_dir=ROOT, name="err", clocks=N):
     os.makedirs(BUILD, exist_ok=True)
     exe = os.path.join(BUILD, name)
-    subprocess.run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", f"-Ptb_err.N={N}", "-s", "tb_err", "-o", exe]
+    subprocess.run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", f"-Ptb_err.N={clocks}", "-s", "tb_err", "-o", exe]
                    + [os.path.join(rtl_dir, path) for path in RTL] + [os.path.join(ROOT, "tb", "tb_err.v")], check=True)
     return exe
 
 
-def simulate(exe, rounds, tag):
+def simulate(exe, rounds, tag, with_delay):
     """For each round {node: list like Round.want()}."""
     vectors, log = f"{exe}.{tag}.in", f"{exe}.{tag}.out"
     with open(vectors, "w") as f:
-        f.writelines(one.text for one in rounds)
+        f.writelines(one.text(with_delay) for one in rounds)
     try:
         subprocess.run(["vvp", "-n", exe, f"+IN={vectors}", f"+OUT={log}"], check=True, timeout=1500, stdout=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
@@ -155,8 +161,8 @@ def take_over(got, want, starts):
     return count
 
 
-def differences(exe, rounds, tag, stats=None):
-    got = simulate(exe, rounds, tag)
+def differences(exe, rounds, tag, stats=None, with_delay=True):
+    got = simulate(exe, rounds, tag, with_delay)
     if len(got) != len(rounds):
         return [f"{len(got)} rounds, wanted {len(rounds)}"]
     problems = []
@@ -180,15 +186,12 @@ def differences(exe, rounds, tag, stats=None):
 
 # ------------------------------------------------------------------ rounds
 
-def delays(rng, part=1):
+def delays(rng):
     """From each node to the wire and back, up to the 1.5 clocks one way that this bit timing allows (see bus.py).
 
-    Rounds with many wrong bits use half of that. When flags of several nodes follow each other and some of their
-    bits are read wrong, the nodes sync to different edges, and with the full delay one of them can then read one bit too
-    many or too few. That happened in 3 of 4,000 rounds, in none with half the delay and in none without delay.
-    So it is a limit of the bit timing. The reference has no clocks and cannot follow it.
+    Rounds with many wrong bits run without delay in main() and with it in long_delays(), see there.
     """
-    most = int(CLOCK_PS * 3 // 4 * part)
+    most = CLOCK_PS * 3 // 4
     return [(rng.randrange(most), rng.randrange(most)) for _ in range(NODES)]
 
 
@@ -248,7 +251,7 @@ def many_wrong_bits(rng, count, **more):
             if together:
                 return (int(rng.random() < rate),) * 3
             return tuple(int(rng.random() < rate) for _ in range(NODES))
-        yield Round(f"random round {k}", requests(rng), wrong, delays=delays(rng, 0.5), **more)
+        yield Round(f"random round {k}", requests(rng), wrong, delays=delays(rng), **more)
 
 
 # Places in the frame, as noderef.py names them. Each is aimed at on purpose, for the sender and for a receiver.
@@ -439,11 +442,44 @@ CHECKS = (("one wrong bit", 5), ("wrong bits at random", 5), ("wrong bits at a c
           ("broken transmitter", 2), ("stuck bus", 2))
 
 
+DENSE = ("wrong bits at random", "counters and wrong bits at random")
+
+
+def delay_job(job):
+    name, part, exes = job
+    rounds, _ = rounds_for(name, part, False, collections.Counter())
+    return len(rounds), [differences(exe, rounds, f"delay{DENSE.index(name)}{part}") for exe in exes]
+
+
+def long_delays():
+    """The rounds with many wrong bits, now with the longest delays that 16 clocks per bit allow.
+
+    When flags of several nodes follow each other and some of their bits are read wrong, the nodes sync to different
+    edges. With so much delay one of them can then read one bit too many or too few. The reference has no clocks and
+    cannot follow that. To show that it is the bit timing and not the protocol, the very same rounds must be right
+    without delay (main) and, with the same delay, when a bit has 32 clocks and not 16.
+    """
+    exes = [compile_tb(name=f"err_delay{clocks}", clocks=clocks) for clocks in (16, 32)]
+    jobs = [(name, part, exes) for name, parts in CHECKS if name in DENSE for part in range(parts)]
+    count, found = 0, [[], []]
+    with multiprocessing.Pool() as pool:
+        for rounds, problems in pool.imap(delay_job, jobs):
+            count += rounds
+            for total, more in zip(found, problems):
+                total += more
+    for clocks, problems in zip((16, 32), found):
+        print(f"{clocks} clocks per bit, up to 1.5 clocks of delay each way: {len(problems)} of {count} rounds differ")
+        for text in problems[:6]:
+            print("  DIFFERENT", text[:300])
+    if found[1] or len(found[0]) > count / 200:
+        sys.exit("errors: more than the bit timing explains")
+
+
 def one_job(job):
     name, part, exe, small = job
     stats = collections.Counter()
     rounds, problems = rounds_for(name, part, small, stats)
-    problems += differences(exe, rounds, f"{name.replace(' ', '_')}{part}", stats)
+    problems += differences(exe, rounds, f"{name.replace(' ', '_')}{part}", stats, with_delay=name not in DENSE)
     stats["rounds"] = len(rounds)
     stats["bits compared, all nodes together"] = sum(len(lines) for one in rounds if one.exact for lines in one.lines)
     for one in rounds:
@@ -537,13 +573,13 @@ ROUNDS = {}                                      # the rounds for the planted bu
 
 def try_mutant(number):
     exe = plant(number)
-    return [(name, len(differences(exe, rounds, name.split()[0]))) for name, rounds in ROUNDS.items()] if exe else None
+    return [(name, len(differences(exe, rounds, "mutant", with_delay=name not in DENSE))) for name, rounds in ROUNDS.items()] if exe else None
 
 
 def mutants():
     for name, _ in CHECKS:
         rounds, problems = rounds_for(name, 0, True, collections.Counter())
-        if problems or differences(compile_tb(), rounds, "clean"):
+        if problems or differences(compile_tb(), rounds, "clean", with_delay=name not in DENSE):
             sys.exit(f"errors mutants: the design itself fails: {name}")
         ROUNDS[name] = rounds
     missed = []
@@ -583,4 +619,4 @@ def main():
 
 
 if __name__ == "__main__":
-    mutants() if sys.argv[1:] == ["mutants"] else main()
+    {"mutants": mutants, "delay": long_delays}.get(" ".join(sys.argv[1:]), main)()
