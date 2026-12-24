@@ -160,12 +160,12 @@ t11: beq x7, x7, r11 + 2
 t23: lw  x7, 1(x6)
     back 23
     is   x7, 77
-    li   x8, 88
+    li   x11, 88
     arm  24, 4, data+1            # traps while its user stalls behind it
 t24: lw  x7, 1(a0)
-    add  x8, x7, x7
+    add  x11, x7, x7
     back 24
-    is   x8, 88
+    is   x11, 88
     arm  25, 11, 0                  # an older load is still open
     lw   x6, 0(a0)
 t25: ecall
