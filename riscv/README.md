@@ -9,6 +9,7 @@ A small pipelined RISC-V core in Verilog with forwarding, load-use stalls, a bra
 ## Try it
 
 ```sh
+git clone https://github.com/martin-k-m/mkm-chip && cd mkm-chip/riscv
 sudo apt install make python3 iverilog yosys nextpnr-ice40     # Ubuntu
 pip install -r fpga/requirements.txt    # optional, in a virtual environment: the pinned tools used below
 make demo                               # about 2 minutes, no RISC-V compiler needed
