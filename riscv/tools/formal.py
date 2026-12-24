@@ -31,7 +31,9 @@ COMMIT = "c992aa61fdfe0846c5ed90324c596202a1c69b76"
 HOME = rv.DEPS / "riscv-formal"
 FIRST = 5                # clocks to check. Clock 0 is the reset, 5 the first finish
 LAST = {"design": 15, "ram": 25}
-SHORTER = {("reg_ch0", "design"): 14, ("reg_ch0", "ram"): 18, ("cover", "ram"): 15}   # slow ones
+SHORTER = {("reg_ch0", "design"): 14, ("reg_ch0", "ram"): 18, ("cover", "ram"): 15,
+           ("csr_minstret", "design"): 12, ("csr_minstret", "ram"): 20,    # 64-bit sums are hard for the solver
+           ("csr_mcycle", "design"): 10, ("csr_mcycle", "ram"): 17}        # slow ones
 LIMIT = 900              # seconds for one solver run
 CORE = mutants.CORE
 # Every check that has to run. genchecks.py leaves one out silently if checks.cfg does.
@@ -49,7 +51,7 @@ TRAPS = {
     "trap_when": "TRAP_WHEN", "trap_next": "TRAP_NEXT", "trap_quiet": "TRAP_QUIET",
     "csr_mstatus": csr("300"), "csr_mtvec": csr("305"), "csr_mscratch": csr("340"), "csr_mepc": csr("341"),
     "csr_mcause": csr("342"), "csr_mtval": csr("343"),
-    "csr_fixed": csr("301", "304", "344", "F11", "F12", "F13", "F14", "F15")}
+    "csr_minstret": csr("B02", "B82"), "csr_mcycle": "MCYCLE", "csr_fixed": "CSR_READ csr_fixed"}
 
 # Bugs that the simulation list in mutants.py does not have.
 EXTRA = [
@@ -138,7 +140,23 @@ TRAP_BUGS = [(name, check, True) for name, check in (
     ("trapped load still writes rd", "trap_quiet"),
     ("CSRRS with x0 counts as a write", "trap_when"),
     ("EX acts again in every clock of a wait", "csr_mscratch"),
-)]
+    ("load or store outside memory does not trap", "trap_when"),
+    ("only the store traps outside memory", "trap_when"),
+    ("RAM seems twice as big", "trap_when"),
+    ("fetch outside memory does not trap", "trap_when"),
+    ("store access fault reports a load", "csr_mcause"),
+    ("mtval of a fetch fault is the word", "csr_mtval"),
+    ("a word from outside memory reports as illegal", "csr_mcause"),
+    ("mstatush does not exist", "trap_when"),
+    ("the last event counter does not exist", "trap_when"),
+    ("address 0xB01 exists", "trap_when"),
+    ("minstret counts a trapped instruction", "csr_minstret"),
+    ("minstret counts in every clock of a wait", "csr_minstret"),
+    ("minstret has 32 bits", "csr_minstret"),
+    ("a write to minstreth is lost", "csr_minstret"),
+    ("mcycle has 32 bits", "csr_mcycle"),
+    ("mcycle counts instructions", "csr_mcycle"),
+)] + [("load or store outside memory does not trap", "bus_dmem", True)]
 
 
 def fetch():
@@ -161,6 +179,7 @@ def generate(name, clock, mode, edit=None):
             text = text.replace(edit[1], edit[2])
         (folder / src.name).write_text(text)
     shutil.copy(rv.ROOT / "formal/wrapper.sv", folder)
+    shutil.copy(rv.ROOT / "formal/map.sv", folder)
     config = (rv.ROOT / "formal/checks.cfg").read_text()
     config = re.sub(r"\bN$", str(clock), re.sub(r"\bT N$", f"{clock - 3} N", config, flags=re.M), flags=re.M)
     if mode == "ram":

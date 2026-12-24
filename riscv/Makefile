@@ -12,8 +12,8 @@ PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all demo setup tests random mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean
-all: tests traps random programs mutants trap-bugs synth soc
+.PHONY: all demo setup tests random reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean
+all: tests traps random reset programs mutants trap-bugs synth soc
 
 demo:
 	@$(PY)/demo.py
@@ -23,6 +23,8 @@ tests:
 	$(PY)/run_riscv_tests.py
 random:
 	$(PY)/random_compare.py $(N)
+reset:
+	$(PY)/reset.py
 programs:
 	$(PY)/programs.py
 mutants:
@@ -49,6 +51,7 @@ formal-trap-bugs:
 	$(PY)/formal.py trap-bugs
 soc:
 	$(PY)/soc.py sim
+	$(PY)/soc.py faults
 	$(PY)/soc.py bugs
 soc-gates:
 	$(PY)/soc.py gates

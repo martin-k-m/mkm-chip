@@ -183,6 +183,9 @@ module coverage (input wire clk, input wire rst);
     `COVER(trap_misaligned_load,  tr && cause == 4)
     `COVER(trap_misaligned_store, tr && cause == 6)
     `COVER(trap_ecall,            tr && cause == 11)
+    `COVER(trap_fetch_fault,      tr && cause == 1)
+    `COVER(trap_load_fault,       tr && cause == 5)
+    `COVER(trap_store_fault,      tr && cause == 7)
 
     // ---- every load and store in every byte lane --------------------------
     // Stores are seen in MEM, loads in WB, where their data arrives.

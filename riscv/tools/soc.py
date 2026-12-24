@@ -2,6 +2,7 @@
 """The small computer of fpga/soc.v: simulate it, synthesize it, time it.
 
   soc.py sim             the Verilog source runs sw/soc/hello.c, serial line decoded
+  soc.py faults          addresses where nothing is, and a trap without a handler
   soc.py bugs            planted bugs in fpga/soc.v that this simulation must catch
   soc.py gates           the same test on the netlist that yosys made for the iCE40
   soc.py timing [seeds]  place and route for the UP5K with nextpnr, several seeds:
@@ -46,14 +47,39 @@ GREETING = "Hello from RV32I\nprimes: " + " ".join(
 EXPECTED = GREETING + "RV32Z" + "?" + "{" + GREETING + "!C"
 
 
-def hello():
-    """Compile the program and write the RAM contents."""
+def program(name):
+    """Compile a program of sw/soc and write the RAM contents."""
     OUT.mkdir(parents=True, exist_ok=True)
-    elf = rv.build_elf([rv.ROOT / "sw/crt0.S", rv.ROOT / "sw/soc/hello.c"], OUT / "hello.elf",
+    elf = rv.build_elf([rv.ROOT / "sw/crt0.S", rv.ROOT / f"sw/soc/{name}.c"], OUT / f"{name}.elf",
                        script=rv.ROOT / "sw/soc.ld", flags=["-O2", "-fno-tree-loop-distribute-patterns"])
     words = elf.with_suffix(".hex").read_text().split()
     assert len(words) <= WORDS
     elf.with_suffix(".hex").write_text("\n".join(words + ["00000000"] * (WORDS - len(words))) + "\n")
+
+
+def hello():
+    program("hello")
+
+
+# program: (the bytes it must send, green LED, red LED)
+FAULTS = {"early": ("x", 0, 1), "faults": ("55777511a", 0, 0)}
+
+
+def faults():
+    failed = False
+    for name, (want, green, red) in FAULTS.items():
+        program(name)
+        out = OUT / f"sim-{name}"
+        rv.run(["iverilog", "-g2012", "-Wno-timescale", "-s", "tb_faults", "-o", out,
+                f'-Ptb_faults.PROGRAM="build/soc/{name}.hex"', rv.ROOT / "tb/tb_faults.v", SOC, *SERIAL, *rv.RTL])
+        log = rv.run(["vvp", "-n", out], cwd=rv.ROOT)
+        text = bytes(int(h, 16) if re.fullmatch("[0-9a-f]+", h) else 0
+                     for h in re.findall(r"^RX (\S+)", log, re.M)).decode("latin-1")
+        good = text == want and f"LEDS green={green} red={red}" in log
+        failed |= not good
+        print(f"sw/soc/{name}.c: {'as expected' if good else 'FAIL'}, sent {text!r}, "
+              f"{re.search('LEDS.*', log)[0]}{'' if good else f'. Expected {want!r}, green={green} red={red}'}")
+    return failed
 
 
 def listen(sources, out, *flags):
@@ -307,4 +333,4 @@ if __name__ == "__main__":
     hello()
     if what == "timing":
         sys.exit(timing(int(sys.argv[2]) if len(sys.argv) > 2 else 10))
-    sys.exit({"sim": sim, "bugs": bugs, "gates": gates}[what]())
+    sys.exit({"sim": sim, "faults": faults, "bugs": bugs, "gates": gates}[what]())

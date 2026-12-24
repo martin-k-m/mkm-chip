@@ -53,12 +53,17 @@ module rvfi_wrapper (
     );
 
 `ifdef RISCV_FORMAL_BUS
+    wire dmem_exists;
+    memory_map map (.address({dmem_addr[31:2], 2'b00}), .log2len(2'd2), .R(dmem_exists));
+
     // Our own rules, part of bus_imem and bus_dmem. The first two are the core's
-    // side of the handshake. riscv-formal looks at the writes of a trapped
+    // side of the handshake. The third: the data memory never sees an address that does
+    // not exist. riscv-formal looks at the writes of a trapped
     // instruction only for the all-zero word (ill), so not for a misaligned store.
     always @* if (!reset) begin
         one_open_fetch: assert (!(imem_req && imem_owed && !imem_rvalid));
         one_open_load:  assert (!(dmem_req && dmem_owed && !dmem_rvalid));
+        no_access_outside: assert (!dmem_req || dmem_exists);
         if (rvfi_valid && rvfi_trap) begin
             trap_writes_no_memory:   assert (rvfi_mem_wmask == 4'd0);
             trap_writes_no_register: assert (rvfi_rd_addr == 5'd0);

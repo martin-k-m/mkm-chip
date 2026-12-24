@@ -60,11 +60,13 @@ Block RAM answers in the next clock, and the pipeline is built for that. Other m
 
 ## Traps
 
-An illegal instruction, `ecall`, `ebreak`, a misaligned load or store and a misaligned jump all trap. The core saves the address in `mepc` and the reason in `mcause` and `mtval`, then jumps to the handler in `mtvec`. `mret` goes back.
+An illegal instruction, `ecall`, `ebreak`, a misaligned load or store, a misaligned jump and an address without memory all trap. The core saves the address in `mepc` and the reason in `mcause` and `mtval`, then jumps to the handler in `mtvec`. `mret` goes back.
 
-All of these are found in EX. Data requests go out one stage later, in MEM. Memory never reports an error here, so an instruction that has left EX always finishes. That makes traps simple: everything older completes, the trapping instruction and everything younger do nothing. CSRs are read and written in EX too, so they need no forwarding of their own.
+All of these are found in EX. Data requests go out one stage later, in MEM. Memory never reports an error here, so an instruction that has left EX always finishes. The core itself knows which addresses exist and checks them in EX. An error signal from the memory would come two stages later, when a younger instruction may already have changed a CSR. That makes traps simple: everything older completes, the trapping instruction and everything younger do nothing. CSRs are read and written in EX too, so they need no forwarding of their own.
 
 Two moments are easy to get wrong. The first: an instruction traps while the one behind it stalls for its value. The trap must win. The second: an instruction traps while an older load still waits for the memory. `ex_go` holds the trap back until the wait is over, so its state is saved once. Saved twice, the second time would store "interrupts were off" in `mstatus.MPIE`, and `mret` would not switch them on again.
+
+`mcycle` counts clocks and `minstret` counts instructions that finish. Both are read and written in EX like the other CSRs. An instruction in EX that does not trap will finish, so `minstret` can count it there, and the next instruction reads the right number.
 
 The core does not do misaligned loads in hardware. `sw/misaligned.S` is a trap handler that does them one byte at a time. The official test `ma_data` passes because of it.
 
@@ -84,20 +86,22 @@ It then runs a second time with random waits on both memory ports. The values mu
 
 Before the predictor, a return address (from `jal`) could never be forwarded: a jump left two empty slots behind it. With a right guess there are none, so MEM and WB must forward the return address too. Coverage counts both.
 
-**5. Planted bugs.** `tools/mutants.py` breaks the core in 46 ways, one at a time, and records which checks notice.
+**5. Planted bugs.** `tools/mutants.py` breaks the core in 50 ways, one at a time, and records which checks notice.
 
 **6. A bounded formal check.** Random programs only find what they happen to try. riscv-formal turns the core into logic and asks a solver for any program that breaks a rule. Example: `reg` picks one register and one instruction, remembers the last value written to that register, and compares it with the value the instruction used in EX. If forwarding or the stall is wrong, the solver can build a program that shows it. Take away the load-use stall and it needs only two instructions, a load and its user.
 
-The solver looks at a fixed number of clocks after the reset. The pipeline is five stages deep and every planted bug that is caught shows by clock 10, so 15 clocks with waits, or 25 with block RAM timing, leave some room. But that is an argument, not a proof. The tables and the gaps are in the [README](README.md#bounded-formal-check).
+The solver looks at a fixed number of clocks after the reset. The pipeline is five stages deep and every planted bug that is caught shows by clock 12, so 15 clocks with waits, or 25 with block RAM timing, leave some room. But that is an argument, not a proof. The tables and the gaps are in the [README](README.md#bounded-formal-check).
 
-**7. Traps and CSRs.** The official machine-mode tests, a directed test, and formal rules of our own in `formal/traps.sv`. The rules keep a second copy of the CSRs. It is updated from the list of finished instructions only, one at a time, as if there were no pipeline. When an instruction reads a CSR, the value must be the one in the copy. So a trap saved at the wrong moment shows, whatever the pipeline was doing. See the [README](README.md#traps-and-csrs).
+**7. Traps and CSRs.** The official machine-mode tests, directed tests, and formal rules of our own in `formal/traps.sv`. The rules keep a second copy of the CSRs. It is updated from the list of finished instructions only, one at a time, as if there were no pipeline. When an instruction reads a CSR, the value must be the one in the copy. The list of CSRs that must exist is written from the specification, not from the core. The first version was a copy of the core's list, and so it could not see that required registers were missing. So a trap saved at the wrong moment shows, whatever the pipeline was doing. See the [README](README.md#traps-and-csrs).
 
 ## Weak points
 
 - One request at a time on each memory port. That is enough for block RAM, but it wastes time on memory with a long delay.
-- No interrupts, no multiply (M), no compressed instructions (C), no user mode, no counters such as `mcycle`.
+- No interrupts, no multiply (M), no compressed instructions (C), no user mode, no memory protection.
+- The memory map is fixed when the core is built. A device cannot report an error.
+- The memory must be reset together with the core.
 - `WFI` does nothing, which the spec allows. It is not compared with Spike, because Spike waits there for an interrupt.
-- The formal rules for traps and CSRs and the directed test have the same author as the core. The specification allows some choices, for example what `mtval` holds. The rules check the choice made here.
+- The formal rules for traps and CSRs and the directed tests have the same author as the core. The specification allows some choices, for example what `mtval` holds. The rules check the choice made here.
 - The coverage list, the random generator and the planted bugs have the same author as the core. The official tests and Spike do not.
 - Random testing is not proof. The formal checks are bounded to the first clocks after a reset.
-- The clock speed is a tool estimate, 13.1 MHz on an iCE40 UP5K. See [SOC.md](SOC.md).
+- The clock speed is a tool estimate, 13.0 MHz on an iCE40 UP5K. See [SOC.md](SOC.md).

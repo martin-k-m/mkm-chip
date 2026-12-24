@@ -40,8 +40,7 @@ def failures(sim, elfs, tag="", cov=None, waits=0):
     with ThreadPoolExecutor(rv.JOBS) as pool:
         for name, tohost, c in pool.map(one, elfs):
             if tohost != 1:
-                why = "no result" if tohost is None else f"test case {tohost >> 1}"
-                bad.append(f"{name} ({why})")
+                bad.append(f"{name} ({rv.verdict(tohost)})")
             if cov is not None:
                 rv.add_coverage(cov, c)
     return bad

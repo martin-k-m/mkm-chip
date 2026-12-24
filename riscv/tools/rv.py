@@ -73,14 +73,23 @@ def symbol(elf, name):
     raise SystemExit(f"{elf}: no symbol {name}")
 
 
-def run_core(sim, elf, tag="", trace=True, max_cycles=200000, waits=0, seed=1):
-    """Run on the RTL. Returns (tohost or None, cycles, coverage, steps or None).
-    waits = 0: block RAM timing. waits = n: n % random waits on both ports."""
+OUTSIDE = -1                                      # instead of tohost, see verdict()
+
+
+def verdict(tohost):
+    """In words, why a run did not end with a pass."""
+    return "no end" if tohost is None else "an access outside RAM" if tohost == OUTSIDE else f"case {tohost >> 1}"
+
+
+def run_core(sim, elf, tag="", trace=True, max_cycles=200000, waits=0, seed=1, extra=()):
+    """Run on the RTL. Returns (tohost, OUTSIDE or None, cycles, coverage, steps or None).
+    waits = 0: block RAM timing. waits = n: n % random waits on both ports.
+    extra: more plusargs of tb/tb_core.v."""
     elf = Path(elf)
     trace_file = elf.with_name(f"{elf.name}{tag}.trace")
     cmd = ["vvp", "-n", sim, f"+hex={elf.with_suffix('.hex')}",
            f"+tohost={symbol(elf, 'tohost'):08x}", f"+max={max_cycles}",
-           f"+wait={waits}", f"+seed={seed}"]
+           f"+wait={waits}", f"+seed={seed}", *extra]
     if trace:
         cmd.append(f"+trace={trace_file}")
     out = run(cmd)
@@ -91,7 +100,7 @@ def run_core(sim, elf, tag="", trace=True, max_cycles=200000, waits=0, seed=1):
         steps = read_trace(trace_file)
         trace_file.unlink()
     if not done:
-        return None, None, cov, steps
+        return OUTSIDE if "OUTSIDE" in out else None, None, cov, steps
     tohost = int(done[1], 16) if re.fullmatch("[0-9a-f]+", done[1]) else None
     return tohost, int(done[2]), cov, steps
 
@@ -125,6 +134,9 @@ def read_trace(path):
     steps = Steps()
     for line in open(path):
         f = line.split()
+        if f[0] == "RESET":                       # what happened before does not count
+            steps = Steps()
+            continue
         if f[0] == "BUS":
             steps.bus.append((num(f[1]), num(f[2]), num(f[3])))
             continue
@@ -144,7 +156,7 @@ MEM = re.compile(r" mem 0x([0-9a-f]+)(?: 0x([0-9a-f]+))?")
 RefStep = namedtuple("RefStep", "pc insn rd value addr data")
 
 
-def run_spike(elf, limit=None):
+def run_spike(elf):
     """Run on Spike. Returns the instructions it committed, from _start on."""
     log = Path(f"{elf}.spike")
     env = dict(os.environ, PATH=f"{DEPS / 'dtc/usr/bin'}:{os.environ['PATH']}")

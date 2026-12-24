@@ -20,7 +20,14 @@
 // the guess is then always pc + 4.
 //
 // EX is also the point of no return. Every trap is found in EX, so an
-// instruction that has reached MEM always completes.
+// instruction that has reached MEM always completes. That is why the core itself
+// knows which addresses exist: 2**RAM_BITS bytes of RAM around RESET_PC, and a
+// window of 2**IO_BITS bytes for devices, for loads and stores only. An error that
+// the memory reported would arrive in WB, too late for a precise trap.
+//   - A load or store elsewhere traps in EX. The memory never sees it.
+//   - A fetch elsewhere does go out, because IF runs ahead of jumps. The answer is
+//     ignored: if the instruction reaches EX, it traps there. So the instruction
+//     port must be able to read any address without harm.
 //
 // The two memory ports (instructions and data) work the same way:
 //   - A request is taken at a clock edge where req and ready are both 1.
@@ -32,6 +39,10 @@
 //   - A write is done when it is taken. It gets no answer. Every request taken
 //     in a later clock, on either port, sees it.
 //   - A request that was not taken may change or disappear in the next clock.
+//   - Reset: the core forgets its open reads. No answer to a read from before the
+//     end of a reset may arrive after it. So reset the memory together with the
+//     core, or hold the reset until the slowest read is answered. The core cannot
+//     check this: such an answer looks like the one it waits for.
 // When the data port makes the core wait, `freeze` holds ID, EX, MEM and WB.
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
@@ -46,7 +57,10 @@ module rv32_core #(
     parameter        ALIGN_ADDER = 1,
     // 0: no forwarding. An instruction waits in ID until every value it reads is
     // in the register file. Only there to measure what forwarding costs and saves.
-    parameter        FORWARD = 1
+    parameter        FORWARD = 1,
+    parameter        RAM_BITS = 12,           // 4 KiB
+    parameter [31:0] IO_BASE  = 32'h1000_0000,
+    parameter        IO_BITS  = 4             // 16 bytes. 0: no devices
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -189,6 +203,8 @@ module rv32_core #(
     reg        ex_a_pc, ex_a_zero, ex_b_imm, ex_rd_we;
     reg        ex_branch, ex_jal, ex_jalr, ex_load, ex_store, ex_csr;
     reg        ex_ecall, ex_ebreak, ex_mret, ex_fence_i, ex_illegal;
+    reg        ex_bad_pc;             // it was fetched from where no RAM is
+    reg        ex_sum_rs1;            // its address or target starts from rs1, not from the pc
     reg        ex_pred_taken;
     reg [31:0] ex_pred_next;
 
@@ -229,6 +245,8 @@ module rv32_core #(
         ex_store <= id_store;      ex_csr <= id_csr;          ex_ecall <= id_ecall;
         ex_ebreak <= id_ebreak;    ex_mret <= id_mret;        ex_fence_i <= id_fence_i;
         ex_illegal <= id_illegal;
+        ex_bad_pc  <= id_pc[31:RAM_BITS] != RESET_PC[31:RAM_BITS];
+        ex_sum_rs1 <= id_jalr || id_load || id_store;
         ex_pred_taken <= id_pred_taken;
         ex_pred_next  <= id_pred_next;
     end
@@ -259,7 +277,9 @@ module rv32_core #(
     wire cmp     = !ex_f3[2] ? cmp_eq : !ex_f3[1] ? cmp_lt : cmp_ltu;
     wire jump    = ex_jal || ex_jalr || (ex_branch && (cmp ^ ex_f3[0]));
 
-    wire [31:0] target_sum = (ex_jalr ? rs1 : ex_pc) + ex_imm;
+    // One adder for the target of a jump and for the address of a load or store.
+    // The ALU has that address too, but later.
+    wire [31:0] target_sum = (ex_sum_rs1 ? rs1 : ex_pc) + ex_imm;
     wire [31:0] target     = {target_sum[31:1], target_sum[0] && !ex_jalr};
 
     // CSR access. CSRRS/CSRRC with rs1 = 0 (or immediate 0) must not write.
@@ -272,14 +292,16 @@ module rv32_core #(
         .clk(clk), .rst(rst),
         .addr(ex_insn[31:20]), .op(ex_f3[1:0]),
         .operand(ex_f3[2] ? {27'd0, ex_rs1} : rs1),
-        .access(ex_go && ex_csr && !ex_illegal),
+        .access(ex_go && ex_csr && !ex_illegal && !ex_bad_pc),
         .write_req(ex_f3[1:0] == 2'd1 || ex_rs1 != 5'd0),
         .rdata(csr_rdata), .illegal(csr_illegal),
         .trap(trap), .trap_cause(trap_cause), .trap_pc(ex_pc), .trap_val(trap_val),
-        .mret(ex_go && ex_mret), .mtvec(mtvec), .mepc(mepc)
+        .mret(ex_go && ex_mret), .retire(ex_go && !trap), .mtvec(mtvec), .mepc(mepc)
     );
 
-    // Traps. An illegal instruction wins, because its other fields mean nothing.
+    // Traps. A word from outside the RAM is no instruction at all, so that wins. Then
+    // an illegal instruction, because its other fields mean nothing. An address that
+    // is misaligned and does not exist counts as misaligned. The spec leaves that open.
     wire illegal      = ex_illegal || csr_illegal;
     wire bad_target   = jump && target[1];
     // For the address only the ALU's adder counts, but its result comes out
@@ -288,14 +310,19 @@ module rv32_core #(
     wire bad_data     = (ex_load || ex_store) &&
                         ((ex_f3[1:0] == 2'd1 && low[0]) ||
                          (ex_f3[1:0] == 2'd2 && low != 2'd0));
-    assign trap = ex_go && (illegal || bad_target || bad_data || ex_ecall || ex_ebreak);
+    wire in_ram       = target_sum[31:RAM_BITS] == RESET_PC[31:RAM_BITS];
+    wire in_io        = IO_BITS != 0 && target_sum[31:IO_BITS] == IO_BASE[31:IO_BITS];
+    wire bad_access   = (ex_load || ex_store) && !in_ram && !in_io;
+    assign trap = ex_go && (illegal || bad_target || bad_data || bad_access || ex_bad_pc || ex_ecall || ex_ebreak);
 
     always @* begin
-        if (illegal)         begin trap_cause = 4'd2;  trap_val = ex_insn; end
+        if (ex_bad_pc)       begin trap_cause = 4'd1;  trap_val = ex_pc;   end
+        else if (illegal)    begin trap_cause = 4'd2;  trap_val = ex_insn; end
         else if (bad_target) begin trap_cause = 4'd0;  trap_val = target;  end
         else if (ex_ebreak)  begin trap_cause = 4'd3;  trap_val = ex_pc;   end
         else if (ex_ecall)   begin trap_cause = 4'd11; trap_val = 32'd0;   end
-        else                 begin trap_cause = ex_store ? 4'd6 : 4'd4; trap_val = alu_y; end
+        else if (bad_data)   begin trap_cause = ex_store ? 4'd6 : 4'd4; trap_val = alu_y; end
+        else                 begin trap_cause = ex_store ? 4'd7 : 4'd5; trap_val = alu_y; end
     end
 
     // Was the guess right? Comparing the whole next pc covers every case: wrong
