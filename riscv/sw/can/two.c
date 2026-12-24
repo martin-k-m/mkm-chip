@@ -6,7 +6,10 @@
  *   a 5 bytes, one frame    b 100 bytes    c 600    d 4095, the longest ISO-TP message
  *   e 100 bytes, and pauses of 2 ms (STmin) between the frames of the answer
  * It sends a message, waits for the answer, compares it and prints one line. If no good answer comes
- * it sends the message again, 8 times at most. ISO-TP itself repeats nothing. */
+ * it tries again, 8 times in all, and then prints FAIL and lights the red LED. ISO-TP itself repeats
+ * nothing. A try ends when no frame moved for QUIET_MS, or when it took too long in all. The
+ * hardware repeats a frame for ever if nobody acknowledges it, so such a frame is then thrown away.
+ * Only one computer may ask at a time: one that asks does not answer. */
 #include "chipcan.h"
 
 #define UART_DATA (*(volatile unsigned *)0x10000000)
@@ -15,7 +18,8 @@
 #define RECEIVED 2U
 
 #define CLOCKS_PER_MS 12000U
-#define QUIET_MS 20U     /* the bus did nothing for so long: the answer will not come */
+#define QUIET_MS 20U     /* no frame came, and the hardware took none, for so long: nothing will come */
+#define LIMIT_MS(len) (50U + ((len) >> 2U)) /* for a whole try. Without errors it takes about 0.08 ms per byte */
 #define TRIES 8U
 
 /* The answering side listens to ID_ASK. Block size 16: never more frames on the way than fit
@@ -81,7 +85,8 @@ static void listen(uint32_t from, uint32_t to, uint8_t stmin) {
     (void)isotp_init(&link.tp, &cfg, received, sizeof received);
 }
 
-/* One round of everything. True if something happened on the bus. */
+/* One round of everything. True if a frame came, or the hardware took one. A frame that the hardware
+ * only repeats does not count. */
 static bool work(void) {
     static bool off;
     const bool now_off = chipcan_recover();
@@ -89,7 +94,34 @@ static bool work(void) {
         bus_offs++;
     }
     off = now_off;
-    return chipcan_poll(&link, now_ms) || !chipcan_idle();
+    return chipcan_poll(&link, now_ms);
+}
+
+static uint32_t begun, last_move, limit;
+
+static void start_clock(size_t len) {
+    begun = now_ms();
+    last_move = begun;
+    limit = LIMIT_MS(len);
+}
+
+/* work(), and false if it is time to give up. */
+static bool work_in_time(void) {
+    const bool moved = work();
+    const uint32_t now = now_ms();
+    if (moved) {
+        last_move = now;
+    }
+    return now - last_move <= QUIET_MS && now - begun <= limit;
+}
+
+/* A frame that nobody acknowledged would go out before everything that comes later. Only a reset of the
+ * node takes it back. That also clears the error counters and the received frames. Not in bus-off: a
+ * reset would cut the wait of 128 x 11 bits short. There the frame stays, and goes out afterwards. */
+static void drop_stuck_frame(void) {
+    if (!chipcan_idle() && !chipcan_recover()) {
+        chipcan_init(CHIPCAN_500K);
+    }
 }
 
 static void answer(void) {
@@ -103,11 +135,19 @@ static void answer(void) {
         received[i] ^= 0xFFU;
     }
     (void)isotp_send(&link.tp, received, len, now_ms());
-    while (isotp_tx_state(&link.tp) != ISOTP_TX_IDLE || link.has_waiting) {
-        (void)work();
+    start_clock(len);
+    bool in_time = true;
+    while (in_time && (isotp_tx_state(&link.tp) != ISOTP_TX_IDLE || link.has_waiting || !chipcan_idle())) {
+        in_time = work_in_time();
     }
-    isotp_rx_release(&link.tp);
-    print_hex("took ", len);
+    const bool sent = in_time && isotp_tx_result(&link.tp) == CL_OK;
+    if (sent) {
+        isotp_rx_release(&link.tp);
+    } else {
+        drop_stuck_frame();
+        listen(ID_ASK, ID_ANSWER, 0U);
+    }
+    print_hex(sent ? "took " : "gave up ", len);
     print_hex(" ", sum);
     print(chipcan_lost() ? " lost\n" : "\n");
 }
@@ -116,12 +156,10 @@ static bool exchange(size_t len) {
     const uint8_t *data;
     size_t got;
     (void)isotp_send(&link.tp, question, len, now_ms());
-    uint32_t last = now_ms();
+    start_clock(len);
     while (isotp_rx_take(&link.tp, &data, &got) != CL_OK) {
-        if (work()) {
-            last = now_ms();
-        }
-        if (now_ms() - last > QUIET_MS) {
+        if (!work_in_time()) {
+            drop_stuck_frame();
             return false;
         }
     }
@@ -133,7 +171,7 @@ static bool exchange(size_t len) {
     return same;
 }
 
-static void ask(size_t len) {
+static void ask(size_t len, uint8_t stmin) {
     uint32_t x = len; /* xorshift32, so that every length has other bytes */
     for (size_t i = 0; i < len; i++) {
         x ^= x << 13U;
@@ -144,7 +182,7 @@ static void ask(size_t len) {
     unsigned tries = 1U;
     bool good = exchange(len);
     while (!good && tries < TRIES) {
-        listen(ID_ANSWER, ID_ASK, 0U);
+        listen(ID_ANSWER, ID_ASK, stmin);
         tries++;
         good = exchange(len);
     }
@@ -171,8 +209,9 @@ int main(void) {
             static const uint16_t lengths[] = {5U, 100U, 600U, 4095U, 100U};
             const unsigned which = (UART_DATA & 0xFFU) - 'a';
             if (which < sizeof lengths / sizeof lengths[0]) {
-                listen(ID_ANSWER, ID_ASK, which == 4U ? 2U : 0U);
-                ask(lengths[which]);
+                const uint8_t stmin = which == 4U ? 2U : 0U;
+                listen(ID_ANSWER, ID_ASK, stmin);
+                ask(lengths[which], stmin);
                 listen(ID_ASK, ID_ANSWER, 0U);
             }
         }
