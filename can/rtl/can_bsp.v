@@ -1,7 +1,19 @@
-// can_rx: receives classic CAN 2.0 frames.
+// can_bsp: the bit stream processor, the one state machine that follows the frame on the bus.
 //
 // `state` names the field of the bit that is sampled next. Stuff bits are checked and
-// removed first, so the field logic never sees them.
+// removed first, so the field logic never sees them. The machine follows every frame, also one
+// that this node sends. `is_tx` says that this node is the transmitter.
+//
+// Only this module decides what goes on the bus. All decisions are made from what was read up
+// to the last sample. The next bit goes out with the next bit_start, from a register, so the
+// tx pin cannot glitch. Dominant is one of:
+//   a bit from the serializer, while is_tx is high
+//   the start bit, if a frame waits and the bus is idle
+//   the ACK bit, if this node is a receiver and the CRC was right
+//
+// A frame that waits (`pending`) is sent when the bus is idle, but not if another node just pulled
+// the bus low. tx_done is high for one clock after the last end-of-frame bit. tx_acked is then
+// valid and tells whether another node pulled the ACK slot low.
 //
 // Results, each high for one clock:
 //   rx_valid  a good frame. As CAN 2.0 says for receivers, at the last but one bit of
@@ -18,17 +30,22 @@
 // Like real controllers it does not check SRR, r1 and r0, and it takes a length code of
 // 9 to 15 as 8 bytes (rx_dlc keeps the received code).
 //
-// `ack` is high during the ACK slot if the CRC was right and `listen` is low.
-module can_rx (
+// Not here yet: comparing the bus with what was sent, so no arbitration and no bit errors.
+module can_bsp (
     input  wire        clk,
     input  wire        rst,
     input  wire        bit_start,
     input  wire        sample,
     input  wire        bit_val,
-    input  wire        listen,      // high: this node is the sender, so never acknowledge
-    output wire        bus_idle,
+    input  wire        pending,     // a frame waits in the buffer
+    input  wire        ser_bit,     // from the serializer: the next bit of that frame
+    output wire        ser_load,
+    output wire        ser_next,
+    output reg         tx,          // 0 dominant, 1 recessive
+    output reg         is_tx,
+    output reg         tx_done,
+    output reg         tx_acked,
     output wire        hard_en,     // idle or the last pause bit: a dominant bit starts a frame
-    output reg         ack,
     output reg         rx_valid,
     output reg  [28:0] rx_id,       // standard frame: bits 10 to 0
     output reg         rx_ext,
@@ -57,7 +74,12 @@ module can_rx (
     wire [3:0] dlc_next  = {rx_dlc[2:0], bit_val};
     wire [2:0] last_byte = rx_dlc[3] ? 3'd7 : rx_dlc[2:0] - 3'd1;
 
-    assign bus_idle = (state == S_IDLE);
+    wire own_start  = (state == S_IDLE) & ~tx;       // this node is sending a start bit
+    wire send_start = (state == S_IDLE) & pending & bit_val;
+    wire send_ack   = (state == S_ACK) & crc_ok;
+
+    assign ser_load = sample & own_start & ~bit_val;
+    assign ser_next = sample & is_tx;
     assign hard_en  = (state == S_IDLE) | ((state == S_INTER) & field_end);
 
     // The start bit is dominant and a 0 leaves a cleared CRC register at 0, so the
@@ -78,7 +100,7 @@ module can_rx (
 
     task fail(input [1:0] code);
         begin
-            rx_err      <= 1'b1;
+            rx_err      <= ~is_tx;
             rx_err_code <= code;
             state       <= S_DELIM;
             count       <= 6'd7;
@@ -88,12 +110,15 @@ module can_rx (
     always @(posedge clk) begin
         rx_valid <= 1'b0;
         rx_err   <= 1'b0;
+        tx_done  <= 1'b0;
         if (rst) begin
             state       <= S_WAIT;
             count       <= 6'd10;
             last        <= 1'b1;
             run         <= 3'd0;
-            ack         <= 1'b0;
+            tx          <= 1'b1;
+            is_tx       <= 1'b0;
+            tx_acked    <= 1'b0;
             rx_id       <= 29'd0;
             rx_ext      <= 1'b0;
             rx_rtr      <= 1'b0;
@@ -101,8 +126,13 @@ module can_rx (
             rx_data     <= 64'd0;
             rx_err_code <= 2'd0;
         end else begin
-            if (bit_start)
-                ack <= (state == S_ACK) & crc_ok & ~listen;
+            if (bit_start) begin
+                tx <= is_tx ? ser_bit : ~(send_start | send_ack);
+                if (is_tx & ((state == S_INTER) | (state == S_DELIM))) begin   // the frame is over
+                    is_tx   <= 1'b0;
+                    tx_done <= 1'b1;
+                end
+            end
             if (sample & is_stuff) begin
                 last <= bit_val;
                 run  <= 3'd1;
@@ -127,7 +157,11 @@ module can_rx (
                             count <= 6'd2;
                         end
                     end
-                    S_IDLE: if (!bit_val) start_of_frame;
+                    S_IDLE: if (!bit_val) begin
+                        start_of_frame;
+                        is_tx    <= own_start;
+                        tx_acked <= 1'b0;
+                    end
                     S_ID_A: begin
                         rx_id <= {rx_id[27:0], bit_val};
                         if (field_end) state <= S_RTR_SRR;
@@ -174,7 +208,10 @@ module can_rx (
                         if (!bit_val) fail(E_FORM);
                         else          state <= S_ACK;
                     end
-                    S_ACK: state <= S_ACK_DELIM;     // either value is fine for a receiver
+                    S_ACK: begin                     // either value is fine for a receiver
+                        state <= S_ACK_DELIM;
+                        if (is_tx) tx_acked <= ~bit_val;
+                    end
                     S_ACK_DELIM: begin
                         state <= S_EOF;
                         count <= 6'd6;
@@ -188,7 +225,7 @@ module can_rx (
                         end else if (!bit_val) begin
                             fail(E_FORM);
                         end else if (count == 6'd1) begin
-                            rx_valid <= 1'b1;
+                            rx_valid <= ~is_tx;
                         end
                     end
                     S_INTER: begin                   // 3 bits. A dominant third bit is a start of frame

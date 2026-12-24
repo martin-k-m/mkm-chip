@@ -1,9 +1,13 @@
-// can_node: bit timing, transmitter and receiver on one bus. This is the block that
-// a later milestone connects to the RISC-V SoC.
+// can_node: bit timing, protocol and a frame buffer for sending, on one bus. This is the
+// block that a later milestone connects to the RISC-V SoC.
 //
 // tx and rx are the two logic pins of a CAN transceiver. rx shows the whole bus, so it
-// also shows what this node sends. While it sends, the node keeps its own bit clock,
-// does not acknowledge, and reports nothing on the receive side.
+// also shows what this node sends. For its own frames the node reports nothing on the
+// receive side.
+//
+// To send: hold tx_valid until tx_ready is high. Then the frame is in the buffer and stays there
+// until tx_done. The buffer holds one frame, and tx_ready is low while it is in use.
+// A length code of 9 to 15 is sent as it is, with 8 data bytes, as CAN 2.0 allows.
 //
 // The cfg_* inputs set the bit timing, see can_btl. Hold them while the node is out of reset.
 module can_node (
@@ -18,11 +22,11 @@ module can_node (
 
     input  wire        tx_valid,
     output wire        tx_ready,
-    input  wire [28:0] tx_id,
+    input  wire [28:0] tx_id,       // standard frame: bits 10 to 0
     input  wire        tx_ext,
     input  wire        tx_rtr,
     input  wire [3:0]  tx_dlc,
-    input  wire [63:0] tx_data,
+    input  wire [63:0] tx_data,     // byte 0 (sent first) in bits 7 to 0
     output wire        tx_done,
     output wire        tx_acked,
 
@@ -35,26 +39,40 @@ module can_node (
     output wire        rx_err,
     output wire [1:0]  rx_err_code
 );
-    wire bit_start, sample, bit_val, bus_idle, hard_en, sending, line, ack, good, bad;
+    wire bit_start, sample, bit_val, hard_en, is_tx, ser_load, ser_next, ser_bit;
 
-    assign tx       = line & ~ack;
-    assign rx_valid = good & ~sending;
-    assign rx_err   = bad & ~sending;
+    reg        pending;
+    reg [28:0] id;
+    reg        ext, rtr;
+    reg [3:0]  dlc;
+    reg [63:0] data;
+
+    assign tx_ready = ~pending;
+
+    always @(posedge clk) begin
+        if (rst) begin
+            pending <= 1'b0;
+        end else if (tx_done) begin
+            pending <= 1'b0;
+        end else if (tx_valid & tx_ready) begin
+            pending <= 1'b1;
+            {id, ext, rtr, dlc, data} <= {tx_id, tx_ext, tx_rtr, tx_dlc, tx_data};
+        end
+    end
 
     can_btl u_btl (
         .clk(clk), .rst(rst), .cfg_brp(cfg_brp), .cfg_tseg1(cfg_tseg1), .cfg_tseg2(cfg_tseg2),
-        .cfg_sjw(cfg_sjw), .rx(rx), .sync_en(~sending & ~ack), .hard_en(hard_en),
+        .cfg_sjw(cfg_sjw), .rx(rx), .sync_en(tx & ~is_tx), .hard_en(hard_en),
         .bit_start(bit_start), .sample(sample), .bit_val(bit_val));
 
-    can_tx u_tx (
-        .clk(clk), .rst(rst), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
-        .bus_idle(bus_idle), .tx_valid(tx_valid), .tx_ready(tx_ready), .tx_id(tx_id),
-        .tx_ext(tx_ext), .tx_rtr(tx_rtr), .tx_dlc(tx_dlc), .tx_data(tx_data),
-        .tx_done(tx_done), .tx_acked(tx_acked), .busy(sending), .line(line));
+    can_txser u_txser (
+        .clk(clk), .rst(rst), .load(ser_load), .next(ser_next), .id(id), .ext(ext), .rtr(rtr),
+        .dlc(dlc), .data(data), .bit_out(ser_bit));
 
-    can_rx u_rx (
+    can_bsp u_bsp (
         .clk(clk), .rst(rst), .bit_start(bit_start), .sample(sample), .bit_val(bit_val),
-        .listen(sending), .bus_idle(bus_idle), .hard_en(hard_en), .ack(ack),
-        .rx_valid(good), .rx_id(rx_id), .rx_ext(rx_ext), .rx_rtr(rx_rtr), .rx_dlc(rx_dlc),
-        .rx_data(rx_data), .rx_err(bad), .rx_err_code(rx_err_code));
+        .pending(pending), .ser_bit(ser_bit), .ser_load(ser_load), .ser_next(ser_next), .tx(tx),
+        .is_tx(is_tx), .tx_done(tx_done), .tx_acked(tx_acked), .hard_en(hard_en),
+        .rx_valid(rx_valid), .rx_id(rx_id), .rx_ext(rx_ext), .rx_rtr(rx_rtr), .rx_dlc(rx_dlc),
+        .rx_data(rx_data), .rx_err(rx_err), .rx_err_code(rx_err_code));
 endmodule

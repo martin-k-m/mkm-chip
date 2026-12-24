@@ -44,9 +44,9 @@ The planted bugs also showed three cases that no test covered: a start bit in th
 |---|---|
 | `rtl/can_btl.v` | finds where each bit starts and when to read it |
 | `rtl/can_crc15.v` | the CRC, one bit at a time |
-| `rtl/can_tx.v` | sender: fields, stuff bits, CRC, looks at the ACK slot |
-| `rtl/can_rx.v` | receiver: removes stuff bits, checks everything, says when to acknowledge |
-| `rtl/can_node.v` | the three together, with two pins for a transceiver |
+| `rtl/can_bsp.v` | the one state machine that follows the frame on the bus, received or sent. Removes stuff bits, checks everything, and decides what goes on the bus |
+| `rtl/can_txser.v` | turns the frame in the buffer into bits: id to CRC, with stuff bits |
+| `rtl/can_node.v` | all together, with the buffer for one frame to send and two pins for a transceiver |
 | `tb/tb_can.v` | plays vectors from a file and logs what happens. It judges nothing |
 | `tb/tb_bus.v`, `tools/bus.py` | three nodes on one bus, each with its own clock, delay and wrong bits |
 | `tools/canref.py` | mkm-can through ctypes, and `follow()`, a small decoder in Python |

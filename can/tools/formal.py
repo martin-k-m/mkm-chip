@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Formal check of parts of the CAN node with yosys, yosys-smtbmc and z3.
 
-  can_tx          never six equal bits in the stuffed region, recessive when idle
+  can_txser       never six equal bits in the stuffed region, recessive after it
   can_btl         inside a frame the sample points stay CLKS_PER_BIT +- SJW apart
 
 Each is checked by a bounded search (bmc) from reset and by induction. Both passing means
@@ -20,7 +20,7 @@ WORK = os.path.join(ROOT, "build", "formal")
 
 # name: (top, sources, properties, parameter values, bmc steps, induction length)
 CHECKS = {
-    "tx": ("can_tx", ["can_tx", "can_crc15"], "can_tx_props", [None], 60, 4),
+    "tx": ("can_txser", ["can_txser", "can_crc15"], "can_txser_props", [None], 60, 4),
     "timing": ("can_btl", ["can_btl"], "can_timing_props", [12, 16, 25], 60, 60),
 }
 
@@ -28,8 +28,8 @@ CHECKS = {
 BUGS = [
     ("sender stuffs after 6 bits", "tx", "(run == 3'd5)", "(run == 3'd6)"),
     ("sender does not count the stuff bit in the next run", "tx",
-     "run  <= 3'd1;\n        end else if (bit_start & busy)", "run  <= 3'd0;\n        end else if (bit_start & busy)"),
-    ("sender: no stuff bit after the last CRC bit", "tx", "(stuffed | (state == S_CRC_DELIM))", "stuffed"),
+     "last  <= ~last;\n            run   <= 3'd1;", "last  <= ~last;\n            run   <= 3'd0;"),
+    ("sender: no stuff bit after the last CRC bit", "tx", "(run == 3'd5);", "(run == 3'd5) & (field != F_END);"),
     ("two synchronizations in one bit", "timing", "may   = last_sample & ~synced;", "may   = last_sample;"),
     ("a late edge moves the sample point by the whole error", "timing",
      "(q > jump) ? q - jump : 6'd0", "6'd0"),

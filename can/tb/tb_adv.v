@@ -6,7 +6,7 @@
 //   R level                 reset
 //   Q id ext rtr dlc data   queue a request; it is held until the node takes it
 //   F                       forget the queued requests
-// Log, with times in ps: M n t, A (request taken), T acked, V frame, E code, K level (the
+// Log, with times in ps: M n t, A (time of the start bit of an own frame), T acked, V frame, E code, K level (the
 // node's tx pin changed).
 `timescale 1ns / 1ps
 module tb_adv;
@@ -46,7 +46,8 @@ module tb_adv;
     reg [8*256-1:0] in_name, out_name;
     reg [7:0]       op;
     integer         fin, fout, got, ps, level, n;
-    reg             prev_tx = 1;
+    reg             prev_tx = 1, prev_is_tx = 0;
+    real            fell = 0;                   // the last time that tx went dominant
 
     function real now(input dummy);             // ps. $time would be in ns, $rtoi has 32 bits
         now = $realtime * 1000.0;
@@ -63,13 +64,15 @@ module tb_adv;
 
     always @(posedge clk) begin
         if (va && ready && !rst) begin
-            $fdisplay(fout, "A %0.0f", now(0));
             head = (head + 1) % 256;
         end
         if (done) $fdisplay(fout, "T %0.0f %b", now(0), acked);
         if (ok)   $fdisplay(fout, "V %0.0f %h %b %b %h %h", now(0), rid, rext, rrtr, rdlc, rdata);
         if (err)  $fdisplay(fout, "E %0.0f %0d", now(0), code);
         if (tx !== prev_tx) $fdisplay(fout, "K %0.0f %b", now(0), tx);
+        if (prev_tx && !tx) fell = now(0);
+        if (a.is_tx && !prev_is_tx) $fdisplay(fout, "A %0.0f", fell);
+        prev_is_tx = a.is_tx;
         prev_tx = tx;
     end
 
