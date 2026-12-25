@@ -1,0 +1,5 @@
+# Test and check scripts do not count in the repository language bar.
+can/tools/** linguist-detectable=false
+riscv/tools/** linguist-detectable=false
+tools/** linguist-detectable=false
+regforge/tests/** linguist-detectable=false
