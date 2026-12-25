@@ -104,10 +104,14 @@ class Program:
             self.block()
         # Loads and stores hit data - 512 .. data + 511. The table sits after
         # that, holds addresses and instructions, and is never overwritten.
-        words = [f"    .word {self.value()}" for _ in range(256)]
+        self.words = [f"    .word {self.value()}" for _ in range(256)]
+        self.text = self.render(self.lines)
+
+    def render(self, lines):
+        """The whole source file around these instruction lines and labels."""
         table = [f"    .word {t}" for t in self.table]
-        self.text = "\n".join([HEAD, *self.lines, TAIL, "    .data", "    .align 2",
-                               *words[:128], "data:", *words[128:], *table, ""])
+        return "\n".join([HEAD, *lines, TAIL, "    .data", "    .align 2",
+                          *self.words[:128], "data:", *self.words[128:], *table, ""])
 
     def value(self):
         r = self.rng

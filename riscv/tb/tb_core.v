@@ -6,6 +6,7 @@
 //   +wait=<n>       optional: in n of 100 clocks a memory port refuses a request,
 //                   and in n of 100 cases an answer comes 1 to 4 clocks later
 //   +seed=<n>       optional: seed for those waits
+//   +zeroregs       optional: all registers start at 0, as on Spike (tools/shrink.py)
 //   +reset=<n>      optional: a second reset after n clocks, then the program starts
 //                   again from a fresh memory image and the trace says RESET
 //   +resetlen=<n>   how many clocks it lasts, default 1
@@ -118,6 +119,7 @@ module tb_core;
         fd = 0;
         if ($value$plusargs("trace=%s", trace)) fd = $fopen(trace, "w");
         $readmemh(hex, mem);
+        if ($test$plusargs("zeroregs")) for (i = 1; i < 32; i = i + 1) dut.regfile.regs[i] = 32'd0;
         cycles = 0; finished = 0;
         repeat (3) @(posedge clk);
         #1 rst = 0;

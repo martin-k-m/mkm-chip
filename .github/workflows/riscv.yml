@@ -26,6 +26,7 @@ jobs:
           key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
       - run: make setup
       - run: python3 tools/demo.py check                # sw/soc/hello.hex is current
+      - run: python3 -m unittest discover -s tools      # the shrinker's own rules
       - run: make tests
       - run: make traps
         if: ${{ !cancelled() }}
@@ -96,6 +97,28 @@ jobs:
       - run: make setup
       - run: make trap-bugs
       - run: make mutants
+
+  # The shrinker on every planted bug: how short, and that the short program
+  # passes on the core without the bug.
+  shrink:
+    needs: verify                                        # it fills the cache with the compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog device-tree-compiler
+      - uses: actions/cache@v4
+        with:
+          path: |
+            riscv/deps/gcc
+            riscv/deps/riscv-tests
+            riscv/deps/spike
+          key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
+      - run: make setup
+      - run: make shrink-bugs
 
   # The small computer on an iCE40 UP5K: synthesis, the netlist in simulation,
   # place and route, static timing. No board is involved. Fails below 12 MHz.

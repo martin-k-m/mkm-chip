@@ -15,7 +15,7 @@ PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all demo setup tests random reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can
+.PHONY: all demo setup tests random shrink shrink-bugs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can
 all: tests traps random reset programs mutants trap-bugs synth soc
 
 demo:
@@ -26,6 +26,10 @@ tests:
 	$(PY)/run_riscv_tests.py
 random:
 	$(PY)/random_compare.py $(N)
+shrink:                             # make shrink SEED=7, after `make random` printed FAIL seed 7
+	$(PY)/shrink.py $(SEED)
+shrink-bugs:
+	$(PY)/shrink.py bugs
 reset:
 	$(PY)/reset.py
 programs:
