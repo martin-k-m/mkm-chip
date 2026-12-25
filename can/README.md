@@ -1,6 +1,6 @@
 # can: a CAN 2.0 node with arbitration, error frames and error counters
 
-Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. After an error all nodes send error flags and the frame is sent again. A node with many errors goes error passive and then bus-off. **It is the protocol part of a CAN controller, in simulation only.** It was tested in simulation on one bus with a controller by somebody else, the OpenCores CAN core. There are no registers, no receive buffer and no filters, and it never saw real hardware, so do not put it on a real bus yet. It is a step towards a CAN controller for the [RISC-V core](../riscv/) in this repository.
+Verilog that sends and receives classic CAN 2.0 frames: standard and extended ids, data and remote frames, 0 to 8 data bytes. When several nodes start together, the lowest id wins and the others receive that frame and then try again. After an error all nodes send error flags and the frame is sent again. A node with many errors goes error passive and then bus-off. **It is the protocol part of a CAN controller, in simulation only.** It was tested in simulation on one bus with a controller by somebody else, the OpenCores CAN core. `make regs` tests a register block with a receive buffer around it. There are no filters, and it never saw real hardware, so do not put it on a real bus yet. Two [RISC-V computers](../riscv/CAN.md) in this repository talk to each other through it.
 
 **It ran in simulation (Icarus Verilog) and in yosys. It was not put on an FPGA or a chip, and it never saw a real CAN bus or a real CAN controller.** Built with Claude Code (Opus 5.6) as a coding assistant.
 
@@ -88,7 +88,7 @@ The size is a mapping estimate. For place and route see "Clock speed".
 
 The node alone is 846 LUT4 and 341 flip-flops with this yosys. The slowest path goes from the bit timing to an error counter or the receive data.
 
-The board that the RISC-V SoC is made for runs at 12 MHz. **This is the estimate of nextpnr's timing model for this chip, not a measurement on one.** The node was placed alone. Together with the SoC, which itself makes about 13 MHz, it will be different. The ways from the rx pin and to the tx pin are not in these numbers.
+The board that the RISC-V SoC is made for runs at 12 MHz. **This is the estimate of nextpnr's timing model for this chip, not a measurement on one.** The node was placed alone. Together with the SoC it makes 13.6 MHz, see [riscv/CAN.md](../riscv/CAN.md#size-and-speed). The ways from the rx pin and to the tx pin are not in these numbers.
 
 **Why an outside reference.** 36 of the 51 caught bugs pass when the node only talks to a copy of itself. A wrong CRC polynomial is one of them: both sides are wrong in the same way and agree.
 
@@ -114,6 +114,7 @@ Error handling brought two more. A recessive stuff bit right after the RTR bit o
 | `rtl/can_txser.v` | turns the frame in the buffer into bits: id to CRC, with stuff bits |
 | `rtl/can_fce.v` | the two error counters and the states error passive and bus-off |
 | `rtl/can_node.v` | all together, with the buffer for one frame to send and two pins for a transceiver |
+| `rtl/can_regs.v`, `tb/tb_regs.v`, `tools/regs.py` | eight registers, a mailbox and a buffer for 16 received frames, with a test of their own. See [riscv/CAN.md](../riscv/CAN.md) |
 | `tb/tb_can.v` | plays vectors from a file and logs what happens. It judges nothing |
 | `tb/tb_bus.v`, `tools/bus.py` | three nodes on one bus, each with its own clock, delay and wrong bits |
 | `tools/canref.py` | mkm-can's encoder, decoder and bus simulator through ctypes, and `follow()`, a small decoder in Python |
@@ -241,6 +242,7 @@ Needs `make`, `gcc`, `git`, `python3`, `iverilog` and `yosys`.
 
 ```sh
 make deps       # fetch mkm-can at the pinned commit
+make regs       # the register block, and 24 planted bugs
 make fce        # the error counters alone, rules 1 to 12
 make compare    # both directions and two nodes
 make bus        # three nodes, own clocks and delays, arbitration
@@ -265,8 +267,8 @@ make formal     # four proofs and their planted bugs; needs z3
 - Two different frames with the same id at the same time are not tested. CAN forbids them.
 - mkm-can's simulator has no pause between frames. The test expects 3 recessive bits there, or 2 as seen by a slower node that reads a faster node's start bit in its third pause bit (43 times).
 - mkm-can's simulator lets all nodes start at the same bit. Which node was early enough to take part comes from the times in the testbench. At the limit, where it depends on the phase of a clock, both answers are accepted. That was so in a few rounds only, and `make bus` prints how many.
-- On an iCE40 all flip-flops start at 0, so the tx pin would be dominant from power-up to the first clock with reset. A board needs an answer to that.
-- No registers, receive buffer, filters or interrupts, and no connection to the RISC-V core. A received frame stays on the outputs until the next start bit.
+- On an iCE40 all flip-flops start at 0, so the tx pin would be dominant from power-up to the first clock with reset. `can_regs.v` keeps the pin recessive until the node is switched on. `can_node` alone does not.
+- No filters and no interrupts. Registers and a receive buffer are in `rtl/can_regs.v`, for the [RISC-V computer](../riscv/CAN.md). In `can_node` itself a received frame stays on the outputs until the next start bit.
 - The delay in the tests is one number for each node and direction. No model of a real cable, of transceivers or of metastability.
 - No CAN FD.
 - The Verilog, `noderef.py` and mkm-can are separate code, but they have the same author and the same kind of AI assistant. `make interop` is the check against a wrong idea that they share. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller chip.

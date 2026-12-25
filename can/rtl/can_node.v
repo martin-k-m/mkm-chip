@@ -1,5 +1,5 @@
-// can_node: bit timing, protocol and a frame buffer for sending, on one bus. This is the
-// block that a later milestone connects to the RISC-V SoC.
+// can_node: bit timing, protocol and a frame buffer for sending, on one bus. can_regs
+// connects it to the RISC-V computer.
 //
 // tx and rx are the two logic pins of a CAN transceiver. rx shows the whole bus, so it
 // also shows what this node sends. For its own frames the node reports nothing on the

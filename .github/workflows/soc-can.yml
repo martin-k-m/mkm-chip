@@ -1,0 +1,66 @@
+name: soc-can
+# The CAN node on the RISC-V computer (riscv/CAN.md). Simulation and tool estimates only.
+on:
+  push:
+    branches: [main]
+    paths: ["riscv/**", "can/**", "rtl/uart_*.v", ".github/workflows/soc-can.yml"]
+  pull_request:
+    paths: ["riscv/**", "can/**", "rtl/uart_*.v", ".github/workflows/soc-can.yml"]
+permissions:
+  contents: read
+jobs:
+  registers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: make -C can regs
+  compiler:                                              # fills the cache once for all jobs below
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y device-tree-compiler
+      # The same cache as in the riscv workflow. Only the compiler in it is used here.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            riscv/deps/gcc
+            riscv/deps/riscv-tests
+            riscv/deps/spike
+          key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
+      - run: make setup
+  two:
+    needs: compiler
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [two, two-errors, two-bugs, two-gates, two-timing]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog device-tree-compiler
+      # The same cache as in the riscv workflow. Only the compiler in it is used here.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            riscv/deps/gcc
+            riscv/deps/riscv-tests
+            riscv/deps/spike
+          key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
+      - run: make setup
+      - name: Install yosys and nextpnr at the pinned versions
+        if: matrix.what == 'two-gates' || matrix.what == 'two-timing'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fpga"
+          "$RUNNER_TEMP/fpga/bin/pip" install -r fpga/requirements.txt
+          echo "$RUNNER_TEMP/fpga/bin" >> "$GITHUB_PATH"
+      - run: make ${{ matrix.what }}

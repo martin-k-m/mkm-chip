@@ -7,8 +7,9 @@ MKM_CAN := 15f4c8a1a1960388b822a127bfb375d6bd2e3fa7
 FREECORES_CAN := 470f0e7ab174dfef01a05f5d5ad01f28f6f4dc17
 SEEDS ?= 10
 
-.PHONY: all deps deps-interop interop timing fce compare bus errors demo tolerance mutants synth adversarial formal clean errors-mutants errors-dense
-all: fce compare bus errors interop demo tolerance mutants errors-dense errors-mutants synth adversarial formal
+# In CI, make regs runs in the workflow soc-can.
+.PHONY: all deps regs deps-interop interop timing fce compare bus errors demo tolerance mutants synth adversarial formal clean errors-mutants errors-dense
+all: regs fce compare bus errors interop demo tolerance mutants errors-dense errors-mutants synth adversarial formal
 
 deps: deps/mkm-can/.fetched-$(MKM_CAN)
 deps/mkm-can/.fetched-$(MKM_CAN):
@@ -26,6 +27,9 @@ deps/freecores-can/.fetched-$(FREECORES_CAN):
 	git -C deps/freecores-can checkout -q FETCH_HEAD
 	touch $@
 
+regs:
+	python3 tools/regs.py
+	python3 tools/regs.py mutants
 fce:
 	python3 tools/fce.py
 	python3 tools/fce.py mutants
