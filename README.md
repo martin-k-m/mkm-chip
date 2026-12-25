@@ -4,7 +4,7 @@ A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register g
 
 **Nothing here has run on an FPGA, a chip or a board.** It ran in simulation (Icarus Verilog), in yosys and in formal solvers. See [docs/LIMITS.md](docs/LIMITS.md).
 
-## Two-minute demo
+## Short demo
 
 A small program runs on the RISC-V computer in simulation, then on its synthesized iCE40 netlist. Nothing runs on hardware.
 
@@ -14,7 +14,7 @@ sudo apt install make python3 iverilog yosys     # Ubuntu
 make demo
 ```
 
-75 seconds on a laptop under WSL2 from a fresh clone of `main` on 25 Dec 2026 (clone and demo, not the install). Place and route is skipped without `nextpnr-ice40`. With the pinned tools of `fpga/requirements.txt` it runs too, and the demo took 3 minutes 11 seconds on the first run. More in [riscv/README.md](riscv/README.md#try-it).
+The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install not counted) without `nextpnr-ice40`, which means that place and route was skipped. With it, and the pinned tools of `fpga/requirements.txt`, the first run took 3 minutes 11 seconds. More in [riscv/README.md](riscv/README.md#try-it).
 
 ## Summary
 
