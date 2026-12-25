@@ -12,8 +12,12 @@ program must fail in the same kind:
   waits    "values", with random waits on the memory ports
   monitor  all the above agree, but a case that must never happen was seen
 
-A shorter program also counts only if it is still a fair test: Spike finishes it, it stays inside RAM, and it runs FENCE.I
-right after every store into its own code. All registers start at 0.
+The same kind is not always the same bug: on a core with two bugs that both give
+wrong values, the short program may show the other one.
+
+A shorter program also counts only if it is still a fair test: Spike finishes it,
+it stays inside RAM, it does not run its data as code, and it runs FENCE.I right
+after every store into its own code. All registers start at 0.
 
 usage: shrink.py SEED [PARAMETER=value ...]   shrink random program SEED on rtl/
        shrink.py bugs [names or numbers ...]  plant each bug of tools/mutants.py,
@@ -88,6 +92,8 @@ def unfair(ref, code_end, tohost):
     for n, s in enumerate(ref):
         if not rv.BASE <= s.pc < rv.BASE + rv.SIZE:
             return "runs outside RAM"
+        if s.pc >= code_end:                      # data may hold anything, a read of mcycle too
+            return "runs its data as code"
         if s.addr is None:
             continue
         if not rv.BASE <= s.addr < rv.BASE + rv.SIZE:     # Spike has devices there, the core does not
@@ -100,6 +106,13 @@ def unfair(ref, code_end, tohost):
         if s.addr < code_end and (n + 1 == len(ref) or ref[n + 1].insn & 0x707f != FENCE_I):
             return "writes its own code without FENCE.I"
     return "does not finish"
+
+
+def clock_limit(ref, tohost, waits):
+    """Clocks after which the core counts as stuck. Enough for every program that
+    Spike finishes within LIMIT, or a slow one would look like a failure."""
+    length = next((n for n, s in enumerate(ref) if s.addr == tohost), len(ref))
+    return max(24000, 12 * length) if waits else max(8000, 4 * length)
 
 
 class Case:
@@ -130,7 +143,8 @@ class Case:
         """The disagreement of this kind, or None."""
         waits = random_compare.wait_percent(self.seed) if mode == "waits" else 0
         wrong, late, _, _ = random_compare.judge(sim, elf, ref, f".{mode}", waits, self.seed + 1,
-                                                 extra=("+zeroregs",), **self.how)
+                                                 extra=("+zeroregs",), **self.how,
+                                                 max_cycles=clock_limit(ref, rv.symbol(elf, "tohost"), waits))
         if mode == "timing":
             return None if wrong else late
         # The monitors are inside the testbench. They are not a comparison with Spike,
@@ -188,7 +202,8 @@ def one(seed, variant):
     case = Case(seed, variant)
     row = shrink(case, rv.build_sim(None, None, *case.variant.values()), f"seed{seed}")
     if not row:
-        print(f"seed {seed}: the core and Spike agree, nothing to shrink")
+        print(f"seed {seed}: nothing to shrink. No failure when all registers start at 0 "
+              "(in `make random` they start unknown), or not a fair test")
         return 0
     print(f"seed {seed}, {row['kind']}: {row['before']} instructions cut to {row['after']} "
           f"in {row['runs']} runs, {row['seconds']} s")

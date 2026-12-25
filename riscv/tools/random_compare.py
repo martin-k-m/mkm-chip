@@ -42,9 +42,9 @@ def make(seed):
 
 
 def judge(sim, elf, ref, tag="", waits=0, seed=1, predict=1, load_use=rv.LOAD_USE, forward=1,
-          extra=()):
+          extra=(), max_cycles=None):
     """Returns (value error or None, timing error or None, coverage, steps)."""
-    tohost, cycles, cov, steps = rv.run_core(sim, elf, tag, max_cycles=24000 if waits else 8000,
+    tohost, cycles, cov, steps = rv.run_core(sim, elf, tag, max_cycles=max_cycles or (24000 if waits else 8000),
                                              waits=waits, seed=seed, extra=extra)
     wrong = rv.compare(steps, ref)
     if not wrong and tohost != 1:

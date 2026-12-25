@@ -51,10 +51,14 @@ class Fair(unittest.TestCase):
 
     def test_endless(self):
         self.assertEqual(self.why(step()), "does not finish")
+        # A long program that does end gets more clocks, so that it does not look stuck.
+        self.assertEqual(shrink.clock_limit([step()] * 700 + [END], TOHOST, 0), 8000)
+        self.assertEqual(shrink.clock_limit([step()] * 15000 + [END], TOHOST, 0), 60000)
 
     def test_outside_ram(self):
         self.assertEqual(self.why(step(pc=0), END), "runs outside RAM")
         self.assertEqual(self.why(step(addr=0x1000), END), "accesses an address outside RAM")
+        self.assertEqual(self.why(step(pc=DATA), END), "runs its data as code")
 
     def test_code_written_without_fence_i(self):
         store = step(addr=CODE + 4, data=0x13)
@@ -68,7 +72,8 @@ class Fair(unittest.TestCase):
 class Kinds(unittest.TestCase):
     def kinds(self, wrong, late=None):
         case = shrink.Case(3)
-        with mock.patch("random_compare.judge", return_value=(wrong, late, {}, [])):
+        with mock.patch("random_compare.judge", return_value=(wrong, late, {}, [])), \
+                mock.patch("rv.symbol", return_value=TOHOST):
             return [m for m in shrink.MODES if case.judge("sim", "elf", [], m)]
 
     def test_a_mismatch_with_spike_is_not_a_monitor_failure(self):

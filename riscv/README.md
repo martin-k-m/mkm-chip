@@ -172,19 +172,19 @@ Each row is one bug put in a copy of the core. The numbers say how many tests or
 
 ### Cutting a failure down
 
-A random program that fails is about 680 instructions long. `make shrink SEED=7` removes lines and runs the rest again, until no single line and no pair of lines at most 8 apart can go. The result still fails in the same way, and it must still be a fair test: Spike finishes it, it stays inside RAM, and it runs FENCE.I right after every store into its own code. It is written to `build/shrink/`. All registers start at 0 there, as on Spike.
+A random program that fails is about 680 instructions long. `make shrink SEED=7` removes lines and runs the rest again, until no single line and no pair of lines at most 8 apart can go. The result fails the same kind of check: wrong values, wrong timing, wrong values with waits, or a case that must never happen. That is not always the same bug: if a core has two, the short program may show the other one. It must still be a fair test: Spike finishes it, it stays inside RAM, it does not run its data as code, and it runs FENCE.I right after every store into its own code. It is written to `build/shrink/`. All registers start at 0 there. The method is ordinary delta debugging; other RISC-V test tools, such as TestRIG and Cascade, cut programs down too.
 
 To test the tool, `make shrink-bugs` plants each of the 50 bugs above, shrinks the first failing random program, and runs the short program on the core without the bug. One run on 25 Dec 2026, Icarus Verilog 12.0, 4 jobs on a laptop, about 9 minutes:
 
 | Instructions left of the random part | Planted bugs |
 |---|---|
-| 0: the fixed start of every program already fails | 6 |
+| 0: the fixed start and end of every program already fail | 6 |
 | 1 or 2 | 21 |
 | 3 to 5 | 13 |
 | 6 to 10 | 9 |
 | no failing random program in 200 (`misaligned check drops the carry`) | 1 |
 
-The count leaves out 9 fixed instructions before the random part, and the end and trap handler after it, which every program has. All 49 short programs pass on the core without the bug. This says how short the result is for these planted bugs, not for a bug that nobody planted.
+The count leaves out 9 fixed instructions before the random part, and the end and trap handler after it, which every program has. All 49 short programs pass on the core without the bug. This says how short the result is for these planted bugs, one at a time, not for a bug that nobody planted.
 
 ### Traps and CSRs
 
