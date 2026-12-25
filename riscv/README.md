@@ -170,6 +170,22 @@ Each row is one bug put in a copy of the core. The numbers say how many tests or
 - The official `fence_i` test passes without the FENCE.I flush. It jumps to the new code, and the flush of that jump hides the bug.
 - `rv32ui` tests user-level instructions, so it is no surprise that it misses most trap bugs. The next section is about those.
 
+### Cutting a failure down
+
+A random program that fails is about 680 instructions long. `make shrink SEED=7` removes lines and runs the rest again, until no single line and no pair of lines at most 8 apart can go. The result still fails in the same way, and it must still be a fair test: Spike finishes it, it stays inside RAM, and it runs FENCE.I right after every store into its own code. It is written to `build/shrink/`. All registers start at 0 there, as on Spike.
+
+To test the tool, `make shrink-bugs` plants each of the 50 bugs above, shrinks the first failing random program, and runs the short program on the core without the bug. One run on 25 Dec 2026, Icarus Verilog 12.0, 4 jobs on a laptop, about 9 minutes:
+
+| Instructions left of the random part | Planted bugs |
+|---|---|
+| 0: the fixed start of every program already fails | 6 |
+| 1 or 2 | 21 |
+| 3 to 5 | 13 |
+| 6 to 10 | 9 |
+| no failing random program in 200 (`misaligned check drops the carry`) | 1 |
+
+The count leaves out 9 fixed instructions before the random part, and the end and trap handler after it, which every program has. All 49 short programs pass on the core without the bug. This says how short the result is for these planted bugs, not for a bug that nobody planted.
+
 ### Traps and CSRs
 
 A trap is where many small things must happen at once: the right cause, address and value are saved, interrupts go off, nothing younger has an effect, and everything older still finishes. Three checks look at that.
@@ -358,6 +374,8 @@ make demo             # the small computer end to end, see Try it
 make setup            # once: compiler, riscv-tests and Spike into deps/ (about 5 GB, Spike takes minutes to build)
 make tests            # the official riscv-tests
 make random N=1000    # random programs against Spike, with coverage
+make shrink SEED=7    # cut the failure of random program 7 down to a few lines
+make shrink-bugs      # the same for each of the 50 planted bugs
 make programs         # CPI of six C programs
 make mutants          # 50 planted bugs
 make traps            # rv32mi, the directed tests, all CSR addresses
@@ -389,6 +407,7 @@ make plot             # draws the figures again (after make programs)
 | `tools/randprog.py` | the random program generator |
 | `tools/rv.py` | runs the core and Spike, compares them, holds the timing model |
 | `tools/mutants.py` | the planted bugs |
+| `tools/shrink.py`, `tools/test_shrink.py` | cuts a failing random program down, and tests of its rules |
 | `tools/formal.py` | runs riscv-formal on the core and on planted bugs |
 | `formal/checks.cfg`, `formal/wrapper.sv` | which checks run, and the core with free memories around it |
 | `formal/traps.sv` | the trap and CSR rules, with their own copy of the CSRs |

@@ -6,6 +6,7 @@ Everything that is written goes to riscv/build.
 import os
 import re
 import subprocess
+import threading
 from collections import namedtuple
 from pathlib import Path
 
@@ -156,15 +157,34 @@ MEM = re.compile(r" mem 0x([0-9a-f]+)(?: 0x([0-9a-f]+))?")
 RefStep = namedtuple("RefStep", "pc insn rd value addr data")
 
 
-def run_spike(elf):
-    """Run on Spike. Returns the instructions it committed, from _start on."""
+def run_spike(elf, limit=None):
+    """Run on Spike. Returns the instructions it committed, from _start on.
+    limit: for a program that may never end, stop Spike after so many of them.
+    Spike's own --instructions cannot do this: every trap uses up thousands of it."""
     log = Path(f"{elf}.spike")
     env = dict(os.environ, PATH=f"{DEPS / 'dtc/usr/bin'}:{os.environ['PATH']}")
-    subprocess.run([str(SPIKE), "--isa=rv32i_zicsr_zifencei", "--priv=m",
-                    f"-m{BASE:#x}:{SIZE:#x}", "--log-commits", f"--log={log}", str(elf)],
-                   check=True, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=120)
+    cmd = [str(SPIKE), "--isa=rv32i_zicsr_zifencei", "--priv=m", f"-m{BASE:#x}:{SIZE:#x}", "--log-commits"]
+    if not limit:
+        subprocess.run([*cmd, f"--log={log}", str(elf)],
+                       check=True, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=120)
+        with open(log) as lines:
+            steps = read_commits(lines)
+        log.unlink()
+        return steps
+    # Without --log the same lines go to stderr, so they can be counted as they come.
+    with subprocess.Popen([*cmd, str(elf)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.PIPE, text=True, errors="replace", env=env) as p:
+        timer = threading.Timer(30, p.kill)       # a loop of traps commits nothing
+        timer.start()
+        steps = read_commits(p.stderr, limit)
+        p.kill()
+        timer.cancel()
+    return steps
+
+
+def read_commits(lines, limit=None):
     steps, started = [], False
-    for line in open(log):
+    for line in lines:
         m = COMMIT.match(line)
         if not m:
             continue
@@ -177,7 +197,8 @@ def run_spike(elf):
                              int(reg[1]) if reg else 0, int(reg[2], 16) if reg else 0,
                              int(mem[1], 16) if mem else None,
                              int(mem[2], 16) if mem and mem[2] else None))
-    log.unlink()
+        if len(steps) == limit:
+            break
     return steps
 
 

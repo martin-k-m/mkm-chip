@@ -41,10 +41,11 @@ def make(seed):
     return elf, rv.run_spike(elf)
 
 
-def judge(sim, elf, ref, tag="", waits=0, seed=1, predict=1, load_use=rv.LOAD_USE, forward=1):
+def judge(sim, elf, ref, tag="", waits=0, seed=1, predict=1, load_use=rv.LOAD_USE, forward=1,
+          extra=()):
     """Returns (value error or None, timing error or None, coverage, steps)."""
     tohost, cycles, cov, steps = rv.run_core(sim, elf, tag, max_cycles=24000 if waits else 8000,
-                                             waits=waits, seed=seed)
+                                             waits=waits, seed=seed, extra=extra)
     wrong = rv.compare(steps, ref)
     if not wrong and tohost != 1:
         wrong = f"the program did not finish: {rv.verdict(tohost)}"
@@ -92,6 +93,7 @@ def main():
             if wrong or late:
                 bad += 1
                 print(f"FAIL seed {seed}: {wrong or 'timing: ' + late}")
+                print(f"  to cut it down: make shrink SEED={seed}")
 
     cover = {n: c for n, (kind, c) in total.items() if kind == "COV"}
     for case, pattern in IMPOSSIBLE.items():
