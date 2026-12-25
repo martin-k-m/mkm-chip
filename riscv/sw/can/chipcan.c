@@ -1,0 +1,130 @@
+#include "chipcan.h"
+
+typedef struct {
+    uint32_t id, data[2], len; /* write: the frame to send. read: the oldest received one */
+    uint32_t status;           /* write: command */
+    uint32_t setup, errors, unused;
+} regs_t;
+#define CAN ((volatile regs_t *)0x10000020)
+
+#define ID_EXT 0x80000000U
+#define ID_RTR 0x40000000U
+
+#define STATUS_TX_FREE 0x01U
+#define STATUS_TX_IDLE 0x02U
+#define STATUS_RX_FRAME 0x04U
+#define STATUS_RX_LOST 0x08U
+#define STATUS_BUS_OFF 0x20U
+
+#define COMMAND_RX_NEXT 0x1U
+#define COMMAND_CLEAR_LOST 0x2U
+#define COMMAND_RECOVER 0x8U
+
+#define SETUP_ENABLE 0x80000000U
+
+void chipcan_init(uint32_t timing) {
+    CAN->setup = 0U;
+    CAN->setup = timing | SETUP_ENABLE;
+}
+
+cl_status_t chipcan_send(const can_frame_t *f) {
+    const cl_status_t st = can_frame_validate(f);
+    if (st != CL_OK) {
+        return st;
+    }
+    if ((f->flags & CAN_FLAG_FD) != 0U) {
+        return CL_ERR_RANGE;
+    }
+    if ((CAN->status & STATUS_TX_FREE) == 0U) {
+        return CL_ERR_BUSY;
+    }
+    CAN->id = f->id | ((f->flags & CAN_FLAG_EXT) != 0U ? ID_EXT : 0U) |
+              ((f->flags & CAN_FLAG_RTR) != 0U ? ID_RTR : 0U);
+    for (unsigned w = 0; w < 2U; w++) {
+        const uint8_t *d = &f->data[4U * w];
+        CAN->data[w] = d[0] | (uint32_t)d[1] << 8U | (uint32_t)d[2] << 16U | (uint32_t)d[3] << 24U;
+    }
+    CAN->len = f->len; /* this sends it */
+    return CL_OK;
+}
+
+cl_status_t chipcan_recv(can_frame_t *f) {
+    if ((CAN->status & STATUS_RX_FRAME) == 0U) {
+        return CL_AGAIN;
+    }
+    const uint32_t id = CAN->id;
+    f->id = id & CAN_ID_EXT_MASK;
+    f->flags = (uint8_t)(((id & ID_EXT) != 0U ? CAN_FLAG_EXT : 0U) | ((id & ID_RTR) != 0U ? CAN_FLAG_RTR : 0U));
+    const uint32_t len = CAN->len;
+    f->len = (uint8_t)(len > CAN_MAX_DATA_CLASSIC ? CAN_MAX_DATA_CLASSIC : len);
+    for (unsigned w = 0; w < 2U; w++) {
+        uint32_t v = CAN->data[w];
+        for (unsigned i = 0; i < 4U; i++, v >>= 8U) {
+            f->data[4U * w + i] = (uint8_t)v;
+        }
+    }
+    CAN->status = COMMAND_RX_NEXT;
+    return CL_OK;
+}
+
+bool chipcan_idle(void) {
+    return (CAN->status & STATUS_TX_IDLE) != 0U;
+}
+
+bool chipcan_lost(void) {
+    if ((CAN->status & STATUS_RX_LOST) == 0U) {
+        return false;
+    }
+    CAN->status = COMMAND_CLEAR_LOST;
+    return true;
+}
+
+bool chipcan_recover(void) {
+    if ((CAN->status & STATUS_BUS_OFF) == 0U) {
+        return false;
+    }
+    CAN->status = COMMAND_RECOVER;
+    return true;
+}
+
+uint32_t chipcan_errors(void) {
+    return CAN->errors;
+}
+
+/* The receiver may ask for a pause between consecutive frames (STmin). isotp.c counts it from the
+ * moment it hands out a frame. That frame may still wait for the bus, so count again from the moment
+ * it is seen to be out. One tick more, because n ticks can be almost one tick short of n ms. */
+static bool must_pause(chipcan_link_t *l, uint32_t now) {
+    const isotp_t *tp = &l->tp;
+    if (isotp_tx_state(tp) != ISOTP_TX_SEND_CF || tp->tx_stmin_ms == 0U || tp->fc_pending) {
+        return false; /* no pause asked for, or a flow control goes first */
+    }
+    if (l->sent) {
+        if (!chipcan_idle()) {
+            return true;
+        }
+        l->sent = false;
+        l->gap = true;
+        l->gap_from = now;
+    }
+    l->gap = l->gap && now - l->gap_from <= tp->tx_stmin_ms;
+    return l->gap;
+}
+
+bool chipcan_poll(chipcan_link_t *l, uint32_t (*now_ms)(void)) {
+    bool moved = false;
+    can_frame_t f;
+    for (unsigned i = 0; i < CHIPCAN_RX_FRAMES && chipcan_recv(&f) == CL_OK; i++) {
+        (void)isotp_on_frame(&l->tp, &f, now_ms());
+        moved = true;
+    }
+    if (!l->has_waiting && !must_pause(l, now_ms())) {
+        l->has_waiting = isotp_poll(&l->tp, now_ms(), &l->waiting) == CL_OK;
+    }
+    if (l->has_waiting && chipcan_send(&l->waiting) != CL_ERR_BUSY) {
+        l->has_waiting = false;
+        l->sent = true;
+        moved = true;
+    }
+    return moved;
+}

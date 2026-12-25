@@ -8,11 +8,14 @@
 #   make timing     place and route for the UP5K: size and clock speed of the small
 #                   computer and of the core alone, over several seeds
 # The last two need: pip install -r fpga/requirements.txt
+#   make two        two small computers with CAN nodes on one wire (CAN.md), without errors
+#   make two-errors, two-bugs, two-gates, two-timing    the rest of that page.
+#                   The last two need the same Python packages
 PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all demo setup tests random reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean
+.PHONY: all demo setup tests random reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can
 all: tests traps random reset programs mutants trap-bugs synth soc
 
 demo:
@@ -57,6 +60,19 @@ soc-gates:
 	$(PY)/soc.py gates
 timing:
 	$(PY)/soc.py timing $(SEEDS)
+two two-errors two-bugs two-gates two-timing: mkm-can
+two:
+	$(PY)/soc_can.py sim
+two-errors:
+	$(PY)/soc_can.py errors
+two-bugs:
+	$(PY)/soc_can.py bugs
+two-gates:
+	$(PY)/soc_can.py gates
+two-timing:
+	$(PY)/soc_can.py timing $(SEEDS)
+mkm-can:                                # at the commit in ../can/Makefile
+	@$(MAKE) -s -C ../can deps
 # A board (BRINGUP.md). Seed 1 is one of the seeds that make 12 MHz.
 BIN ?= build/soc/soc.bin
 bitstream:

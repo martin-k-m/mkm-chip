@@ -2,7 +2,7 @@
 
 A small pipelined RISC-V core in Verilog with forwarding, load-use stalls, a branch predictor and machine-mode traps. Most of the work here is the checking: the official tests, an instruction by instruction comparison with Spike, coverage counters and planted bugs.
 
-**It ran in simulation (Icarus Verilog) and went through synthesis and place and route for an iCE40 FPGA. It was never put on an FPGA or a chip.** Built with Claude Code (Opus 5.6, and Sonnet 5.6 for the branch predictor) as a coding assistant. [EXPLAIN.md](EXPLAIN.md) walks through the design in plain words. [SOC.md](SOC.md) is about the memory handshake, the small computer around the core, and its clock speed.
+**It ran in simulation (Icarus Verilog) and went through synthesis and place and route for an iCE40 FPGA. It was never put on an FPGA or a chip.** Built with Claude Code (Opus 5.6, and Sonnet 5.6 for the branch predictor) as a coding assistant. [EXPLAIN.md](EXPLAIN.md) walks through the design in plain words. [SOC.md](SOC.md) is about the memory handshake, the small computer around the core, and its clock speed. [CAN.md](CAN.md) is about two such computers that talk over a simulated CAN wire.
 
 ![Eleven instructions moving through the pipeline](docs/img/pipeline.svg)
 
@@ -412,5 +412,6 @@ make plot             # draws the figures again (after make programs)
 - The core traps on misaligned loads and stores. The official test `ma_data` passes with the software handler above, which is linked in for that test only.
 - Spike is compared after the run, from two logs. It is the same check as lockstep, but it does not stop the simulation at the first difference.
 - The formal checks are bounded: 15 clocks after reset with waits, 25 with block RAM timing. The register check stops at 14 and 18. They are no proof either.
+- The formal checks run only with `LOAD_USE = 1`, the default of the core. The computer with CAN ([CAN.md](CAN.md)) uses `LOAD_USE = 2`. That variant was only simulated: the official tests, the trap tests, and 200 random programs against Spike.
 - Random tests and coverage are not proof, and the coverage list was written by the author of the core.
 - Cell counts are a mapping estimate from yosys. The clock speed is an estimate from nextpnr. See the limits in [SOC.md](SOC.md).
