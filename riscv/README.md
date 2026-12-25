@@ -12,7 +12,7 @@ A small pipelined RISC-V core in Verilog with forwarding, load-use stalls, a bra
 git clone https://github.com/martin-k-m/mkm-chip && cd mkm-chip/riscv
 sudo apt install make python3 iverilog yosys nextpnr-ice40     # Ubuntu
 pip install -r fpga/requirements.txt    # optional, in a virtual environment: the pinned tools used below
-make demo                               # about 2 minutes, no RISC-V compiler needed
+make demo                               # 2 to 4 minutes with all tools, no RISC-V compiler needed
 ```
 
 It runs a small program on the computer of [SOC.md](SOC.md) in simulation, runs the synthesized iCE40 netlist, places and routes it, and prints this. Copied from a CI log, pinned tools:

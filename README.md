@@ -4,7 +4,19 @@ A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register g
 
 **Nothing here has run on an FPGA, a chip or a board.** It ran in simulation (Icarus Verilog), in yosys and in formal solvers. See [docs/LIMITS.md](docs/LIMITS.md).
 
-## Two-minute summary
+## Short demo
+
+A small program runs on the RISC-V computer in simulation, then on its synthesized iCE40 netlist. Nothing runs on hardware.
+
+```sh
+git clone https://github.com/martin-k-m/mkm-chip && cd mkm-chip/riscv
+sudo apt install make python3 iverilog yosys     # Ubuntu
+make demo
+```
+
+The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install not counted) without `nextpnr-ice40`, which means that place and route was skipped. With it, and the pinned tools of `fpga/requirements.txt`, the first run took 3 minutes 11 seconds. More in [riscv/README.md](riscv/README.md#try-it).
+
+## Summary
 
 **1. [riscv](riscv/): a five-stage RV32I processor** with forwarding, a load-use stall, a branch predictor and traps. Commands run in `riscv/`.
 
@@ -24,7 +36,7 @@ A five-stage RISC-V (RV32I) core, a UART, a clock-crossing FIFO and a register g
 
 **4. [can](can/): a CAN 2.0 node with arbitration, error frames and bus-off**, compared bit by bit with separate C and Python code and tested on one simulated bus with the OpenCores CAN core. It also sits in the small RISC-V computer: [two of them](riscv/CAN.md) exchange 4,095 byte messages over one simulated wire. That computer nearly fills the FPGA: 96 % of the logic cells and every block RAM, by a tool estimate. In simulation only.
 
-**Not done:** no hardware, no cache, no interrupts. The formal checks of the processor are bounded and do not cover the setting that the computer with CAN uses (`LOAD_USE = 2`), and it does not have every machine-mode register. Metastability is not modelled, so a missing synchronizer is not caught. The planted bugs were chosen by the project. CI runs every check above.
+**Not done:** no hardware, no cache, no interrupts. The formal checks of the processor are bounded and do not cover the setting that the computer with CAN uses (`LOAD_USE = 2`), and it does not have every machine-mode register. Metastability is not modelled, so a missing synchronizer is not caught. The planted bugs were chosen by the project. CI runs every check above. The numbers in this summary were compared with the CI logs of `main` at `08a239d` on 25 Dec 2026.
 
 **AI help:** built with Claude Code (Sonnet 5.5, Sonnet 5.6 and Opus 5.6) as a coding assistant, the checks included. To follow the designs, read [EXPLAIN.md](EXPLAIN.md) and [riscv/EXPLAIN.md](riscv/EXPLAIN.md).
 
