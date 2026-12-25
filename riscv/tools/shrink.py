@@ -51,7 +51,8 @@ MODES = ("values", "timing", "waits", "monitor")
 MONITOR = "must never happen"
 LIMIT = 20000                     # instructions that Spike may run before a program counts as endless
 SEEDS = 200                       # random programs tried to find a failing one for a planted bug
-LONGEST = 20                      # make shrink-bugs fails if a result is longer than this,
+LONGEST = 11                      # make shrink-bugs fails if a result is longer than this,
+LONGER = {"access behind a late load is made twice": 20}    # except for these,
 NOT_SEEN = {"misaligned check drops the carry"}    # or if a bug other than these gives no failure
 FENCE_I = 0x100f
 # Spike's own boot code leaves an address in x5. The core starts with 0 (+zeroregs).
@@ -312,7 +313,7 @@ def bugs(wanted):
         print(f"shrunk: {len(short)} of {len(rows)} planted bugs, to {short[0]} to {short[-1]} instructions, "
               f"median {short[len(short) // 2]}; all pass without the bug: {'yes' if not wrong else 'NO'}")
     unexpected = [r["name"] for r in rows
-                  if (r["name"] not in NOT_SEEN if "after" not in r else r["after"] > LONGEST)]
+                  if (r["name"] not in NOT_SEEN if "after" not in r else r["after"] > LONGER.get(r["name"], LONGEST))]
     for name in unexpected:
         print(f"UNEXPECTED: {name}")
     return 1 if wrong or unexpected else 0

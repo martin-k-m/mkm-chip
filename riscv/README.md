@@ -187,7 +187,7 @@ To test the tool, `make shrink-bugs` plants each of the 50 bugs above, shrinks t
 
 The count leaves out 9 fixed instructions before the random part, and the end and trap handler after it, which every program has. All 49 short programs pass on the core without the bug. This says how short the result is for these planted bugs, one at a time, not for a bug that nobody planted.
 
-**Two bugs at once.** A core can have two bugs, and a short program may show the other one than the long program did. `make shrink-pairs` measures how often. It plants two of the bugs, takes the first failing random program, and finds out which bug its first disagreement comes from: that bug alone gives the same disagreement, the other one alone does not. After shrinking, the short program has drifted if it passes on the core with only that bug. One run on 25 Dec 2026, 120 random pairs, then all pairs in which each bug alone gives the same signature:
+**Two bugs at once.** A core can have two bugs, and a short program may show the other one than the long program did. `make shrink-pairs` measures how often. It plants two of the bugs, takes the first failing random program, and finds out which bug its first disagreement comes from: that bug alone gives the same disagreement, the other one alone does not. After shrinking, the short program has drifted if the core with only that bug no longer fails the same kind of check on it. One run on 25 Dec 2026, 120 random pairs, then all pairs in which each bug alone gives the same signature:
 
 | A shorter program must keep | Drifted, random pairs | Median, longest | Drifted, pairs that look alike |
 |---|---|---|---|
@@ -196,7 +196,7 @@ The count leaves out 9 fixed instructions before the random part, and the end an
 | **and the class of the instruction (the rule now)** | **0 of 120** | 3, 11 | **11 of 40** |
 | and funct3, the register and the CSR | 0 of 120 | 2, 79 | not run |
 
-So the signature helps when two bugs look different, and hardly when they look alike. 43 of the 1,176 possible pairs look alike; in 3 of them it was not clear which bug came first, and they are left out. 0 of 120 does not mean never. The price: 37 of the 120 programs got longer, by at most 9 instructions, and 10 got shorter. With one bug, 3 of the 49 results are now longer than 10 instructions; none was before. The signature is a guess at the cause, from the first disagreement only. After a fix, run the long program again.
+So the signature helps when two bugs look different, and hardly when they look alike. There it may not help at all: in 2 more of the 40 pairs the rule now gives a program that fails with either bug alone, but shows the other bug first. That makes 13 of 40, as many as before. (For the random pairs this adds 1 to the second row and nothing to the others.) 43 of the 1,176 possible pairs look alike; in 3 of them it was not clear which bug came first, and they are left out. 0 of 120 does not mean never. The price: 37 of the 120 programs got longer, by at most 9 instructions, and 10 got shorter. With one bug, 3 of the 49 results are now longer than 10 instructions; none was before. One bug can have more than one signature: the program of 20 instructions must keep a wrong loaded value, while 6 instructions are enough to show the same bug as a wrong memory access. `make shrink-bugs` fails above 11 instructions, and above 20 for that one bug. The signature is a guess at the cause, from the first disagreement only. After a fix, run the long program again.
 
 ### Traps and CSRs
 
