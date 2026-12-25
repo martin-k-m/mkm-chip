@@ -85,6 +85,51 @@ class Kinds(unittest.TestCase):
         self.assertNotIn("timing", self.kinds("x3 = 1, Spike has x3 = 2", "one clock late"))
 
 
+def done(pc=CODE, insn=0x13, trap=False, rd=0, value=0, cycle=0):
+    return rv.Step(cycle, pc, insn, trap, rd, value, False, 0, None, None)
+
+
+HANDLER = CODE + 0x80
+ADD, JAL, LOAD = 0x002081b3, 0x0080006f, 0x0000a183
+
+
+class Signature(unittest.TestCase):
+    def sign(self, steps, ref):
+        return shrink.signature(rv.compare(steps, ref) or "no end", steps, ref, HANDLER)[:2]
+
+    def test_a_wrong_register(self):
+        self.assertEqual(self.sign([done(insn=ADD, rd=3, value=1)], [rv.RefStep(CODE, ADD, 3, 2, None, None)]),
+                         ("register", "alu"))
+
+    def test_a_wrong_pc_is_blamed_on_the_instruction_before(self):
+        self.assertEqual(self.sign([done(insn=JAL), done(pc=CODE + 4)], [step(insn=JAL), step(pc=CODE + 8)]),
+                         ("pc", "jump"))
+
+    def test_a_trap_too_many_and_a_trap_too_few(self):
+        self.assertEqual(self.sign([done(insn=LOAD, trap=True), done(pc=HANDLER)], [step(insn=LOAD)]),
+                         ("trap", "load"))
+        self.assertEqual(self.sign([done(insn=JAL), done(insn=LOAD, pc=CODE + 8)],
+                                   [step(insn=JAL), step(pc=HANDLER)]), ("no trap", "load"))
+
+    def test_late_and_early(self):
+        for cycle, what in ((3, "late"), (0, "early")):
+            steps = [done(insn=ADD), done(pc=CODE + 4, insn=LOAD, cycle=cycle)]
+            self.assertEqual(shrink.signature("", steps, [], None, {})[:2], (what, ("alu", "load")))
+
+    def test_numbers_do_not_count(self):
+        signs = {shrink.signature(f"memory access {n}: the memory saw it", [], [], HANDLER) for n in (1, 2)}
+        self.assertEqual(len(signs), 1)
+
+    def test_a_cut_that_changes_the_signature_is_refused(self):
+        case = shrink.Case(3)
+
+        def run(sim, keep, modes):                # the wanted bug needs line 5, another one shows without it
+            return modes[0], shrink.Failure("", ("pc", "jump", 0) if case.items[5] in keep else ("register", "alu", 0))
+        with mock.patch.object(case, "run", run):
+            self.assertEqual(case.shrink("sim", "values", ("pc", "jump", 0), "class")[0], [case.items[5]])
+            self.assertEqual(case.shrink("sim", "values", ("pc", "jump", 0), "kind")[0], [])
+
+
 class Text(unittest.TestCase):
     def test_all_lines_give_the_program_of_randprog_with_the_fixed_start(self):
         case = shrink.Case(3)

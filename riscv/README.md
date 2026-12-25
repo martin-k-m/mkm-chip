@@ -172,19 +172,31 @@ Each row is one bug put in a copy of the core. The numbers say how many tests or
 
 ### Cutting a failure down
 
-A random program that fails is about 680 instructions long. `make shrink SEED=7` removes lines and runs the rest again, until no single line and no pair of lines at most 8 apart can go. The result fails the same kind of check: wrong values, wrong timing, wrong values with waits, or a case that must never happen. That is not always the same bug: if a core has two, the short program may show the other one. It must still be a fair test: Spike finishes it, it stays inside RAM, it does not run its data as code, and it runs FENCE.I right after every store into its own code. It is written to `build/shrink/`. All registers start at 0 there. The method is ordinary delta debugging; other RISC-V test tools, such as TestRIG and Cascade, cut programs down too.
+A random program that fails is about 680 instructions long. `make shrink SEED=7` removes lines and runs the rest again, until no single line and no pair of lines at most 8 apart can go. The result fails the same kind of check: wrong values, wrong timing, wrong values with waits, or a case that must never happen. It must also keep the signature of the first disagreement: what differs (a register, an address, the next pc, a trap too many or too few, late or early) and the class of the instruction (alu, load, store, branch, jump, csr and so on). It must still be a fair test: Spike finishes it, it stays inside RAM, it does not run its data as code, and it runs FENCE.I right after every store into its own code. It is written to `build/shrink/`. All registers start at 0 there. The method is ordinary delta debugging; other RISC-V test tools, such as TestRIG and Cascade, cut programs down too.
 
-To test the tool, `make shrink-bugs` plants each of the 50 bugs above, shrinks the first failing random program, and runs the short program on the core without the bug. One run on 25 Dec 2026, Icarus Verilog 12.0, 4 jobs on a laptop, about 9 minutes:
+To test the tool, `make shrink-bugs` plants each of the 50 bugs above, shrinks the first failing random program, and runs the short program on the core without the bug. One run on 25 Dec 2026, Icarus Verilog 12.0, 4 jobs on a laptop, about 7 minutes:
 
 | Instructions left of the random part | Planted bugs |
 |---|---|
-| 0: the fixed start and end of every program already fail | 6 |
-| 1 or 2 | 21 |
-| 3 to 5 | 13 |
-| 6 to 10 | 9 |
+| 0: the fixed start and end of every program already fail | 4 |
+| 1 or 2 | 20 |
+| 3 to 5 | 12 |
+| 6 to 10 | 10 |
+| 11, 11 and 20 | 3 |
 | no failing random program in 200 (`misaligned check drops the carry`) | 1 |
 
 The count leaves out 9 fixed instructions before the random part, and the end and trap handler after it, which every program has. All 49 short programs pass on the core without the bug. This says how short the result is for these planted bugs, one at a time, not for a bug that nobody planted.
+
+**Two bugs at once.** A core can have two bugs, and a short program may show the other one than the long program did. `make shrink-pairs` measures how often. It plants two of the bugs, takes the first failing random program, and finds out which bug its first disagreement comes from: that bug alone gives the same disagreement, the other one alone does not. After shrinking, the short program has drifted if the core with only that bug no longer fails the same kind of check on it. One run on 25 Dec 2026, 120 random pairs, then all pairs in which each bug alone gives the same signature:
+
+| A shorter program must keep | Drifted, random pairs | Median, longest | Drifted, pairs that look alike |
+|---|---|---|---|
+| the kind of check (the rule before) | 15 of 120 | 2, 10 instructions | 13 of 40 |
+| and what differs | 2 of 120 | 3, 11 | not run |
+| **and the class of the instruction (the rule now)** | **0 of 120** | 3, 11 | **11 of 40** |
+| and funct3, the register and the CSR | 0 of 120 | 2, 79 | not run |
+
+So the signature helps when two bugs look different, and hardly when they look alike. There it may not help at all: in 2 more of the 40 pairs the rule now gives a program that fails with either bug alone, but shows the other bug first. That makes 13 of 40, as many as before. (For the random pairs this adds 1 to the second row and nothing to the others.) 43 of the 1,176 possible pairs look alike; in 3 of them it was not clear which bug came first, and they are left out. 0 of 120 does not mean never. The price: 37 of the 120 programs got longer, by at most 9 instructions, and 10 got shorter. With one bug, 3 of the 49 results are now longer than 10 instructions; none was before. One bug can have more than one signature: the program of 20 instructions must keep a wrong loaded value, while 6 instructions are enough to show the same bug as a wrong memory access. `make shrink-bugs` fails above 11 instructions, and above 20 for that one bug. The signature is a guess at the cause, from the first disagreement only. After a fix, run the long program again.
 
 ### Traps and CSRs
 
@@ -376,6 +388,7 @@ make tests            # the official riscv-tests
 make random N=1000    # random programs against Spike, with coverage
 make shrink SEED=7    # cut the failure of random program 7 down to a few lines
 make shrink-bugs      # the same for each of the 50 planted bugs
+make shrink-pairs     # two planted bugs at once: does the short program show the same one? About 50 minutes
 make programs         # CPI of six C programs
 make mutants          # 50 planted bugs
 make traps            # rv32mi, the directed tests, all CSR addresses

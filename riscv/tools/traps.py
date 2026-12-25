@@ -102,7 +102,7 @@ def bugs(tests, elfs):
     print(f"{'planted bug':48}{'rv32mi':>8}   directed tests")
     for i, (name, *edit) in enumerate(mutants.TRAP_MUTANTS):
         folder = rv.BUILD / f"trap-mutants/{i}"
-        sim = rv.build_sim(mutants.broken(folder, *edit), folder / "sim")
+        sim = rv.build_sim(mutants.broken(folder, edit), folder / "sim")
         a = set(run_riscv_tests.failures(sim, tests, f".t{i}")) | set(run_riscv_tests.failures(sim, tests, f".t{i}", waits=40))
         a = {x.split()[0] for x in a}
         b = {name: found for name, elf in elfs.items() if (found := directed(sim, elf, f".t{i}"))}
