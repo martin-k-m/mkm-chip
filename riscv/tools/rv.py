@@ -202,34 +202,41 @@ def read_commits(lines, limit=None):
     return steps
 
 
-def compare(steps, ref):
-    """Instruction by instruction. Returns None, or a text about the first difference."""
+def difference(steps, ref):
+    """Instruction by instruction. Returns None, or the first difference: its number
+    among the instructions that did not trap, what differs, and a text."""
     done = [s for s in steps if not s.trap]       # Spike does not commit a trapping instruction
     for n, s in enumerate(done):
         if n >= len(ref):
-            return f"instruction {n}: the core went on after Spike stopped"
+            return n, "end", f"instruction {n}: the core went on after Spike stopped"
         r = ref[n]
         where = f"instruction {n} at pc {r.pc:08x} ({r.insn:08x})"
         if (s.pc, s.insn) != (r.pc, r.insn):
-            return f"{where}: the core finished pc {hexa(s.pc)} ({hexa(s.insn)}) instead"
+            return n, "pc", f"{where}: the core finished pc {hexa(s.pc)} ({hexa(s.insn)}) instead"
         if (s.rd, s.value) != (r.rd, r.value):
-            return f"{where}: x{s.rd} = {hexa(s.value)}, Spike has x{r.rd} = {r.value:08x}"
+            return n, "register", f"{where}: x{s.rd} = {hexa(s.value)}, Spike has x{r.rd} = {r.value:08x}"
         if s.load or s.strobe:
             if s.addr != r.addr:
-                return f"{where}: address {hexa(s.addr)}, Spike has {hexa(r.addr)}"
+                return n, "address", f"{where}: address {hexa(s.addr)}, Spike has {hexa(r.addr)}"
         elif r.addr is not None:
-            return f"{where}: no memory access, Spike has one"
+            return n, "access", f"{where}: no memory access, Spike has one"
         if s.strobe:
             size = 1 << (s.insn >> 12 & 3)
             mask = (1 << 8 * size) - 1
             lanes = ((1 << size) - 1) << (s.addr & 3)
             if s.strobe != lanes or s.data is None or r.data is None:
-                return f"{where}: byte lanes {s.strobe:04b}, expected {lanes:04b}"
+                return n, "lanes", f"{where}: byte lanes {s.strobe:04b}, expected {lanes:04b}"
             if s.data >> 8 * (s.addr & 3) & mask != r.data & mask:
-                return f"{where}: stored {hexa(s.data)}, Spike stored {r.data:x}"
+                return n, "stored", f"{where}: stored {hexa(s.data)}, Spike stored {r.data:x}"
         elif r.data is not None:
-            return f"{where}: no store, Spike has one"
+            return n, "access", f"{where}: no store, Spike has one"
     return None
+
+
+def compare(steps, ref):
+    """None, or a text about the first difference."""
+    found = difference(steps, ref)
+    return found and found[2]
 
 
 def hexa(v):

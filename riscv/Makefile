@@ -15,7 +15,7 @@ PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all demo setup tests random shrink shrink-bugs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can
+.PHONY: all demo setup tests random shrink shrink-bugs shrink-pairs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can
 all: tests traps random reset programs mutants trap-bugs synth soc
 
 demo:
@@ -30,6 +30,9 @@ shrink:                             # make shrink SEED=7, after `make random` pr
 	$(PY)/shrink.py $(SEED)
 shrink-bugs:
 	$(PY)/shrink.py bugs
+shrink-pairs:                       # two bugs at once: does the short program show the same one? About 50 minutes
+	$(PY)/shrink.py pairs 120
+	$(PY)/shrink.py pairs alike
 reset:
 	$(PY)/reset.py
 programs:

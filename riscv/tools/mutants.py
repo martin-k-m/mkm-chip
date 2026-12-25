@@ -138,16 +138,16 @@ TRAP_MUTANTS += [m for m in MUTANTS if m[0] in (
     "EX acts again in every clock of a wait")]
 
 
-def broken(folder, file, old, new):
-    """Copy the RTL with one bug to a folder. Returns the files."""
+def broken(folder, *bugs):
+    """Copy the RTL with these bugs, each (file, old, new), to a folder. Returns the files."""
+    texts = {src.name: src.read_text() for src in rv.RTL}
+    for file, old, new in bugs:
+        assert texts[file].count(old) == 1, f"the text to change must appear once: {old}"
+        texts[file] = texts[file].replace(old, new)
     folder.mkdir(parents=True, exist_ok=True)
-    for src in rv.RTL:
-        text = src.read_text()
-        if src.name == file:
-            assert text.count(old) == 1, f"the text to change must appear once: {old}"
-            text = text.replace(old, new)
-        (folder / src.name).write_text(text)
-    return [folder / src.name for src in rv.RTL]
+    for name, text in texts.items():
+        (folder / name).write_text(text)
+    return [folder / name for name in texts]
 
 
 def main():
@@ -173,7 +173,7 @@ def main():
     print(f"{'planted bug':42}{'riscv-tests':>12}{'Spike':>8}{'timing':>8}{'waits':>8}")
     for i, (name, file, old, new) in enumerate(MUTANTS):
         folder = rv.BUILD / f"mutants/{i}"
-        a, b, c, d, example = measure(rv.build_sim(broken(folder, file, old, new), folder / "sim"), f".m{i}")
+        a, b, c, d, example = measure(rv.build_sim(broken(folder, (file, old, new)), folder / "sim"), f".m{i}")
         rows.append({"name": name, "riscv_tests": a, "spike": b, "timing": c, "waits": d, "example": example})
         missed += not (a or b or c or d)
         print(f"{name:42}{a:>9}/{len(tests)}{b:>5}/{count}{c:>5}/{count}{d:>5}/{count}", flush=True)
