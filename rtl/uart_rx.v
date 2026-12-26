@@ -30,11 +30,6 @@ module uart_rx #(
     localparam [1:0] S_IDLE = 2'd0, S_START = 2'd1, S_DATA = 2'd2, S_STOP = 2'd3;
     localparam integer HALF_WAIT = CLKS_PER_BIT / 2;   // clocks to wait in S_START
 
-    // After a low stop bit there is no edge to measure from, so clock errors add up over
-    // two frames. The data bits are read a little before their middle (3/8 of a bit), so
-    // that a sender with 96 % of the bit time is still read right.
-    localparam integer AFTER_LOW_STOP = CLKS_PER_BIT - CLKS_PER_BIT * 3 / 8;
-
     reg        sync0, sync1;
     reg [1:0]  state;
     reg [CW-1:0] left;             // clocks left until the next look at the line
@@ -46,11 +41,13 @@ module uart_rx #(
     assign data = shift;           // stays the same until the next frame has its first bit
 
     // One counter for every wait. It counts down, so one compare with 0 serves all states.
+    // After a low stop bit there is no edge to measure from, so clock errors add up over
+    // two frames. A full bit after the start bit keeps the data samples near the middle,
+    // which allows about the same error for a fast and for a slow sender.
     always @(posedge clk) begin
-        if (state == S_IDLE)                     left <= HALF_WAIT - 1;
-        else if (!look)                          left <= left - 1'b1;
-        else if (state == S_START && low_stop)   left <= AFTER_LOW_STOP - 1;
-        else                                     left <= CLKS_PER_BIT - 1;
+        if (state == S_IDLE)   left <= HALF_WAIT - 1;
+        else if (!look)        left <= left - 1'b1;
+        else                   left <= CLKS_PER_BIT - 1;
     end
 
     always @(posedge clk) begin

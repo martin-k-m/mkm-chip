@@ -247,6 +247,37 @@ module tb_uart;
         end
     endtask
 
+    // ---- test 3d: the same with a sender whose clock is off ---------------------
+    // After a low stop bit there is no edge to measure from, so the error adds up
+    // over two frames. `w` is the sender's bit time in clocks.
+    task drive_wide(input [7:0] b, input stop_level, input integer w);
+        integer i;
+        begin
+            rx_from_tx = 1'b0;
+            rx_drive = 1'b0; repeat (w) @(negedge clk);
+            for (i = 0; i < 8; i = i + 1) begin rx_drive = b[i]; repeat (w) @(negedge clk); end
+            rx_drive = stop_level; repeat (w) @(negedge clk);
+        end
+    endtask
+
+    task test_low_stop_bit_other_clock(input integer w);
+        integer v, wrong;
+        begin
+            wrong = 0;
+            for (v = 1; v < 256; v = v + 1) begin
+                reset_dut;
+                @(negedge clk);
+                drive_wide(8'hA6, 1'b1, w);
+                drive_wide(v[7:0], 1'b0, w);
+                drive_wide(~v[7:0], 1'b1, w);
+                drive_wide(v[7:0], 1'b1, w);
+                rx_drive = 1'b1; wait_clks(12 * CPB);
+                if (!(got_n == 3 && err_n == 1 && got[0] === 8'hA6 && got[1] === ~v[7:0] && got[2] === v[7:0])) wrong = wrong + 1;
+            end
+            check(wrong == 0, "a sender 2 % off is read right after a low stop bit");
+        end
+    endtask
+
     // ---- test 3c: a break: the line is low for a whole frame or longer ----------
     // One error, no byte, wherever the line goes high again.
     task test_break;
@@ -423,6 +454,10 @@ module tb_uart;
         test_low_stop_bit_in_traffic(CPB / 2, 13);
         test_low_stop_bit_in_traffic(CPB, 13);
         test_low_stop_bit_then_idle;
+        if (CPB >= 100) begin
+            test_low_stop_bit_other_clock(CPB - CPB / 50);
+            test_low_stop_bit_other_clock(CPB + CPB / 50);
+        end
         test_break;
         test_glitch_rejected;
         test_idle_line;
