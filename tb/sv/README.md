@@ -116,6 +116,6 @@ Open `practice/my_props.sv`, delete the lines between `>>> your code` and `<<< y
 - 20 trials with one random seed at each depth. Not a proof: see `make formal` for that.
 - Zero wire delay. No metastability.
 - Verilator has only 0 and 1, no X. A register that is never reset is noticed only because some trials reset a FIFO that still has words in it.
-- Requests are off during reset, and both resets are always held together.
+- Requests are off during reset, and both resets are always held together, except in the one practice run that stops the read clock.
 - `w_full_drops` and `r_empty_drops` are written for a synchronizer of two flip-flops. With three they need more edges (see above).
 - The practice check runs each assertion against one or two planted bugs. It can still accept a rule that is too weak in some other way.
