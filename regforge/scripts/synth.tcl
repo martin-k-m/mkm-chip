@@ -14,3 +14,4 @@ select -assert-none {t:$*latch*}
 synth -flatten -auto-top
 select -assert-none {t:$*LATCH*}
 check -assert
+tee -q -o synth.stat stat

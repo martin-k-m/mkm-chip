@@ -167,12 +167,13 @@ CHECK_TASK = [
 
 def expect_task(block):
     """expect_state: read every register and check every hardware output."""
-    args = ", ".join(f"input [31:0] exp_{r.name}" for r in block.registers)
+    # Ports end in _o or _i, so an argument that ends in _exp can never hide one.
+    args = ", ".join(f"input [31:0] {r.name}_exp" for r in block.registers)
     state = []
     for r in block.registers:
-        state.append(f"    read_check({block.addr_width}'h{r.offset:x}, exp_{r.name}, 1'b0, "
+        state.append(f"    read_check({block.addr_width}'h{r.offset:x}, {r.name}_exp, 1'b0, "
                      f"\"{r.name} read\");")
-        state += [f"    check({r.name}_{f.name}_o, exp_{r.name}{f.sel}, \"{r.name}_{f.name}_o\");"
+        state += [f"    check({r.name}_{f.name}_o, {r.name}_exp{f.sel}, \"{r.name}_{f.name}_o\");"
                   for f in r.fields_of("rw", "w1c")]
     return [f"  task expect_state({args});", *state, "  endtask"]
 

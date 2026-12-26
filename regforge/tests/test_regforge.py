@@ -1,6 +1,8 @@
-"""Checks on the Python side. No simulator needed."""
+"""Checks on the generator. The two tests that call simulate() need iverilog."""
 import copy
+import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -10,6 +12,18 @@ sys.path.insert(0, str(ROOT))
 from regforge import __main__ as cli, header, regmap, tb  # noqa: E402
 
 TIMER = tomllib.loads((ROOT / "maps" / "timer.toml").read_text())
+
+
+def simulate(test, block):
+    """The generated testbench must compile without a warning and pass, on both buses."""
+    for bus in ("simple", "apb"):
+        with tempfile.TemporaryDirectory() as folder:
+            cli.write(cli.outputs(block, steps=20, bus=bus), folder)
+            build = subprocess.run(["iverilog", "-g2012", "-Wall", "-o", "sim.vvp", "-f", "sim.f"],
+                                   cwd=folder, capture_output=True, text=True)
+            test.assertEqual((build.returncode, build.stderr), (0, ""))
+            run = subprocess.run(["vvp", "sim.vvp"], cwd=folder, capture_output=True, text=True)
+            test.assertIn("PASS", run.stdout)
 
 
 class Validation(unittest.TestCase):
@@ -35,6 +49,32 @@ class Validation(unittest.TestCase):
             r.update(name="a", field=[{"name": "b_c", "bits": "0", "access": "rw"}])
             d["register"][1].update(name="a_b", field=[{"name": "c", "bits": "0", "access": "rw"}])
         self.rejects("same Verilog name", clash)
+
+    def test_macro_name_clash(self):
+        # Ports a_b_c_o and a_b_c_i differ, but both fields would be TIMER_A_B_C_SHIFT in C.
+        def clash(d, r, f):
+            r.update(name="a", field=[{"name": "b_c", "bits": "0", "access": "rw"}])
+            d["register"][1].update(name="a_b", field=[{"name": "c", "bits": "1", "access": "ro"}])
+        self.rejects("same C macro: .*a_b_c", clash)
+
+    def test_awkward_names_that_are_fine(self):
+        # Keywords and the names of internal signals are safe: every generated name gets
+        # a prefix or an ending, so none of these is ever used bare.
+        data = copy.deepcopy(TIMER)
+        data["block"]["name"] = "module"
+        for register, name in zip(data["register"], ("input", "wmask", "bus_wr", "clk")):
+            register["name"] = name
+        data["register"][0]["field"][0]["name"] = "wire"
+        simulate(self, regmap.parse(data))
+
+    def test_register_called_exp(self):
+        # The testbench once named an argument exp_a_o, which hid the port exp_a_o.
+        def field(name):
+            return [{"name": name, "bits": "0", "access": "rw", "reset": 1}]
+        data = {"block": {"name": "x", "addr_width": 4}, "register": [
+            {"name": "exp", "offset": 0, "field": field("a")},
+            {"name": "a_o", "offset": 4, "field": field("b")}]}
+        simulate(self, regmap.parse(data))
 
 
 class Outputs(unittest.TestCase):

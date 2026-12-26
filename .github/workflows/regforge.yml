@@ -9,15 +9,20 @@ jobs:
     defaults:
       run:
         working-directory: regforge
+    env:
+      STRICT: 1  # a missing tool is a failure here, never a skip
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y iverilog yosys verilator
+      - run: sudo apt-get update && sudo apt-get install -y iverilog yosys verilator tcl
       - run: python3 -m unittest discover -s tests -v
-      - run: bash scripts/run.sh maps/timer.toml
-      - run: bash scripts/run.sh maps/gpio.toml
-      - run: BUS=apb bash scripts/run.sh maps/timer.toml
-      - run: BUS=apb bash scripts/run.sh maps/gpio.toml
-      - run: python3 scripts/mutants.py
-      - run: python3 scripts/fuzz.py
+      - run: make MAP=maps/timer.toml
+      - run: make MAP=maps/gpio.toml
+      - run: make MAP=maps/timer.toml BUS=apb
+      - run: make MAP=maps/gpio.toml BUS=apb
+      # The flow script is plain Tcl, so the ordinary Tcl shell must run it too.
+      - run: tclsh scripts/flow.tcl
+      - run: make filelists
+      - run: make mutants
+      - run: make fuzz
       # The committed figure must be what the simulation draws today.
       - run: python3 scripts/plot_apb.py && git diff --exit-code docs/img/apb-waveform.svg

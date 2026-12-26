@@ -20,8 +20,8 @@ So you type them once, in a TOML file. Then:
    every read should return, and the testbench compares the hardware to that.
 5. `regforge/__main__.py` writes the files and the two filelists (the list of
    source files a tool should compile).
-6. `scripts/run.sh` lints, compiles the header, synthesises and simulates.
-   `scripts/synth.tcl` is the Yosys part, in Tcl.
+6. `make` runs `scripts/flow.tcl`: generate, lint, simulate, synthesise.
+   `scripts/synth.tcl` is the Yosys part. See [FLOW.md](FLOW.md).
 7. `regforge/apb.py`, only with `--bus apb`, writes an APB bridge and an APB
    testbench. See "APB" below.
 

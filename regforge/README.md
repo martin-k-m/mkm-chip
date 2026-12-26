@@ -17,15 +17,16 @@ not been on an FPGA or in silicon.
 ## Run it
 
 Needs Python 3.11 or newer (no packages), Icarus Verilog, Yosys and a C compiler.
-Verilator is used for extra lint if it is installed.
+Verilator is used for extra lint. If it is missing, the flow says so.
 
 ```sh
-bash scripts/run.sh maps/timer.toml         # generate, lint, header check, synthesis check, simulate
-BUS=apb bash scripts/run.sh maps/timer.toml # the same for the APB build
-python3 scripts/mutants.py                  # plant bugs on both buses, each must be caught
-python3 scripts/fuzz.py                     # 25 random maps per bus through lint and simulation
-python3 scripts/plot_apb.py                 # redraw the APB figure from a simulation
-python3 -m unittest discover -s tests       # checks on the Python side only
+make                                  # generate, lint, simulate, synthesise maps/timer.toml
+make MAP=maps/gpio.toml BUS=apb       # another map, the APB build
+make filelists                        # ordered .f files for other blocks of this repository
+make mutants                          # plant bugs on both buses, each must be caught
+make fuzz                             # 50 random maps per bus, 25 of them with awkward names
+make test                             # tests of the generator, the filelists and the flow
+python3 scripts/plot_apb.py           # redraw the APB figure from a simulation
 ```
 
 Just generate: `python3 -m regforge maps/timer.toml -o build/timer` (add `--bus apb` for APB)
@@ -94,3 +95,4 @@ These signals and this timing are tested in simulation. No commercial protocol
 checker and no hardware was used, so this is not a claim of protocol compliance.
 
 How it works, and its weak points: [docs/EXPLAIN.md](docs/EXPLAIN.md).
+The flow, the filelists and a part to write yourself: [docs/FLOW.md](docs/FLOW.md).
