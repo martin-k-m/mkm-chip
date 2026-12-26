@@ -60,7 +60,7 @@ read shows the event one clock too early passed every check, on both buses. It a
 registers one per clock, always in map order. On the simple bus, a write that landed one
 clock late had arrived by the time it was read. (On APB that one was caught.) Separate
 reviews planted these bugs. Of the bugs that are now in `scripts/mutants.py`, that first
-version catches 36 of 70. These changes catch the rest:
+version catches 36 of 74. These changes catch the rest:
 
 1. **Look at once.** After an access, all hardware outputs are checked before another
    clock passes. The register that was just used is read first, not in map order.
@@ -70,7 +70,8 @@ version catches 36 of 70. These changes catch the rest:
 3. **Leave no gap.** Writes follow each other directly, and every register is
    written as the very first access after a reset.
 4. **Be quiet too.** Events and inputs also change in clocks where every bus control line is
-   low. Before, an idle clock always had junk on the write line.
+   low. Before, an idle clock always had junk on the write line. Every writable register is
+   also written right after quiet clocks.
 5. **Read with strobes high and low.** They must make no difference to a read.
 
 What it still cannot see:
@@ -81,7 +82,7 @@ What it still cannot see:
 - On APB, inputs change only in ACCESS or while the bus is idle, never in SETUP.
 - `bus_rdata` and `prdata` during a write or on an idle bus. Nothing checks them.
 - A mistake in the rules. The generator and the testbench come from the same reading of them.
-- What nobody planted. 70 of 70 is about these 70 bugs. There is no coverage measurement.
+- What nobody planted. 74 of 74 is about these 74 bugs. There is no coverage measurement.
 
 **If Verilator is missing**, the flow still runs the rest and ends with exit code
 0, so you can work without it. It says `SKIPPED` at the step, and the last line is

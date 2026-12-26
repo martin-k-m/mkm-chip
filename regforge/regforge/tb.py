@@ -148,6 +148,12 @@ def sequence(block, seed, steps, apb=False):
         bench.drive_ro(r, 0x3C3C3C3C)
         bench.idle(quiet=True)
         bench.expect(r.offset)
+    for r in regs:  # quiet clocks, then a write
+        if r.fields_of("rw", "w1c"):
+            bench.idle(sets=all_sets, quiet=True)
+            bench.idle(quiet=True)
+            bench.write(r.offset, (~bench.model.read(r.offset) | r.mask("w1c")) & 0xFFFFFFFF)
+            bench.expect(r.offset)
 
     bench.emit("// 6. Writes with no gap, two to each register: none may be lost")
     for order in (regs, regs[::-1]):
