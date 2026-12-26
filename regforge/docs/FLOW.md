@@ -48,7 +48,10 @@ The latch check runs twice in `scripts/synth.tcl`. The first time is right after
 cell: a latch with a reset is `$adlatch` in newer versions, not `$dlatch`. The second
 time is on the finished gates, because some code only becomes a latch there. An
 example is a "flip-flop" whose reset loads data and whose clock changes nothing.
-`tests/test_synth.py` has one case of each. With the Yosys in CI (0.33) the old check
+The check names each latch cell type, set-reset latches included, because a pattern
+such as `*latch*` also matched a good flip-flop in a module with "latch" in its name.
+`tests/test_synth.py` has a case for each. Of the first three
+cases, with the Yosys in CI (0.33) the first version of the check
 failed only on that "flip-flop". The latch with a reset got past it only on Yosys
 0.72, tried by hand. CI has never run the old check on a Yosys that new.
 

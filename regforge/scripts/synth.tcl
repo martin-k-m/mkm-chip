@@ -8,10 +8,12 @@ foreach line [split [read $list] "\n"] {
 close $list
 hierarchy -check -auto-top
 procs ;# yosys "proc" is called "procs" here, because Tcl already has a proc
-# Any kind of latch: $dlatch, $adlatch (with a reset), $dlatchsr. Checked again after
-# synth, on the gates ($_DLATCH_...), because some only turn into a latch there.
-select -assert-none {t:$*latch*}
+# Every latch cell type by name: $sr, $dlatch, $adlatch, $dlatchsr and the gates.
+# Not a pattern such as *latch*: module and parameter names are part of cell types.
+# Checked again after synth, because some only turn into a latch there.
+set latches {t:$sr t:$dlatch t:$adlatch t:$dlatchsr t:$_SR_* t:$_*LATCH*}
+select -assert-none {*}$latches
 synth -flatten -auto-top
-select -assert-none {t:$*LATCH*}
+select -assert-none {*}$latches
 check -assert
 tee -q -o synth.stat stat
