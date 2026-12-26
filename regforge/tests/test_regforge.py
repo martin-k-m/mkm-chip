@@ -67,6 +67,11 @@ class Validation(unittest.TestCase):
         data["register"][0]["field"][0]["name"] = "wire"
         simulate(self, regmap.parse(data))
 
+    def test_ro_field_called_set(self):
+        # Its port a_set_i looks like the event input of a w1c field called a.
+        simulate(self, regmap.parse({"block": {"name": "x", "addr_width": 4}, "register": [
+            {"name": "a", "offset": 0, "field": [{"name": "set", "bits": "3:0", "access": "ro"}]}]}))
+
     def test_register_called_exp(self):
         # The testbench once named an argument exp_a_o, which hid the port exp_a_o.
         def field(name):

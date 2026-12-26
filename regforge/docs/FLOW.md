@@ -44,11 +44,40 @@ The latch check runs twice in `scripts/synth.tcl`. The first time is right after
 cell: a latch with a reset is `$adlatch` in newer versions, not `$dlatch`. The second
 time is on the finished gates, because some code only becomes a latch there. An
 example is a "flip-flop" whose reset loads data and whose clock changes nothing.
-`tests/test_synth.py` has one case of each.
+`tests/test_synth.py` has one case of each. With the Yosys in CI (0.33) the old check
+failed only on that "flip-flop". The latch with a reset got past it only on Yosys
+0.72, which was tried by hand and does not run in CI.
 
-**A skipped tool is not a pass.** If Verilator is missing, the flow says
-`SKIPPED` at the step and again in the last line. With `STRICT=1` a missing tool
-is a failure. CI sets that.
+## What the testbench sees, and what it cannot
+
+A simulation only finds what the testbench looks at, at the time it looks. The
+first version read the registers one per clock, always in map order, after each
+access. A value that came one clock late had arrived by the time it was read. A separate
+review planted such bugs and all the tests passed. With the bugs that are now in
+`scripts/mutants.py`, that first version catches 34 of 62. Three changes catch the rest:
+
+1. **Look at once.** After an access, all hardware outputs are checked before another
+   clock passes. The register that was just used is read first, not in map order.
+2. **Change inputs in the same clock.** Read-only inputs and events change in
+   the clock of a read. The read must show the new input, and must not show
+   the event yet, because that is stored at the end of the clock.
+3. **Leave no gap.** Writes follow each other directly, and every register is
+   written as the very first access after a reset.
+
+What it still cannot see:
+
+- Anything that needs a long history. A block that stops after 5000 writes passes.
+- Changes inside a clock. Inputs change on the falling edge and outputs are looked at
+  1 ns later and after the next falling edge. Glitches, setup and hold are invisible.
+- On APB, inputs change only in ACCESS or while the bus is idle, never in SETUP.
+- `bus_rdata` and `prdata` during a write or on an idle bus. Nothing checks them.
+- A mistake in the rules. The generator and the testbench come from the same reading of them.
+- What nobody planted. 62 of 62 is about these 62 bugs. There is no coverage measurement.
+
+**If Verilator is missing**, the flow still runs the rest and ends with exit code
+0, so you can work without it. It says `SKIPPED` at the step, and the last line is
+`flow: NOT COMPLETE, skipped: verilator`. With `STRICT=1` a missing Verilator stops
+the flow as a failure. CI sets that. Any other missing tool always stops it.
 
 ### Why Tcl
 
@@ -91,7 +120,8 @@ iverilog -g2012 -s uart_tx_fifo -o /tmp/fifo.vvp -f regforge/build/filelists/uar
 ```
 
 It stops with a clear message, and writes nothing, for a missing file, an
-unknown unit or a cycle (`dependency cycle: a -> b -> a`).
+unknown unit, an empty manifest or a cycle (`dependency cycle: a -> b -> a`). If a
+unit is renamed or removed, its old list is deleted from the output folder.
 
 ### Why order matters
 

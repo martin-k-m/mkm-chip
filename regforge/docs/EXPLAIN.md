@@ -36,15 +36,16 @@ Three kinds of field:
 - One author wrote the RTL generator, the model and the testbench from the same
   rules. If a rule is wrong, all three agree and the test passes.
 - The planted bugs were chosen by that same author. Catching them does not
-  prove the testbench catches every bug.
+  prove the testbench catches every bug. A separate review showed that: it
+  found timing bugs that all passed. They are caught now, see [FLOW.md](FLOW.md).
 - The default bus is homemade. APB is an option (below), with no wait states.
   There is no AXI-Lite.
 - Reads are combinational. On a large map that long path would limit clock speed.
 - No clock domain crossing handling. All hardware inputs are assumed to be on
   `clk`. No reset synchroniser.
-- Testing is directed steps plus 200 random cycles with a fixed seed. No
+- Testing is directed steps plus 200 random accesses with a fixed seed. No
   coverage measurement, no assertions (SVA), no UVM.
-- The testbench spells out every expected value (about 840 lines for the
+- The testbench spells out every expected value (about 850 lines for the
   timer). It would not scale to hundreds of registers.
 - 32 bit data only. No register arrays, write-only fields or clear-on-read.
 - The C header is only checked to compile, plus three values in the Python

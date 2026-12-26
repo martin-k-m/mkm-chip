@@ -37,15 +37,18 @@ From the CI run on 26 December 2026 (Ubuntu 24.04, Icarus Verilog, Verilator, Yo
 
 | What | Simple bus | APB |
 |---|---|---|
-| Testbench on `maps/timer.toml` | 3616 checks pass | 7270 checks pass |
-| Testbench on `maps/gpio.toml` | 3107 checks pass | 6705 checks pass |
-| Planted bugs (`scripts/mutants.py`) | 10 of 10 caught | 14 of 14 caught |
+| Testbench on `maps/timer.toml` | 3978 checks pass | 7118 checks pass |
+| Testbench on `maps/gpio.toml` | 3516 checks pass | 6560 checks pass |
+| Planted bugs, timer (`scripts/mutants.py`) | 19 of 19 caught | 24 of 24 caught |
+| Planted bugs, gpio | 9 of 9 caught | 10 of 10 caught |
 | Random maps (`scripts/fuzz.py`), half with awkward names | 50 of 50 pass | 50 of 50 pass |
 | Yosys, timer block, generic cells | 202, 46 of them flip-flops | 202, 46 of them flip-flops |
 
 Cell counts are generic gates, not area on a real chip, and they change with the
 Yosys version: these are Yosys 0.33 in CI, and Yosys 0.52 gives 203 for the APB
-timer. The 14 APB bugs are 8 in the bus bridge and 6 in the register logic.
+timer. On both maps and both buses, 9 of the planted bugs give the right value in the
+wrong clock, and APB has a tenth, in the bridge. An earlier testbench missed most of
+those: see [docs/FLOW.md](docs/FLOW.md).
 
 ## The map
 

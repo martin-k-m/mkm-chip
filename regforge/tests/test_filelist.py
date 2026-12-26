@@ -36,16 +36,18 @@ class Order(unittest.TestCase):
     def test_cycle_is_named(self):
         # x is finished before the walk goes on to b, so x is not part of the circle.
         needs = {"top": ["a"], "a": ["x", "b"], "b": ["c"], "c": ["a"], "x": []}
-        with self.assertRaisesRegex(FilelistError, "a -> b -> c -> a"):
+        # top leads to the circle but is not in it either: the text must stop at ": a".
+        with self.assertRaisesRegex(FilelistError, "cycle: a -> b -> c -> a$"):
             order(needs, "top")
 
     def test_unit_that_needs_itself(self):
-        with self.assertRaisesRegex(FilelistError, "a -> a"):
+        with self.assertRaisesRegex(FilelistError, "cycle: a -> a$"):
             order({"a": ["a"]}, "a")
 
     def test_unknown_unit(self):
-        with self.assertRaisesRegex(FilelistError, "unknown unit 'uart'.*top"):
-            order({"top": ["uart"]}, "top")
+        # The unit to blame is mid, which names uart. Not top, and not leaf, which is finished.
+        with self.assertRaisesRegex(FilelistError, "unknown unit 'uart', needed by mid$"):
+            order({"top": ["mid"], "mid": ["leaf", "uart"], "leaf": []}, "top")
         with self.assertRaisesRegex(FilelistError, "unknown unit 'nope'"):
             order({"top": []}, "nope")
 
@@ -60,7 +62,9 @@ class Manifest(unittest.TestCase):
 
     def run_on(self, text, *tops):
         """Returns (exit code, what it printed on stderr)."""
-        (self.folder / "m.toml").write_text('root = "."\n' + text)
+        if "root" not in text:
+            text = 'root = "."\n' + text
+        (self.folder / "m.toml").write_text(text)
         result = subprocess.run([sys.executable, "-m", "regforge.filelist", self.folder / "m.toml", *tops,
                                  "-o", self.folder / "out"], cwd=ROOT, capture_output=True, text=True)
         return result.returncode, result.stderr
@@ -75,7 +79,13 @@ class Manifest(unittest.TestCase):
                 (good + "need = []", "unknown key ['need']"),
                 ('[unit.a]\nfiles = "a.v"', "must be lists"),
                 ("[unit.a]\nneeds = []", "must be lists"),
-                ("[unit.a]\nfiles = []", "a: no files")]:
+                ("[unit.a]\nfiles = []", "a: no files"),
+                ("[unit]", "no units"),
+                ('root = "."\nunit = [1]', "unit must be a table"),
+                ('root = "."\nunit = {a = 1}', "a: must be a table"),
+                ('root = 3\n' + good, "root must be text"),
+                ('root = "."\na = 1\n' + good, "exactly: root, unit"),
+                ('root = "."', "exactly: root, unit")]:
             code, stderr = self.run_on(text)
             self.assertEqual(code, 1, text)
             self.assertIn(message, stderr)
@@ -83,9 +93,17 @@ class Manifest(unittest.TestCase):
             self.assertFalse((self.folder / "out").exists())
 
     def test_file_in_two_units_is_listed_once(self):
-        code, _ = self.run_on('[unit.a]\nfiles = ["a.v"]\n[unit.b]\nfiles = ["./a.v", "b.v"]\nneeds = ["a"]', "b")
-        self.assertEqual(code, 0)
-        self.assertEqual((self.folder / "out/b.f").read_text().splitlines()[1:], ["a.v", "b.v"])
+        (self.folder / "sub").mkdir()
+        for path in ("a.v", "./a.v", "sub/../a.v", str(self.folder / "a.v")):
+            code, _ = self.run_on(f'[unit.a]\nfiles = ["a.v"]\n[unit.b]\nfiles = ["{path}", "b.v"]\nneeds = ["a"]', "b")
+            self.assertEqual(code, 0)
+            self.assertEqual((self.folder / "out/b.f").read_text().splitlines()[1:], ["a.v", "b.v"], path)
+
+    def test_list_of_a_renamed_unit_goes_away(self):
+        self.run_on('[unit.old]\nfiles = ["a.v"]\n[unit.b]\nfiles = ["b.v"]')
+        (self.folder / "out/mine.f").write_text("a.v\n")  # not written by this tool: stays
+        self.run_on('[unit.new]\nfiles = ["a.v"]\n[unit.b]\nfiles = ["b.v"]', "b")
+        self.assertEqual(sorted(p.name for p in (self.folder / "out").iterdir()), ["b.f", "mine.f"])
 
     def test_order_matters_to_the_tools(self):
         # Modules may come in any order. A SystemVerilog package may not.

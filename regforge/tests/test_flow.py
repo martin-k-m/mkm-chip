@@ -62,7 +62,7 @@ class Flow(unittest.TestCase):
     def test_missing_verilator_is_said_out_loud(self):
         code, output = self.make("VERILATOR=not-installed")
         self.assertEqual(code, 0, output)
-        self.assertIn("flow: passed, but SKIPPED: verilator", output)
+        self.assertIn("flow: NOT COMPLETE, skipped: verilator", output)
         code, output = self.make("VERILATOR=not-installed", "STRICT=1")
         self.assertNotEqual(code, 0)
         self.assertIn("flow: STOPPED at step 2 (lint)", output)

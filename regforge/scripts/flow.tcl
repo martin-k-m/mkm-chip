@@ -94,7 +94,7 @@ step synthesise {
 }
 
 if {[llength $skipped]} {
-    say "flow: passed, but SKIPPED: $skipped"
+    say "flow: NOT COMPLETE, skipped: $skipped. Everything that did run passed."
 } else {
     say "flow: all 4 steps passed, nothing skipped"
 }
