@@ -44,7 +44,7 @@ SHARED = ("wrong reset value", "any write clears w1c", "clear beats hardware set
 
 
 def timing_bugs(block, rtl, bus):
-    """Right values in the wrong clock, as (name, whole broken register block).
+    """Bugs in when things happen, as (name, whole broken register block).
 
     Each one hits a register that is not the first in the map: the testbench once read
     the registers in map order, one per clock, and late ones had caught up by then.
@@ -85,6 +85,9 @@ def timing_bugs(block, rtl, bus):
         (f"if (bus_wr && {hit})", f"if (bus_wr && {hit} && awake)"),
         logic=[late("awake1", 1, "1'b1"), late("awake", 1, "awake1")])
 
+    yield "a read needs write strobes", change(
+        (f"bus_rdata{sel} = {out};", f"bus_rdata{sel} = |bus_wstrb ? {out} : 0;"))
+
     reg, f = pick("ro")
     port = f"{reg.name}_{f.name}_i"
     yield "a ro input is read one clock late", change(
@@ -98,6 +101,8 @@ def timing_bugs(block, rtl, bus):
         (f"| {event};", "| old;"), logic=[late("old", f.width, event)])
     yield "a w1c clear lands one clock late", change(
         (f"~clr_{reg.name}{f.sel}", "~old"), logic=[late("old", f.width, f"clr_{reg.name}{f.sel}")])
+    yield "events are lost while the bus is quiet", change(
+        ("    end else begin", "    end else if (bus_valid || bus_write) begin"))
     ports, body = rtl.split("\n);\n")
     yield "an output shows an event before it is stored", (
         f"{ports}\n);\n  logic [{f.width - 1}:0] stored;\n  assign {out} = stored | {event};\n"
