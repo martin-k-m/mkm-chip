@@ -23,13 +23,17 @@ wave:
 	$(SIM) -DWAVE -Ptb_uart.CPB=16 -o $(BUILD)/wave $(SRC) tb/tb_uart.v tb/dump.v
 	vvp -n $(BUILD)/wave | tail -2
 
-# The latch check is the two `select` commands: after proc, and again on the gates,
-# because some latches only show up during synth.
+# No latches and no loops: the first yosys run below looks after proc and again after
+# flatten and opt, and the synth runs look once more on the gates. The cell types are
+# listed by name, because a pattern like *latch* also matches a module named latch_sync.
+NO_LATCH := select -assert-none t:\$$sr t:\$$dlatch t:\$$adlatch t:\$$dlatchsr t:\$$_SR_* t:\$$_*LATCH*
+
 synth:
 	@mkdir -p $(BUILD)
-	yosys -q -l $(BUILD)/synth.log -p "read_verilog -sv $(SRC); hierarchy -check; proc; select -assert-none t:\$$*latch*; check -assert; synth -top uart_tx; select -assert-none t:\$$*LATCH*; stat" >/dev/null
+	yosys -q -p "read_verilog -sv $(SRC); hierarchy -check; proc; $(NO_LATCH); flatten; check -assert; opt; $(NO_LATCH)"
+	yosys -q -l $(BUILD)/synth.log -p "read_verilog -sv $(SRC); hierarchy -check; proc; check -assert; synth -top uart_tx; $(NO_LATCH); stat" >/dev/null
 	@grep -E "Number of cells|\\$$_|DFF|Chip area" $(BUILD)/synth.log | head -20
-	yosys -q -l $(BUILD)/synth_rx.log -p "read_verilog -sv $(SRC); hierarchy -check; proc; select -assert-none t:\$$*latch*; check -assert; synth -top uart_rx; select -assert-none t:\$$*LATCH*; stat" >/dev/null
+	yosys -q -l $(BUILD)/synth_rx.log -p "read_verilog -sv $(SRC); hierarchy -check; proc; check -assert; synth -top uart_rx; $(NO_LATCH); stat" >/dev/null
 	@grep -E "Number of cells" $(BUILD)/synth_rx.log | head -3
 	@yosys -q -l $(BUILD)/ice40.log -p "read_verilog -sv $(SRC); hierarchy -check; synth_ice40 -top uart_tx; stat" >/dev/null 2>&1 && grep -E "SB_LUT4|SB_DFF" $(BUILD)/ice40.log | tail -4 | sed 's/^/uart_tx on iCE40 (estimate): /' || true
 	@yosys -q -l $(BUILD)/ice40rx.log -p "read_verilog -sv $(SRC); hierarchy -check; synth_ice40 -top uart_rx; stat" >/dev/null 2>&1 && grep -E "SB_LUT4|SB_DFF" $(BUILD)/ice40rx.log | tail -5 | sed 's/^/uart_rx on iCE40 (estimate): /' || true

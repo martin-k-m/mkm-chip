@@ -7,6 +7,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = "rtl/can_crc15.v rtl/can_btl.v rtl/can_txser.v rtl/can_bsp.v rtl/can_fce.v rtl/can_node.v"
+NO_LATCH = "select -assert-none t:$sr t:$dlatch t:$adlatch t:$dlatchsr t:$_SR_* t:$_*LATCH*"
 
 
 def main():
@@ -15,10 +16,10 @@ def main():
     for top in ("can_btl", "can_txser", "can_bsp", "can_fce", "can_node"):
         stat = f"build/stat_{top}.json"
         read = f"read_verilog {SOURCES}; hierarchy -check -top {top}; proc"
-        # Latch check, in its own run so the mapping below does not change. opt is where a
-        # "flip-flop" that never changes on the clock turns out to be a latch.
-        latches = "select -assert-none t:$*latch*"
-        subprocess.run(["yosys", "-q", "-p", f"{read}; {latches}; flatten; opt; {latches}"], cwd=ROOT, check=True)
+        # No latches and no loops, in a run of its own so the mapping below does not change.
+        # opt is where a "flip-flop" that never changes on the clock turns out to be a latch.
+        check = f"{read}; {NO_LATCH}; flatten; check -assert; opt; {NO_LATCH}"
+        subprocess.run(["yosys", "-q", "-p", check], cwd=ROOT, check=True)
         script = f"{read}; check -assert; synth_ice40 -top {top}; tee -q -o {stat} stat -json"
         subprocess.run(["yosys", "-q", "-p", script], cwd=ROOT, check=True)
         with open(os.path.join(ROOT, stat)) as f:

@@ -25,6 +25,7 @@ OUT = rv.BUILD / "soc"
 SOC = rv.ROOT / "fpga/soc.v"
 SERIAL = [rv.ROOT.parent / "rtl/uart_tx.v", rv.ROOT.parent / "rtl/uart_rx.v"]
 WORDS, MHZ = 1024, 12
+NO_LATCH = "select -assert-none t:$sr t:$dlatch t:$adlatch t:$dlatchsr t:$_SR_* t:$_*LATCH*"
 
 # name: values of these parameters. "kept" is the default in the Verilog.
 PARAMETERS = ("PREDICT", "LOAD_USE", "ALIGN_ADDER", "FORWARD")
@@ -159,10 +160,11 @@ def synth(name, top="soc", yosys=None):
     elif top == "soc":
         before = f"chparam -set PROGRAM {program} soc; "
     read = f"read_verilog -defer -sv {files}; {before}hierarchy -check -top {top} {chparam} {after}"
-    # Latch check, in its own run so the netlist below does not change. synth_ice40 would turn a
-    # latch into LUTs. opt is where a "flip-flop" that never changes on the clock shows as a latch.
-    latches = "select -assert-none t:$*latch*"
-    rv.run([yosys, "-q", "-p", f"{read}; proc; {latches}; flatten; opt; {latches}"], cwd=rv.ROOT.parent)
+    # No latches and no loops, in a run of its own so the netlist below does not change.
+    # synth_ice40 would turn a latch into LUTs. opt is where a "flip-flop" that never changes
+    # on the clock shows as a latch.
+    check = f"{read}; proc; {NO_LATCH}; flatten; check -assert; opt; {NO_LATCH}"
+    rv.run([yosys, "-q", "-p", check], cwd=rv.ROOT.parent)
     rv.run([yosys, "-q", "-p",
             f"{read}; synth_ice40 -device u -top {top} -json {rel}.json; check -assert; "
             f"write_verilog -noattr {rel}.v; tee -q -o {rel}.stat stat -json"], cwd=rv.ROOT.parent)

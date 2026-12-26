@@ -7,11 +7,16 @@ import json
 
 import rv
 
+NO_LATCH = "select -assert-none t:$sr t:$dlatch t:$adlatch t:$dlatchsr t:$_SR_* t:$_*LATCH*"
+
 
 def stat(script, name, predict=True):
     out = rv.BUILD / f"{name}.json"
-    rv.run(["yosys", "-q", "-p", f"read_verilog -sv {' '.join(map(str, rv.RTL))}; "
-            f"hierarchy -check -top rv32_core -chparam PREDICT {int(predict)}; {script}; check -assert; tee -q -o {out} stat -json"])
+    read = (f"read_verilog -sv {' '.join(map(str, rv.RTL))}; "
+            f"hierarchy -check -top rv32_core -chparam PREDICT {int(predict)}")
+    # No latches and no loops, in a run of its own so the counts below do not change.
+    rv.run(["yosys", "-q", "-p", f"{read}; proc; {NO_LATCH}; flatten; check -assert; opt; {NO_LATCH}"])
+    rv.run(["yosys", "-q", "-p", f"{read}; {script}; check -assert; tee -q -o {out} stat -json"])
     return json.loads(out.read_text())["design"]
 
 
@@ -21,7 +26,7 @@ def flops(cells):
 
 def main():
     rv.BUILD.mkdir(exist_ok=True)
-    generic = stat("synth -flatten -top rv32_core; select -assert-none t:$_DLATCH*", "synth")
+    generic = stat(f"synth -flatten -top rv32_core; {NO_LATCH}", "synth")
     cells = generic["num_cells_by_type"]
     print(f"generic gates: {generic['num_cells']} cells, {flops(cells)} of them flip-flops, no latches")
     ice = stat("synth_ice40 -top rv32_core", "ice40")["num_cells_by_type"]

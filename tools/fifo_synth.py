@@ -13,19 +13,24 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = "rtl/async_fifo.v rtl/uart_tx.v rtl/uart_tx_fifo.v"
+NO_LATCH = "select -assert-none t:$sr t:$dlatch t:$adlatch t:$dlatchsr t:$_SR_* t:$_*LATCH*"
+
+
+def yosys(top, commands):
+    """Read the sources, run proc and the commands. Stop with the output if yosys fails."""
+    script = f"read_verilog -sv {SOURCES}; hierarchy -check -top {top}; proc; {commands}"
+    done = subprocess.run(["yosys", "-q", "-p", script], cwd=ROOT, capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"fifo_synth: yosys failed on {top}\n{done.stdout}{done.stderr}")
 
 
 def cells(top, synth):
     """Run yosys for one top module and return {cell type: count}."""
     stat = f"build/stat_{top}_{synth.split()[0]}.json"
-    # Latch check: after proc, and again after synth, because some latches only show up there.
-    # synth_ice40 turns latches into LUTs, so for those the generic run (first) is the check.
-    script = (f"read_verilog -sv {SOURCES}; hierarchy -check -top {top}; proc; "
-              f"select -assert-none t:$*latch*; check -assert; "
-              f"{synth} -top {top}; select -assert-none t:$*LATCH*; flatten; tee -q -o {stat} stat -json")
-    done = subprocess.run(["yosys", "-q", "-p", script], cwd=ROOT, capture_output=True, text=True)
-    if done.returncode:
-        sys.exit(f"fifo_synth: yosys failed on {top}\n{done.stdout}{done.stderr}")
+    # No latches and no loops: after proc, and again after flatten and opt.
+    yosys(top, f"{NO_LATCH}; flatten; check -assert; opt; {NO_LATCH}")
+    # Then once more on the gates, where synth finds a few more (synth_ice40 leaves none to see).
+    yosys(top, f"check -assert; {synth} -top {top}; {NO_LATCH}; flatten; tee -q -o {stat} stat -json")
     with open(os.path.join(ROOT, stat)) as f:
         found = json.load(f)["design"]["num_cells_by_type"]
     if not found:

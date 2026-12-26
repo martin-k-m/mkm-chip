@@ -134,9 +134,10 @@ class Latches(unittest.TestCase):
 
     def test_every_module_is_checked(self):
         kind = "latch that optimization removes"                  # only the check itself refuses it
-        for check, (_, _, modules, _) in CHECKS.items():
+        for check, (_, _, modules, gates) in CHECKS.items():
             for module in modules[1:]:
-                self.refused(check, module, kind, *BAD[kind])
+                for name, case in {kind: BAD[kind], **(GATES if gates else {})}.items():
+                    self.refused(check, module, name, *case)
 
 
 if __name__ == "__main__":
