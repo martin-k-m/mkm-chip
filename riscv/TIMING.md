@@ -6,7 +6,7 @@
 
 ```sh
 pip install -r fpga/requirements.txt       # yosys and nextpnr, in a virtual environment
-make sta                                   # about half a minute
+make sta                                   # about a minute and a half in CI
 make sta PERIOD=70                         # a faster clock, in ns. FREQ=14 takes MHz
 make sta REPORT=fpga/sta_seed1.json        # the saved run of this page. Needs only Python
 ```
