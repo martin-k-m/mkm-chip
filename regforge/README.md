@@ -17,34 +17,39 @@ not been on an FPGA or in silicon.
 ## Run it
 
 Needs Python 3.11 or newer (no packages), Icarus Verilog, Yosys and a C compiler.
-Verilator is used for extra lint if it is installed.
+Verilator is used for extra lint. If it is missing, the flow says so.
 
 ```sh
-bash scripts/run.sh maps/timer.toml         # generate, lint, header check, synthesis check, simulate
-BUS=apb bash scripts/run.sh maps/timer.toml # the same for the APB build
-python3 scripts/mutants.py                  # plant bugs on both buses, each must be caught
-python3 scripts/fuzz.py                     # 25 random maps per bus through lint and simulation
-python3 scripts/plot_apb.py                 # redraw the APB figure from a simulation
-python3 -m unittest discover -s tests       # checks on the Python side only
+make                                  # generate, lint, simulate, synthesise maps/timer.toml
+make MAP=maps/gpio.toml BUS=apb       # another map, the APB build
+make filelists                        # ordered .f files for other blocks of this repository
+make mutants                          # plant bugs on both buses, each must be caught
+make fuzz                             # 50 random maps per bus, 25 of them with awkward names
+make test                             # tests of the generator, the filelists and the flow
+python3 scripts/plot_apb.py           # redraw the APB figure from a simulation
 ```
 
 Just generate: `python3 -m regforge maps/timer.toml -o build/timer` (add `--bus apb` for APB)
 
 ## Results
 
-From the CI run on 22 December 2026 (Ubuntu 24.04, Icarus Verilog, Verilator, Yosys). All of it is simulation and generic synthesis.
+From the CI run on 26 December 2026 (Ubuntu 24.04, Icarus Verilog, Verilator, Yosys). All of it is simulation and generic synthesis.
 
 | What | Simple bus | APB |
 |---|---|---|
-| Testbench on `maps/timer.toml` | 3616 checks pass | 7270 checks pass |
-| Testbench on `maps/gpio.toml` | 3107 checks pass | 6705 checks pass |
-| Planted bugs (`scripts/mutants.py`) | 10 of 10 caught | 14 of 14 caught |
-| Random maps (`scripts/fuzz.py`) | 25 of 25 pass | 25 of 25 pass |
+| Testbench on `maps/timer.toml` | 4166 checks pass | 7375 checks pass |
+| Testbench on `maps/gpio.toml` | 3706 checks pass | 6835 checks pass |
+| Planted bugs, timer (`scripts/mutants.py`) | 22 of 22 caught | 27 of 27 caught |
+| Planted bugs, gpio | 12 of 12 caught | 13 of 13 caught |
+| Random maps (`scripts/fuzz.py`), half with awkward names | 50 of 50 pass | 50 of 50 pass |
 | Yosys, timer block, generic cells | 202, 46 of them flip-flops | 202, 46 of them flip-flops |
 
 Cell counts are generic gates, not area on a real chip, and they change with the
 Yosys version: these are Yosys 0.33 in CI, and Yosys 0.52 gives 203 for the APB
-timer. The 14 APB bugs are 8 in the bus bridge and 6 in the register logic.
+timer. On both maps and both buses, 12 of the planted bugs are about when things
+happen: a value that comes too late or too early, a write or an event that is lost
+at the wrong moment, a read that depends on the write strobes. APB has a thirteenth, in the
+bridge. An earlier testbench missed most of those: see [docs/FLOW.md](docs/FLOW.md).
 
 ## The map
 
@@ -94,3 +99,4 @@ These signals and this timing are tested in simulation. No commercial protocol
 checker and no hardware was used, so this is not a claim of protocol compliance.
 
 How it works, and its weak points: [docs/EXPLAIN.md](docs/EXPLAIN.md).
+The flow, the filelists and a part to write yourself: [docs/FLOW.md](docs/FLOW.md).

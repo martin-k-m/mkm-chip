@@ -1,0 +1,48 @@
+# Which files each block of this repository is made of, and which blocks it uses.
+# regforge/filelist.py turns this into ordered .f files: make filelists
+# Paths are relative to root, and root is relative to this file.
+root = ".."
+
+# ---- UART and the FIFO between two clocks
+[unit.async_fifo]
+files = ["rtl/async_fifo.v"]
+
+[unit.uart_tx]
+files = ["rtl/uart_tx.v"]
+
+[unit.uart_rx]
+files = ["rtl/uart_rx.v"]
+
+[unit.uart_tx_fifo]
+files = ["rtl/uart_tx_fifo.v"]
+needs = ["async_fifo", "uart_tx"]
+
+# ---- RISC-V core and the small computer around it
+[unit.rv32_core]
+files = [
+  "riscv/rtl/rv32_alu.v",
+  "riscv/rtl/rv32_csr.v",
+  "riscv/rtl/rv32_decode.v",
+  "riscv/rtl/rv32_regfile.v",
+  "riscv/rtl/rv32_core.v",
+]
+
+[unit.soc]
+files = ["riscv/fpga/soc.v"]
+needs = ["rv32_core", "uart_tx", "uart_rx"]
+
+# ---- CAN node
+[unit.can_crc15]
+files = ["can/rtl/can_crc15.v"]
+
+[unit.can_txser]
+files = ["can/rtl/can_txser.v"]
+needs = ["can_crc15"]
+
+[unit.can_bsp]
+files = ["can/rtl/can_bsp.v"]
+needs = ["can_crc15"]
+
+[unit.can_node]
+files = ["can/rtl/can_btl.v", "can/rtl/can_fce.v", "can/rtl/can_node.v"]
+needs = ["can_txser", "can_bsp"]

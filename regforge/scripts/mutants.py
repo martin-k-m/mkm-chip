@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plant one bug at a time in the timer RTL. The testbench must fail every time."""
+"""Plant one bug at a time in the generated RTL. The testbench must fail every time."""
 import subprocess
 import sys
 import tempfile
@@ -43,42 +43,124 @@ SHARED = ("wrong reset value", "any write clears w1c", "clear beats hardware set
           "partial address decode", "field read from wrong bits", "reset made synchronous")
 
 
+def timing_bugs(block, rtl, bus):
+    """Bugs in when things happen, as (name, whole broken register block).
+
+    Each one hits a register that is not the first in the map: the testbench once read
+    the registers in map order, one per clock, and late ones had caught up by then.
+    """
+    def pick(access):
+        return next((r, f) for r in block.registers[1:] for f in r.fields_of(access))
+
+    def change(*pairs, logic=()):
+        text = rtl
+        # New signals go above the registers: Icarus 13 wants them declared before they are used.
+        registers = "  always_ff @(posedge clk or negedge rst_n) begin"
+        for good, bad in [*pairs, (registers, "\n".join([*logic, "", registers]))]:
+            assert text.count(good) == 1, f"text to break not found exactly once: {good}"
+            text = text.replace(good, bad)
+        return text
+
+    def late(name, width, value):
+        return (f"  logic [{width - 1}:0] {name};\n"
+                f"  always_ff @(posedge clk or negedge rst_n) {name} <= !rst_n ? 0 : {value};")
+
+    reg, f = pick("rw")
+    out, sel, hit = f"{reg.name}_{f.name}_o", f.sel, f"hit_{reg.name}"
+    update = f"({out} & ~wmask{sel}) | (bus_wdata{sel} & wmask{sel})"
+    yield "a write lands one clock late", change(
+        (f"if (bus_wr && {hit}) begin", "if (late) begin"),
+        (update, update.replace("wmask", "late_mask").replace("bus_wdata", "late_data")),
+        logic=[late("late", 1, f"bus_wr && {hit}"), late("late_mask", 32, "wmask"),
+               late("late_data", 32, "bus_wdata")])
+    # On APB a copy that is one clock old is always up to date again: SETUP takes a clock.
+    copy = "older" if bus == "apb" else "old"
+    yield "a read shows a write too late", change(
+        (f"bus_rdata{sel} = {out};", f"bus_rdata{sel} = {copy};"),
+        logic=[late("old", f.width, out), late("older", f.width, "old")])
+    # Two clocks, because an APB write comes two clocks after the one before it.
+    yield "a write right after a write is lost", change(
+        (f"if (bus_wr && {hit})", f"if (bus_wr && {hit} && !busy)"),
+        logic=[late("busy1", 1, "bus_wr"), late("busy2", 1, "busy1"), "  wire busy = busy1 || busy2;"])
+    # On APB the clock just before a write is its own SETUP, so look one clock further back.
+    before = "quiet2" if bus == "apb" else "quiet1"
+    yield "a write after a quiet clock is lost", change(
+        (f"if (bus_wr && {hit})", f"if (bus_wr && {hit} && !{before})"),
+        logic=[late("quiet1", 1, "!(bus_valid || bus_write)"), late("quiet2", 1, "quiet1")])
+    yield "asleep for two clocks after reset", change(
+        (f"if (bus_wr && {hit})", f"if (bus_wr && {hit} && awake)"),
+        logic=[late("awake1", 1, "1'b1"), late("awake", 1, "awake1")])
+
+    yield "a read needs write strobes", change(
+        (f"bus_rdata{sel} = {out};", f"bus_rdata{sel} = |bus_wstrb ? {out} : 0;"))
+
+    reg, f = pick("ro")
+    port = f"{reg.name}_{f.name}_i"
+    yield "a ro input is read one clock late", change(
+        (f"bus_rdata{f.sel} = {port};", f"bus_rdata{f.sel} = old;"), logic=[late("old", f.width, port)])
+
+    reg, f = pick("w1c")
+    out, event = f"{reg.name}_{f.name}_o", f"{reg.name}_{f.name}_set_i"
+    yield "a read shows an event before it is stored", change(
+        (f"bus_rdata{f.sel} = {out};", f"bus_rdata{f.sel} = {out} | {event};"))
+    yield "an event is stored one clock late", change(
+        (f"| {event};", "| old;"), logic=[late("old", f.width, event)])
+    yield "a w1c clear lands one clock late", change(
+        (f"~clr_{reg.name}{f.sel}", "~old"), logic=[late("old", f.width, f"clr_{reg.name}{f.sel}")])
+    yield "events are lost while the bus is quiet", change(
+        ("    end else begin", "    end else if (bus_valid || bus_write) begin"))
+    ports, body = rtl.split("\n);\n")
+    yield "an output shows an event before it is stored", (
+        f"{ports}\n);\n  logic [{f.width - 1}:0] stored;\n  assign {out} = stored | {event};\n"
+        + body.replace(out, "stored"))
+
+
 def simulate(folder):
     """Compile must succeed: a bug that only breaks the syntax proves nothing."""
     subprocess.run(["iverilog", "-g2012", "-o", "sim.vvp", "-f", "sim.f"], cwd=folder, check=True)
     return subprocess.run(["vvp", "sim.vvp"], cwd=folder, capture_output=True, text=True)
 
 
-def plant(bus, bugs):
-    """bugs is a list of (name, file, correct text, broken text). True if all are caught."""
-    files = cli.outputs(regmap.load(ROOT / "maps" / "timer.toml"), bus=bus)
+def plant(map_name, bus):
+    """Returns (bugs caught, bugs planted) for one map on one bus."""
+    block = regmap.load(ROOT / "maps" / f"{map_name}.toml")
+    files = cli.outputs(block, bus=bus)
+    design = f"rtl/{block.name}_regs.sv"
+    bugs = [(name, design, text) for name, text in timing_bugs(block, files[design], bus)]
+    if map_name == "timer":  # these texts are from the timer block
+        texts = [(design, *bug) for bug in BUGS if bus == "simple" or bug[0] in SHARED]
+        if bus == "apb":
+            texts += [("rtl/timer_apb.sv", *bug) for bug in APB_BUGS]
+        for file, name, good, bad in texts:
+            assert files[file].count(good) == 1, f"{name}: text to break not found exactly once"
+            bugs.append((name, file, files[file].replace(good, bad)))
+    if bus == "apb":
+        file = f"rtl/{block.name}_apb.sv"
+        old = files[file].replace(".bus_rdata(prdata)", ".bus_rdata(now)").replace(
+            "  wire bus_err;", "  wire bus_err;\n  logic [31:0] now;\n  always_ff @(posedge clk) prdata <= now;")
+        bugs.append(("PRDATA is taken in SETUP", file, old))
     with tempfile.TemporaryDirectory() as folder:
         cli.write(files, folder)
         clean = simulate(folder)
         if clean.returncode != 0 or "PASS" not in clean.stdout:
-            print(clean.stdout)
-            return False  # otherwise every bug would look "caught"
-        missed = 0
-        for name, design, good, bad in bugs:
-            assert files[design].count(good) == 1, f"{name}: text to break not found exactly once"
-            (Path(folder) / design).write_text(files[design].replace(good, bad))
+            sys.exit(f"the correct {map_name} block fails on the {bus} bus:\n{clean.stdout}")
+        count = 0
+        for name, file, broken in bugs:
+            cli.write({**files, file: broken}, folder)
             result = simulate(folder)
-            (Path(folder) / design).write_text(files[design])  # undo before the next one
             caught = result.returncode != 0 and "FAIL" in result.stdout
-            missed += not caught
+            count += caught
             first = next((ln for ln in result.stdout.splitlines() if ln.startswith("FAIL")), "")
-            print(f"{'caught' if caught else 'MISSED'}  {name:<30} {first}")
-    print(f"{len(bugs) - missed} of {len(bugs)} planted bugs caught on the {bus} bus")
-    return missed == 0
+            print(f"{'caught' if caught else 'MISSED'}  {name:<44} {first}")
+    print(f"{count} of {len(bugs)} planted bugs caught: {map_name}, {bus} bus\n")
+    return count, len(bugs)
 
 
 def main():
-    block = "rtl/timer_regs.sv"
-    simple = [(name, block, good, bad) for name, good, bad in BUGS]
-    apb = [(name, "rtl/timer_apb.sv", good, bad) for name, good, bad in APB_BUGS]
-    apb += [bug for bug in simple if bug[0] in SHARED]
-    results = [plant("simple", simple), plant("apb", apb)]
-    return 0 if all(results) else 1
+    results = [plant(name, bus) for name in ("timer", "gpio") for bus in ("simple", "apb")]
+    caught, planted = (sum(column) for column in zip(*results))
+    print(f"{caught} of {planted} planted bugs caught in all")
+    return 0 if caught == planted else 1
 
 
 if __name__ == "__main__":
