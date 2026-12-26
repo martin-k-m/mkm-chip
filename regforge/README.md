@@ -37,18 +37,19 @@ From the CI run on 26 December 2026 (Ubuntu 24.04, Icarus Verilog, Verilator, Yo
 
 | What | Simple bus | APB |
 |---|---|---|
-| Testbench on `maps/timer.toml` | 3978 checks pass | 7118 checks pass |
-| Testbench on `maps/gpio.toml` | 3516 checks pass | 6560 checks pass |
-| Planted bugs, timer (`scripts/mutants.py`) | 19 of 19 caught | 24 of 24 caught |
-| Planted bugs, gpio | 9 of 9 caught | 10 of 10 caught |
+| Testbench on `maps/timer.toml` | 4100 checks pass | 7258 checks pass |
+| Testbench on `maps/gpio.toml` | 3646 checks pass | 6724 checks pass |
+| Planted bugs, timer (`scripts/mutants.py`) | 21 of 21 caught | 26 of 26 caught |
+| Planted bugs, gpio | 11 of 11 caught | 12 of 12 caught |
 | Random maps (`scripts/fuzz.py`), half with awkward names | 50 of 50 pass | 50 of 50 pass |
 | Yosys, timer block, generic cells | 202, 46 of them flip-flops | 202, 46 of them flip-flops |
 
 Cell counts are generic gates, not area on a real chip, and they change with the
 Yosys version: these are Yosys 0.33 in CI, and Yosys 0.52 gives 203 for the APB
-timer. On both maps and both buses, 9 of the planted bugs give the right value in the
-wrong clock, and APB has a tenth, in the bridge. An earlier testbench missed most of
-those: see [docs/FLOW.md](docs/FLOW.md).
+timer. On both maps and both buses, 11 of the planted bugs are about when things
+happen: a value that comes too late or too early, a write or an event that is lost
+at the wrong moment, a read that depends on the write strobes. APB has a twelfth, in the
+bridge. An earlier testbench missed most of those: see [docs/FLOW.md](docs/FLOW.md).
 
 ## The map
 

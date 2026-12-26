@@ -32,7 +32,7 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 - The FIFO's safety properties hold for any number of steps at depth 4 and 16, by induction, under the assumptions below: `make formal`
 - 80,000 words crossed the two clocks in order, at 100 pairs of clock periods: `make fifo-sim`
 
-**3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 62 of 62 planted bugs are caught: `make mutants`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
+**3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 70 of 70 planted bugs are caught: `make mutants`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
 
 **4. [can](can/): a CAN 2.0 node with arbitration, error frames and bus-off**, compared bit by bit with separate C and Python code and tested on one simulated bus with the OpenCores CAN core. It also sits in the small RISC-V computer: [two of them](riscv/CAN.md) exchange 4,095 byte messages over one simulated wire. That computer nearly fills the FPGA: 96 % of the logic cells and every block RAM, by a tool estimate. In simulation only.
 

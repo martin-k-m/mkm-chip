@@ -45,7 +45,7 @@ Three kinds of field:
   `clk`. No reset synchroniser.
 - Testing is directed steps plus 200 random accesses with a fixed seed. No
   coverage measurement, no assertions (SVA), no UVM.
-- The testbench spells out every expected value (about 850 lines for the
+- The testbench spells out every expected value (about 870 lines for the
   timer). It would not scale to hundreds of registers.
 - 32 bit data only. No register arrays, write-only fields or clear-on-read.
 - The C header is only checked to compile, plus three values in the Python

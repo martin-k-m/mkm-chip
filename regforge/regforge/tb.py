@@ -66,10 +66,11 @@ class Bench:
         self.emit(f"bus_write_op({self.aw}'h{addr:x}, 32'h{data:08x}, 4'h{strobe:x}, 1'b{err});")
         self.model.clock((addr, data, strobe), sets)
 
-    def idle(self, sets=None, addr=0, junk=0xFFFFFFFF):
+    def idle(self, sets=None, addr=0, junk=0xFFFFFFFF, quiet=False):
+        """A clock without an access. quiet: every control line is low, not only the valid line."""
         sets = sets or {}
         self._pulse(sets)
-        self.emit(f"idle_op({self.aw}'h{addr:x}, 32'h{junk:08x});")
+        self.emit(f"idle_op({self.aw}'h{addr:x}, 32'h{junk:08x}, 1'b{int(not quiet)});")
         self.model.clock(None, sets)
 
     def read(self, addr, sets=None):
@@ -131,6 +132,9 @@ def sequence(block, seed, steps, apb=False):
         for half in (0x55555555, 0xAAAAAAAA):  # events on different bits, one clock apart
             bench.idle(sets={offset: all_sets[offset] & half})
         bench.expect(offset)
+        bench.write(offset, 0xFFFFFFFF)
+        bench.idle(sets=all_sets, quiet=True)
+        bench.expect(offset)
     bench.emit("// 4. Unmapped addresses read 0, raise bus_err and change nothing")
     for addr in holes:
         bench.emit(f"read_check({bench.aw}'h{addr:x}, 32'h0, 1'b1, \"unmapped read\");")
@@ -140,6 +144,10 @@ def sequence(block, seed, steps, apb=False):
     for r in regs:
         bench.idle(addr=r.offset, junk=~bench.model.read(r.offset) & 0xFFFFFFFF)
     bench.expect()
+    for r in regs:  # hardware inputs that change while the bus is quiet
+        bench.drive_ro(r, 0x3C3C3C3C)
+        bench.idle(quiet=True)
+        bench.expect(r.offset)
 
     bench.emit("// 6. Writes with no gap, two to each register: none may be lost")
     for order in (regs, regs[::-1]):
@@ -162,7 +170,7 @@ def sequence(block, seed, steps, apb=False):
         elif kind < 0.8:
             bench.read(reg.offset, sets)
         else:
-            bench.idle(sets, addr, rng.getrandbits(32))
+            bench.idle(sets, addr, rng.getrandbits(32), quiet=rng.random() < 0.5)
         if rng.random() < 0.7:  # else the next access follows with no gap
             bench.expect(reg.offset)
 
@@ -187,13 +195,18 @@ def sequence(block, seed, steps, apb=False):
         bench.emit("rst_n = 1;")
         bench.model.reset()
 
-    if apb:
-        bench.emit("// 9. Reads with PSTRB high: an APB master sends 0, the block must not rely on it")
-        bench.idle(sets=all_sets)
-        bench.emit("read_strb = 4'hf;")
-        bench.expect()
-        bench.expect()  # these outputs are looked at after the reads above
-        bench.emit("read_strb = 4'h0;")
+    # APB masters send 0 on reads. The simple bus reads with strobes high up to here.
+    bench.emit("// 9. Reads with the strobes the other way round: they must make no difference")
+    for r in regs:  # no register may hold 0, or a read that wrongly gives 0 looks right
+        bench.write(r.offset, ~r.reset & 0xFFFFFFFF)
+    bench.idle(sets=all_sets)
+    bench.emit(f"read_strb = 4'h{'f' if apb else '0'};")
+    for r in regs:
+        bench.drive_ro(r, 0xC3C3C3C3)
+    bench.expect()
+    bench.expect()  # these outputs are looked at after the reads above
+    for addr in holes[:1]:
+        bench.emit(f"read_check({bench.aw}'h{addr:x}, 32'h0, 1'b1, \"unmapped read\");")
     return bench.lines
 
 
@@ -261,6 +274,7 @@ def generate(block, seed=1, steps=200):
         f"  logic {vrange(aw):<7} bus_addr = 0;",
         "  logic [31:0]  bus_wdata = 0;",
         "  logic [3:0]   bus_wstrb = 0;",
+        "  logic [3:0]   read_strb = 4'hf;",
         "  logic [31:0]  bus_rdata;",
         "  logic         bus_err;",
         *side["signals"],
@@ -297,14 +311,14 @@ def generate(block, seed=1, steps=200):
         "",
         f"  task read_check(input [{aw - 1}:0] addr, input [31:0] want, input err, input string what);",
         "    // Junk on the write lines: a read must not change anything.",
-        "    drive(1'b1, 1'b0, addr, ~want, 4'hf);",
+        "    drive(1'b1, 1'b0, addr, ~want, read_strb);",
         "    check(bus_rdata, want, what);",
         "    check(bus_err, err, \"bus_err on read\");",
         "    tick;",
         "  endtask",
         "",
-        f"  task idle_op(input [{aw - 1}:0] addr, input [31:0] junk);",
-        "    drive(1'b0, 1'b1, addr, junk, 4'hf);",
+        f"  task idle_op(input [{aw - 1}:0] addr, input [31:0] junk, input busy);",
+        "    drive(1'b0, busy, addr, junk, {4{busy}});",
         "    tick;",
         "  endtask",
         "",
