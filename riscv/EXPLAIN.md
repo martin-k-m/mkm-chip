@@ -104,4 +104,4 @@ The solver looks at a fixed number of clocks after the reset. The pipeline is fi
 - The formal rules for traps and CSRs and the directed tests have the same author as the core. The specification allows some choices, for example what `mtval` holds. The rules check the choice made here.
 - The coverage list, the random generator and the planted bugs have the same author as the core. The official tests and Spike do not.
 - Random testing is not proof. The formal checks are bounded to the first clocks after a reset.
-- The clock speed is a tool estimate, 13.0 MHz on an iCE40 UP5K. See [SOC.md](SOC.md).
+- The clock speed is a tool estimate, 12.4 MHz on an iCE40 UP5K (12.03 for the slowest of 10 seeds, 12 needed; Ubuntu's older tools say 11.7, too slow). See [SOC.md](SOC.md).

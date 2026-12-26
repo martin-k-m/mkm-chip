@@ -90,13 +90,11 @@ iCE40 UP5K, yosys 0.72 and nextpnr 0.11.1, 10 seeds, `make two-timing`. The boar
 
 | | Logic cells | LUT4 | Flip-flops | Block RAMs | SPRAM | Fmax, median | lowest to highest |
 |---|---|---|---|---|---|---|---|
-| `soc.v`, for comparison | 3,774 of 5,280 | 3,140 | 1,047 | 26 of 30 | 0 | 13.0 MHz | 12.6 to 13.1 |
-| `soc_can.v` as `soc.v` was, `LOAD_USE = 1` | 5,130 | 4,176 | 1,585 | 30 of 30 | 2 of 4 | **11.2 MHz, too slow** | 11.0 to 11.6 |
-| **`soc_can.v`, `LOAD_USE = 2`** | **5,090 (96 %)** | 4,126 | 1,585 | **30 of 30** | 2 of 4 | **13.6 MHz** | 13.1 to 14.0 |
+| `soc.v`, for comparison | 3,765 of 5,280 | 3,121 | 1,040 | 26 of 30 | 0 | 12.4 MHz | 12.03 to 13.0 |
+| `soc_can.v` as `soc.v` was, `LOAD_USE = 1` | 5,090 | 4,134 | 1,578 | 30 of 30 | 2 of 4 | **11.6 MHz, too slow** | 11.4 to 11.92 |
+| **`soc_can.v`, `LOAD_USE = 2`** | **5,007 (95 %)** | 4,043 | 1,578 | **30 of 30** | 2 of 4 | **13.2 MHz** | 13.0 to 13.6 |
 
-**With the smaller receiver.** The table was made with the first `uart_rx.v`. With the one that is here now, `LOAD_USE = 2` gives 13.2 MHz, 13.0 to 13.6 over the same 10 seeds, in 5,007 logic cells (4,043 LUT4, 1,578 flip-flops). All seeds make 12 MHz, the slowest with 9 % to spare.
-
-**It fits, but the chip is full.** All 10 seeds make 12 MHz, the slowest with 9 % to spare. There is no block RAM left and 190 logic cells. The next feature needs something else to go, for example the branch predictor, which has 6 block RAMs.
+**It fits, but the chip is full.** All 10 seeds make 12 MHz, the slowest with 9 % to spare. There is no block RAM left and 273 logic cells. The next feature needs something else to go, for example the branch predictor, which has 6 block RAMs.
 
 With `LOAD_USE = 2` a loaded value goes to the register file first, and an instruction right behind its load waits one clock more. [SOC.md](SOC.md#the-next-step-measured-but-not-switched-on) measured that and left it off. Here it is what makes the clock.
 

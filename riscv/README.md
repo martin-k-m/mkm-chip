@@ -47,20 +47,20 @@ Serial line, computed from simulated clocks at 12 MHz. Not measured on a board
   echo latency                84.4 us, 1,013 clocks: first bit in to first bit out, one byte
 
 iCE40 UP5K, the whole small computer. Tool estimates, no FPGA involved
-  LUT4 / flip-flops / BRAM    3,140 of 5,280 / 1,047 / 26 of 30
-  Fmax                        13.0 MHz, median of 3 seeds (12.6 to 13.0); the board clock is 12 MHz
+  LUT4 / flip-flops / BRAM    3,121 of 5,280 / 1,040 / 26 of 30
+  Fmax                        12.5 MHz, median of 3 seeds (12.0 to 12.7); the board clock is 12 MHz
 
 This has never run on an FPGA or a board.
 ```
 
 - **The CPI of 31 is the serial port.** The program spends almost all its time waiting to send the next byte. The core's own CPI here is 1.13.
-- **Other tools give other estimates.** With Ubuntu 24.04's own yosys 0.33 and nextpnr 0.6, also run in CI: 3,104 LUT4 and **11.5 MHz, below the board's 12 MHz**. So 12 MHz depends on the tool version.
+- **Other tools give other estimates.** With Ubuntu 24.04's own yosys 0.33 and nextpnr 0.6, also run in CI: 3,075 LUT4 and **11.7 MHz, below the board's 12 MHz** (median of 3 seeds, 11.5 to 11.7). So 12 MHz depends on the tool version.
 - Without yosys or nextpnr the demo skips those steps and says so. Only Icarus Verilog is required.
 - The program is prebuilt in `sw/soc/hello.hex`, from `sw/soc/hello.c` with the GCC 15.2 that `make setup` fetches. `python3 tools/demo.py hex` builds it again. CI fails if it is out of date.
 
 ## Results
 
-Every number is from a CI run on 24 Dec 2026 (UTC), with Icarus Verilog, GCC 15.2 and Spike commit `df96bd60`. CI runs the same commands on every change here. The generic cell count is from yosys 0.33, everything about the iCE40 from yosys 0.72 and nextpnr.
+Every number is from a CI run on 24 Dec 2026 (UTC), with Icarus Verilog, GCC 15.2 and Spike commit `df96bd60`. The size and clock figures of the small computer are from 25 December 2026, after the UART receiver changed. CI runs the same commands on every change here. The generic cell count is from yosys 0.33, everything about the iCE40 from yosys 0.72 and nextpnr.
 
 | What | Result | Command |
 |---|---|---|
@@ -79,7 +79,7 @@ Every number is from a CI run on 24 Dec 2026 (UTC), with Icarus Verilog, GCC 15.
 | CPI on six C programs | 1.00 to 1.27 with the predictor, 1.26 to 1.61 without | `make programs` |
 | Size of the core, yosys estimate | 11,709 generic cells, 2,695 of them flip-flops. iCE40 mapping: 2,821 LUT4, 838 flip-flops, 10 block RAMs | `make timing` (`make synth` uses another yosys and counts slightly differently) |
 | Core alone on an iCE40 UP5K | 13.3 MHz (median of 10 seeds, 12.5 to 13.6), an estimate by nextpnr | `make timing` |
-| Small computer on an iCE40 UP5K | 13.0 MHz (median of 10 seeds, 12.6 to 13.1), an estimate by nextpnr. The board's clock is 12 MHz, so the slowest seed has 5 % to spare | `make timing` |
+| Small computer on an iCE40 UP5K | 12.4 MHz (median of 10 seeds, 12.03 to 13.0), an estimate by nextpnr. The board's clock is 12 MHz, so the slowest seed has less than 1 % to spare | `make timing` |
 | The iCE40 netlist in simulation | prints its text and echoes over the serial line | `make soc-gates` |
 
 ### The branch predictor
@@ -107,14 +107,14 @@ Each can be switched off with a parameter of `rtl/rv32_core.v`. `FORWARD = 0` ma
 
 | | LUT4, core | Flip-flops | Block RAMs | Fmax, core alone | Fmax, small computer | CPI |
 |---|---|---|---|---|---|---|
-| the core as it is | 2,821 | 838 | 10 | 13.3 MHz | 13.0 MHz | 1.00 to 1.27 |
-| without the predictor | 2,595 | 717 | 4 | 15.0 MHz | 14.4 MHz | 1.26 to 1.61 |
-| without forwarding | 2,683 | 838 | 10 | 15.4 MHz | 15.2 MHz | 1.30 to 1.87 |
+| the core as it is | 2,821 | 838 | 10 | 13.3 MHz | 12.4 MHz | 1.00 to 1.27 |
+| without the predictor | 2,595 | 717 | 4 | 15.0 MHz | 14.1 MHz | 1.26 to 1.61 |
+| without forwarding | 2,683 | 838 | 10 | 15.4 MHz | 16.6 MHz | 1.30 to 1.87 |
 
-- **Predictor:** 226 LUT4, 121 flip-flops and 6 block RAMs. In the small computer the clock could be 11 % faster without it. It saves 18 to 32 % of the clocks, so it wins.
-- **Forwarding:** 138 LUT4. In the small computer the clock could be 17 % faster without it. The six programs then need 19 to 80 % more clocks. If each version ran at its own Fmax, they would still need more time without forwarding: 2 % more on `sieve`, 13 to 55 % more on the others. On the board, at 12 MHz, the difference is larger.
+- **Predictor:** 226 LUT4, 121 flip-flops and 6 block RAMs. In the small computer the clock could be 13 % faster without it. It saves 18 to 32 % of the clocks, so it wins.
+- **Forwarding:** 138 LUT4. In the small computer the clock could be 33 % faster without it. The six programs then need 19 to 80 % more clocks. If each version ran at its own Fmax, `sieve` would need 11 % less time without forwarding and `list` 1 % less, and the other four 7 to 35 % more. On the board, at 12 MHz, only the clock count matters, and forwarding wins on all six.
 - **The critical path** of the small computer starts at the block RAM: a loaded byte is moved into place and forwarded into EX, an address is added up from it, and the check whether that address exists decides about a trap, which holds back the training of the predictor. Without forwarding it starts at the register file instead. [SOC.md](SOC.md#clock-speed) has the details.
-- Do not read much into small differences. Another version of the source, or another yosys, moves these numbers by a few percent.
+- Do not read much into small differences. Another version of the source, or another yosys, can move these numbers by 10 %.
 
 "The core alone" sits between registers that stand in for the memories (`fpga/core_pins.v`), because it has more ports than the chip has pins. Those registers are not in the LUT4 and flip-flop columns.
 
