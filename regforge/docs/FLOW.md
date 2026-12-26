@@ -14,6 +14,10 @@ make -C regforge filelists TOP=soc            # build/filelists/soc.f
 make -C regforge test                         # the tests of all of this
 ```
 
+CI runs this on Ubuntu 24.04 (Yosys 0.33) and on a Mac with the newest Homebrew
+tools (Yosys 0.71, Icarus Verilog 13, Verilator 5.054 on 26 December 2026). Cell
+counts differ between them.
+
 `MAP` is relative to `regforge/`. The output goes to `regforge/build/<map>`, or
 `<map>_apb` for APB. `OUT=folder` changes that.
 
@@ -46,7 +50,7 @@ time is on the finished gates, because some code only becomes a latch there. An
 example is a "flip-flop" whose reset loads data and whose clock changes nothing.
 `tests/test_synth.py` has one case of each. With the Yosys in CI (0.33) the old check
 failed only on that "flip-flop". The latch with a reset got past it only on Yosys
-0.72, which was tried by hand and does not run in CI.
+0.72, tried by hand. CI has never run the old check on a Yosys that new.
 
 ## What the testbench sees, and what it cannot
 

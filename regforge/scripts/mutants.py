@@ -54,8 +54,9 @@ def timing_bugs(block, rtl, bus):
 
     def change(*pairs, logic=()):
         text = rtl
-        for good, bad in [*pairs, ("  // Reads are combinational.",
-                                   "\n".join([*logic, "", "  // Reads are combinational."]))]:
+        # New signals go above the registers: Icarus 13 wants them declared before they are used.
+        registers = "  always_ff @(posedge clk or negedge rst_n) begin"
+        for good, bad in [*pairs, (registers, "\n".join([*logic, "", registers]))]:
             assert text.count(good) == 1, f"text to break not found exactly once: {good}"
             text = text.replace(good, bad)
         return text
