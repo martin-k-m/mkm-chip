@@ -1,0 +1,42 @@
+name: sva
+on:
+  push:
+    paths: &paths ["tb/sv/**", "rtl/async_fifo.v", "Makefile", ".github/workflows/sva.yml"]
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  fifo:
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu: verilator 5.020, iverilog 12 and yosys 0.33 from apt.
+        # new: the OSS CAD Suite build that riscv-formal.yml uses too.
+        tools: [ubuntu, new]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.tools == 'ubuntu'
+        run: sudo apt-get update && sudo apt-get install -y iverilog yosys verilator
+      - if: matrix.tools == 'new'
+        name: Install a new Verilator (OSS CAD Suite, fixed version, checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          file=oss-cad-suite-linux-x64-20261223.tgz
+          curl -sSfLO "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-23/$file"
+          echo "61ba759820e44f4d9abe73251e4625e977bcba0f0541a8f0b4e77c05ee4ab4db  $file" | sha256sum -c -
+          tar xzf "$file"
+          echo "$RUNNER_TEMP/oss-cad-suite/bin" >> "$GITHUB_PATH"
+      - run: verilator --version
+      - run: make sva
+      - run: make sva-bugs
+        if: ${{ !cancelled() }}
+      - run: make sva-practice
+        if: ${{ !cancelled() }}
+      - run: make sva-practice-selftest
+        if: ${{ !cancelled() }}
+      - name: The table in tb/sv/README.md is what the tools do
+        if: ${{ !cancelled() }}
+        run: python3 tb/sv/probes/run_probes.py -v --check
