@@ -54,24 +54,7 @@ def bridge(block):
 def testbench(block, seed=1, steps=200):
     """The same test steps as the simple bus testbench, driven as APB transfers."""
     aw, hw, top = block.addr_width, block.hw_ports(), f"{block.name}_apb"
-    w1c = [(f"{r.name}_{f.name}", f.width) for r in block.registers for f in r.fields_of("w1c")]
-    signals = [f"  logic {vrange(w):<7} {n}{' = 0' if d == 'input' else ''};"
-               for d, w, n, _, _ in hw]
-    # A hardware event waits in <name>_ev and reaches the block during ACCESS.
-    signals += [f"  logic {vrange(w):<7} {n}_ev = 0;" for n, w in w1c]
-    deliver = [f"    {n}_set_i = {n}_ev; {n}_ev = 0;" for n, _ in w1c]
-    clear = [f"    {n}_set_i = 0;" for n, _ in w1c]
-
-    # Every register output, glued together, so SETUP can be checked for "nothing moved".
-    outs = [(n, w) for d, w, n, _, _ in hw if d == "output"]
-    watch, remember, unchanged = [], [], []
-    if outs:
-        high = sum(w for _, w in outs) - 1
-        watch = [f"  wire [{high}:0] hw_out = {{{', '.join(n for n, _ in outs)}}};",
-                 f"  logic [{high}:0] hw_before;"]
-        remember = ["    hw_before = hw_out;"]
-        unchanged = ["    check(hw_out === hw_before, 32'h1, \"registers moved in SETUP\");"]
-
+    side = tb.hardware_side(block)
     names = [port[2] for port in ports(block)] + [port[2] for port in hw]
     hole = (tb.unmapped_addresses(block) or [0])[0]
     return "\n".join([
@@ -82,11 +65,10 @@ def testbench(block, seed=1, steps=200):
         f"  logic {vrange(aw):<7} paddr = 0;",
         "  logic [31:0]  pwdata = 0;",
         "  logic [3:0]   pstrb = 0;",
-        "  logic [3:0]   read_strb = 0;  // APB says 0 on reads. Step 8 breaks that on purpose.",
+        "  logic [3:0]   read_strb = 0;  // APB says 0 on reads. Step 9 breaks that on purpose.",
         "  logic [31:0]  prdata;",
         "  logic         pready, pslverr;",
-        *signals,
-        *watch,
+        *side["signals"],
         "  int errors = 0, checks = 0;",
         "",
         f"  {top} dut (",
@@ -100,16 +82,17 @@ def testbench(block, seed=1, steps=200):
         "  // Every phase starts and ends on a falling edge; the DUT samples on the rising one.",
         f"  task setup_phase(input write, input [{aw - 1}:0] addr, input [31:0] data, input [3:0] strb);",
         "    psel = 1; penable = 0; pwrite = write; paddr = addr; pwdata = data; pstrb = strb;",
-        *remember,
+        *side["remember"],
         "    #1 check(pslverr, 1'b0, \"PSLVERR in SETUP\");",
         "    @(negedge clk);  // one rising edge has passed with PENABLE low",
-        *unchanged,
+        *side["unchanged"],
         "  endtask",
         "",
         "  task access_phase(input err);",
         "    penable = 1;",
-        *deliver,
+        *side["deliver"],
         "    #1;",
+        *side["unchanged"],
         "    check(pready, 1'b1, \"PREADY in ACCESS\");",
         "    check(pslverr, err, \"PSLVERR in ACCESS\");",
         "  endtask",
@@ -117,7 +100,7 @@ def testbench(block, seed=1, steps=200):
         "  task tick;",
         "    @(negedge clk);",
         "    psel = 0; penable = 0;",
-        *clear,
+        *side["clear"],
         "  endtask",
         "",
         f"  task bus_write_op(input [{aw - 1}:0] addr, input [31:0] data, input [3:0] strb, input err);",
@@ -137,8 +120,11 @@ def testbench(block, seed=1, steps=200):
         f"  task idle_op(input [{aw - 1}:0] addr, input [31:0] junk);",
         "    // A transfer to some other peripheral: PENABLE is shared, our PSEL stays low.",
         "    psel = 0; penable = 1; pwrite = 1; paddr = addr; pwdata = junk; pstrb = 4'hf;",
-        *deliver,
-        "    #1 check(pslverr, 1'b0, \"PSLVERR when not selected\");",
+        *side["remember"],
+        *side["deliver"],
+        "    #1;",
+        *side["unchanged"],
+        "    check(pslverr, 1'b0, \"PSLVERR when not selected\");",
         "    tick;",
         "  endtask",
         "",

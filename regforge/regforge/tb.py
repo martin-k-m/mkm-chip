@@ -28,23 +28,28 @@ class Model:
             self.stored[offset] |= bits
 
     def read(self, addr):
+        """What a read gives before the next rising edge."""
         return self.stored[addr] | self.ro[addr]
 
 
 class Bench:
-    """Builds the test steps and keeps the model in step with them."""
+    """Builds the test steps and keeps the model in step with them.
 
-    def __init__(self, block, event="set_i"):
+    Hardware inputs are written to <reg>_<field>_ev. The next access puts them on the
+    real input, in the clock where the block sees that access, so an input always
+    changes in the same clock as a read or a write.
+    """
+
+    def __init__(self, block):
         self.block, self.model, self.lines = block, Model(block), []
         self.aw = block.addr_width
-        self.event = event  # which signal a hardware event is written to
 
     def emit(self, line):
         self.lines.append("    " + line)
 
     def drive_ro(self, reg, value):
         for f in reg.fields_of("ro"):
-            self.emit(f"{reg.name}_{f.name}_i = {f.width}'h{(value & f.mask) >> f.lsb:x};")
+            self.emit(f"{reg.name}_{f.name}_ev = {f.width}'h{(value & f.mask) >> f.lsb:x};")
         self.model.ro[reg.offset] = value & reg.mask("ro")
 
     def _pulse(self, sets):
@@ -52,7 +57,7 @@ class Bench:
             reg = self.model.regs[offset]
             for f in reg.fields_of("w1c"):
                 value = (bits & f.mask) >> f.lsb
-                self.emit(f"{reg.name}_{f.name}_{self.event} = {f.width}'h{value:x};")
+                self.emit(f"{reg.name}_{f.name}_ev = {f.width}'h{value:x};")
 
     def write(self, addr, data, strobe=0xF, sets=None):
         sets = sets or {}
@@ -67,9 +72,21 @@ class Bench:
         self.emit(f"idle_op({self.aw}'h{addr:x}, 32'h{junk:08x});")
         self.model.clock(None, sets)
 
-    def expect(self):
-        values = ", ".join(f"32'h{self.model.read(o):08x}" for o in self.model.regs)
-        self.emit(f"expect_state({values});")
+    def read(self, addr, sets=None):
+        """A read in the clock of a hardware event must still give the value from before it."""
+        sets = sets or {}
+        self._pulse(sets)
+        self.emit(f"read_check({self.aw}'h{addr:x}, 32'h{self.model.read(addr):08x}, 1'b0, "
+                  f"\"{self.model.regs[addr].name} read\");")
+        self.model.clock(None, sets)
+
+    def expect(self, first=None):
+        """Check everything. first is the offset to read first: the one that just changed.
+        Reads take a clock each, so a value that comes late is only seen by an early read."""
+        offsets = list(self.model.regs)
+        start = offsets.index(first) if first is not None else 0
+        values = ", ".join(f"32'h{self.model.read(o):08x}" for o in offsets)
+        self.emit(f"expect_state({start}, {values});")
 
 
 def unmapped_addresses(block):
@@ -82,7 +99,7 @@ def unmapped_addresses(block):
 
 
 def sequence(block, seed, steps, apb=False):
-    bench = Bench(block, "ev" if apb else "set_i")
+    bench = Bench(block)
     regs, holes = block.registers, unmapped_addresses(block)
     all_sets = {r.offset: r.mask("w1c") for r in regs if r.fields_of("w1c")}
 
@@ -93,20 +110,27 @@ def sequence(block, seed, steps, apb=False):
         bench.drive_ro(r, 0xA5A5A5A5)
         for data, strobe in [(0xFFFFFFFF, 0xF), (0, 0xF)] + [(0xFFFFFFFF, 1 << b) for b in range(4)]:
             bench.write(r.offset, data, strobe)
-            bench.expect()
+            bench.expect(r.offset)
         bench.drive_ro(r, 0x5A5A5A5A)
-        bench.expect()
+        bench.expect(r.offset)
     bench.emit("// 3. w1c: set, write 0, write 1, and set in the same cycle as a clear")
     for offset in all_sets:
         for data, strobe, sets in [(0, 0xF, {}), (0xFFFFFFFF, 0xF, {}), (0, 0xF, all_sets),
                                    (0xFFFFFFFF, 0xF, all_sets)]:
             bench.idle(sets=all_sets)
             bench.write(offset, data, strobe, sets)
-            bench.expect()
+            bench.expect(offset)
         for lane in range(4):
             bench.idle(sets=all_sets)
             bench.write(offset, 0xFFFFFFFF, 1 << lane)
-            bench.expect()
+            bench.expect(offset)
+        bench.write(offset, 0xFFFFFFFF)
+        bench.read(offset, all_sets)
+        bench.expect(offset)
+        bench.write(offset, 0xFFFFFFFF)
+        for half in (0x55555555, 0xAAAAAAAA):  # events on different bits, one clock apart
+            bench.idle(sets={offset: all_sets[offset] & half})
+        bench.expect(offset)
     bench.emit("// 4. Unmapped addresses read 0, raise bus_err and change nothing")
     for addr in holes:
         bench.emit(f"read_check({bench.aw}'h{addr:x}, 32'h0, 1'b1, \"unmapped read\");")
@@ -117,7 +141,14 @@ def sequence(block, seed, steps, apb=False):
         bench.idle(addr=r.offset, junk=~bench.model.read(r.offset) & 0xFFFFFFFF)
     bench.expect()
 
-    bench.emit(f"// 6. {steps} random cycles, seed {seed}")
+    bench.emit("// 6. Writes with no gap, two to each register: none may be lost")
+    for order in (regs, regs[::-1]):
+        for r in order:
+            for strobe in (0x3, 0xC):
+                bench.write(r.offset, ~bench.model.read(r.offset) & 0xFFFFFFFF, strobe)
+        bench.expect(order[-1].offset)
+
+    bench.emit(f"// 7. {steps} random accesses, seed {seed}")
     rng = random.Random(seed)
     for _ in range(steps):
         reg = rng.choice(regs)
@@ -125,13 +156,17 @@ def sequence(block, seed, steps, apb=False):
             bench.drive_ro(reg, rng.getrandbits(32))
         sets = {o: rng.getrandbits(32) & m for o, m in all_sets.items() if rng.random() < 0.3}
         addr = reg.offset if rng.random() < 0.85 or not holes else rng.choice(holes)
-        if rng.random() < 0.7:
+        kind = rng.random()
+        if kind < 0.6:
             bench.write(addr, rng.getrandbits(32), rng.getrandbits(4), sets)
+        elif kind < 0.8:
+            bench.read(reg.offset, sets)
         else:
             bench.idle(sets, addr, rng.getrandbits(32))
-        bench.expect()
+        if rng.random() < 0.7:  # else the next access follows with no gap
+            bench.expect(reg.offset)
 
-    bench.emit("// 7. Reset between clock edges: outputs must clear without a clock")
+    bench.emit("// 8. Reset between clock edges: outputs must clear without a clock")
     for r in regs:
         bench.write(r.offset, ~r.reset & 0xFFFFFFFF)
     bench.idle(sets=all_sets)
@@ -143,13 +178,21 @@ def sequence(block, seed, steps, apb=False):
     bench.emit("@(negedge clk);")
     bench.emit("rst_n = 1;")
     bench.model.reset()
-    bench.expect()
+    bench.emit("// The first access after reset must already work, on every register")
+    for r in regs:
+        bench.write(r.offset, ~r.reset & 0xFFFFFFFF, sets=all_sets)
+        bench.expect(r.offset)
+        bench.emit("rst_n = 0;")
+        bench.emit("@(negedge clk);")
+        bench.emit("rst_n = 1;")
+        bench.model.reset()
 
     if apb:
-        bench.emit("// 8. Reads with PSTRB high: an APB master sends 0, the block must not rely on it")
+        bench.emit("// 9. Reads with PSTRB high: an APB master sends 0, the block must not rely on it")
         bench.idle(sets=all_sets)
         bench.emit("read_strb = 4'hf;")
         bench.expect()
+        bench.expect()  # these outputs are looked at after the reads above
         bench.emit("read_strb = 4'h0;")
     return bench.lines
 
@@ -166,28 +209,49 @@ CHECK_TASK = [
 
 
 def expect_task(block):
-    """expect_state: read every register and check every hardware output."""
+    """expect_state: check every hardware output at once, then read every register."""
     # Ports end in _o or _i, so an argument that ends in _exp can never hide one.
     args = ", ".join(f"input [31:0] {r.name}_exp" for r in block.registers)
-    state = []
-    for r in block.registers:
-        state.append(f"    read_check({block.addr_width}'h{r.offset:x}, {r.name}_exp, 1'b0, "
-                     f"\"{r.name} read\");")
-        state += [f"    check({r.name}_{f.name}_o, {r.name}_exp{f.sel}, \"{r.name}_{f.name}_o\");"
-                  for f in r.fields_of("rw", "w1c")]
-    return [f"  task expect_state({args});", *state, "  endtask"]
+    outputs = [f"    check({r.name}_{f.name}_o, {r.name}_exp{f.sel}, \"{r.name}_{f.name}_o\");"
+               for r in block.registers for f in r.fields_of("rw", "w1c")]
+    reads = [f"        {i}: read_check({block.addr_width}'h{r.offset:x}, {r.name}_exp, 1'b0, \"{r.name} read\");"
+             for i, r in enumerate(block.registers)]
+    return [f"  task expect_state(input int first, {args});",
+            "    // No clock has passed since the last access, so a late output is still wrong here.",
+            *outputs,
+            f"    for (int i = 0; i < {len(reads)}; i++)",
+            f"      case ((first + i) % {len(reads)})", *reads,
+            "      endcase", "  endtask"]
+
+
+def hardware_side(block):
+    """The parts of both testbenches that drive and watch the hardware ports, by name."""
+    hw = block.hw_ports()
+    inputs = [(n, f"{r.name}_{f.name}_ev", w) for d, w, n, r, f in hw if d == "input"]
+    events = [(n, ev) for n, ev, _ in inputs if n.endswith("_set_i")]
+    outs = [(n, w) for d, w, n, _, _ in hw if d == "output"]
+    side = {"signals": [f"  logic {vrange(w):<7} {n}{' = 0' if d == 'input' else ''};" for d, w, n, _, _ in hw]
+            + [f"  logic {vrange(w):<7} {ev} = 0;" for _, ev, w in inputs],
+            "deliver": [f"    {n} = {ev};" for n, ev, _ in inputs] + [f"    {ev} = 0;" for _, ev in events],
+            "clear": [f"    {n} = 0;" for n, _ in events],
+            "remember": [], "unchanged": []}
+    if outs:
+        # Every register output, glued together, to check that nothing moves before the clock.
+        high = sum(w for _, w in outs) - 1
+        side["signals"] += [f"  wire [{high}:0] hw_out = {{{', '.join(n for n, _ in outs)}}};",
+                            f"  logic [{high}:0] hw_before;"]
+        side["remember"] = ["    hw_before = hw_out;"]
+        side["unchanged"] = ["    check(hw_out === hw_before, 32'h1, \"outputs moved before the clock\");"]
+    return side
 
 
 def generate(block, seed=1, steps=200):
-    aw, regs, hw = block.addr_width, block.registers, block.hw_ports()
+    aw, hw = block.addr_width, block.hw_ports()
     top = f"{block.name}_regs"
-    signals = [f"  logic {vrange(w):<7} {n}{' = 0' if d == 'input' else ''};"
-               for d, w, n, _, _ in hw]
+    side = hardware_side(block)
     names = ["clk", "rst_n", "bus_valid", "bus_write", "bus_addr", "bus_wdata", "bus_wstrb",
              "bus_rdata", "bus_err"] + [port[2] for port in hw]
     connects = ",\n".join(f"    .{n}({n})" for n in names)
-    clear_sets = [f"    {r.name}_{f.name}_set_i = 0;" for r in regs for f in r.fields_of("w1c")]
-
     hole = (unmapped_addresses(block) or [0])[0]
     return "\n".join([
         "// Generated by regforge. Change the register map, not this file.",
@@ -199,7 +263,7 @@ def generate(block, seed=1, steps=200):
         "  logic [3:0]   bus_wstrb = 0;",
         "  logic [31:0]  bus_rdata;",
         "  logic         bus_err;",
-        *signals,
+        *side["signals"],
         "  int errors = 0, checks = 0;",
         "",
         f"  {top} dut (",
@@ -211,29 +275,36 @@ def generate(block, seed=1, steps=200):
         *CHECK_TASK,
         "",
         "  // Every task starts and ends on a falling edge; the DUT samples on the rising one.",
+        f"  task drive(input valid, input write, input [{aw - 1}:0] addr, input [31:0] data, input [3:0] strb);",
+        *side["remember"],
+        "    bus_valid = valid; bus_write = write; bus_addr = addr; bus_wdata = data; bus_wstrb = strb;",
+        *side["deliver"],
+        "    #1;",
+        *side["unchanged"],
+        "  endtask",
+        "",
         "  task tick;",
         "    @(negedge clk);",
         "    bus_valid = 0;",
-        *clear_sets,
+        *side["clear"],
         "  endtask",
         "",
         f"  task bus_write_op(input [{aw - 1}:0] addr, input [31:0] data, input [3:0] strb, input err);",
-        "    bus_valid = 1; bus_write = 1; bus_addr = addr; bus_wdata = data; bus_wstrb = strb;",
-        "    #1 check(bus_err, err, \"bus_err on write\");",
+        "    drive(1'b1, 1'b1, addr, data, strb);",
+        "    check(bus_err, err, \"bus_err on write\");",
         "    tick;",
         "  endtask",
         "",
         f"  task read_check(input [{aw - 1}:0] addr, input [31:0] want, input err, input string what);",
         "    // Junk on the write lines: a read must not change anything.",
-        "    bus_valid = 1; bus_write = 0; bus_addr = addr; bus_wdata = ~want; bus_wstrb = 4'hf;",
-        "    #1;",
+        "    drive(1'b1, 1'b0, addr, ~want, 4'hf);",
         "    check(bus_rdata, want, what);",
         "    check(bus_err, err, \"bus_err on read\");",
         "    tick;",
         "  endtask",
         "",
         f"  task idle_op(input [{aw - 1}:0] addr, input [31:0] junk);",
-        "    bus_valid = 0; bus_write = 1; bus_addr = addr; bus_wdata = junk; bus_wstrb = 4'hf;",
+        "    drive(1'b0, 1'b1, addr, junk, 4'hf);",
         "    tick;",
         "  endtask",
         "",
