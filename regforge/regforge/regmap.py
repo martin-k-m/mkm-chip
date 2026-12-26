@@ -133,6 +133,10 @@ def parse(data):
     names += [f"{kind}_{r.name}" for r in registers for kind in ("hit", "clr")]
     twice = sorted({n for n in names if names.count(n) > 1})
     _need(not twice, f"two things would get the same Verilog name: {twice}")
+    # The ports may differ (_o and _i) while the C macros, which have no direction, do not.
+    names = [f"{r.name}_{f.name}" for r in registers for f in r.fields]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    _need(not twice, f"two fields would get the same C macro: {twice}")
     return block
 
 
