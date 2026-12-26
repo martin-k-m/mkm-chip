@@ -2,7 +2,7 @@
 
 A small pipelined RISC-V core in Verilog with forwarding, load-use stalls, a branch predictor and machine-mode traps. Most of the work here is the checking: the official tests, an instruction by instruction comparison with Spike, coverage counters and planted bugs.
 
-**It ran in simulation (Icarus Verilog) and went through synthesis and place and route for an iCE40 FPGA. It was never put on an FPGA or a chip.** Built with Claude Code (Opus 5.6, and Sonnet 5.6 for the branch predictor) as a coding assistant. [EXPLAIN.md](EXPLAIN.md) walks through the design in plain words. [SOC.md](SOC.md) is about the memory handshake, the small computer around the core, and its clock speed. [CAN.md](CAN.md) is about two such computers that talk over a simulated CAN wire.
+**It ran in simulation (Icarus Verilog) and went through synthesis and place and route for an iCE40 FPGA. It was never put on an FPGA or a chip.** Built with Claude Code (Opus 5.6, and Sonnet 5.6 for the branch predictor) as a coding assistant. [EXPLAIN.md](EXPLAIN.md) walks through the design in plain words. [SOC.md](SOC.md) is about the memory handshake, the small computer around the core, and its clock speed. [TIMING.md](TIMING.md) takes the slowest path of the core apart. [CAN.md](CAN.md) is about two such computers that talk over a simulated CAN wire.
 
 ![Eleven instructions moving through the pipeline](docs/img/pipeline.svg)
 
@@ -78,7 +78,7 @@ Every number is from a CI run on 24 Dec 2026 (UTC), with Icarus Verilog, GCC 15.
 | Bounded formal check with riscv-formal | no counterexample for the 37 RV32I instructions up to clock 15 after reset with memories that wait as they like, and up to clock 25 with block RAM timing. Of the 50 bugs above, 34 were tried here and 32 caught; 16 were not tried. 6 new ones were all caught. [Details](#bounded-formal-check) | `make formal`, `make formal-bugs` |
 | CPI on six C programs | 1.00 to 1.27 with the predictor, 1.26 to 1.61 without | `make programs` |
 | Size of the core, yosys estimate | 11,709 generic cells, 2,695 of them flip-flops. iCE40 mapping: 2,821 LUT4, 838 flip-flops, 10 block RAMs | `make timing` (`make synth` uses another yosys and counts slightly differently) |
-| Core alone on an iCE40 UP5K | 13.3 MHz (median of 10 seeds, 12.5 to 13.6), an estimate by nextpnr | `make timing` |
+| Core alone on an iCE40 UP5K | 13.3 MHz (median of 10 seeds, 12.5 to 13.6), an estimate by nextpnr. [The slowest path](TIMING.md), arc by arc | `make timing`, `make sta` |
 | Small computer on an iCE40 UP5K | 12.4 MHz (median of 10 seeds, 12.03 to 13.0), an estimate by nextpnr. The board's clock is 12 MHz, so the slowest seed has less than 1 % to spare | `make timing` |
 | The iCE40 netlist in simulation | prints its text and echoes over the serial line | `make soc-gates` |
 

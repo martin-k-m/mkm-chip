@@ -120,6 +120,36 @@ jobs:
       - run: make setup
       - run: make shrink-bugs
 
+  # One timing report, arc by arc (TIMING.md). The tests need only Python. The report
+  # must be the committed one, and a clock that is too fast must make it fail.
+  sta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: make sta-check
+      - name: Install yosys and nextpnr at the pinned versions
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fpga"
+          "$RUNNER_TEMP/fpga/bin/pip" install -r fpga/requirements.txt
+          echo "$RUNNER_TEMP/fpga/bin" >> "$GITHUB_PATH"
+      - run: make sta SEED=1
+      - run: diff build/sta/seed1.json fpga/sta_seed1.json
+      - name: 70 ns must be reported as violated
+        run: |
+          if make sta REPORT=fpga/sta_seed1.json PERIOD=70 > fast.txt; then exit 1; fi
+          grep 'slack .*-.*VIOLATED' fast.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sta
+          path: |
+            riscv/build/sta/seed1.txt
+            riscv/build/sta/seed1.json
+
   # The small computer on an iCE40 UP5K: synthesis, the netlist in simulation,
   # place and route, static timing. No board is involved. Fails below 12 MHz.
   timing:
