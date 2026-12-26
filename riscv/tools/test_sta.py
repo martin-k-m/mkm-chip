@@ -78,6 +78,10 @@ class Sum(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
+    def setUp(self):
+        if problem(sta_sum.time_path):            # one clear message is better than seven
+            self.skipTest("time_path has to be right first")
+
     def broken(self, change):
         run = copy.deepcopy(SAVED)
         change(run)
@@ -108,7 +112,7 @@ class Report(unittest.TestCase):
         """TIMING.md must have the end of the report, and its table the running totals."""
         page = (rv.ROOT / "TIMING.md").read_text()
         report, _ = sta.text(SAVED, 1000 / 12)
-        self.assertIn(report[report.index("clock period"):], page)
+        self.assertTrue(report[report.index("clock period"):] in page, "TIMING.md shows another report")
         totals = {f"{t:.2f}" for t in sta_sum.time_path(ARCS, 1000 / 12).totals}
         shown = [row.split("|")[2].strip() for row in page.splitlines() if row.startswith("| `")]
         self.assertGreater(len(shown), 5)
