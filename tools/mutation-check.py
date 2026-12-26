@@ -22,15 +22,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # (name, file, text to find (exactly once), replacement, expected_to_be_missed)
 MUTANTS = [
-    ("rx-reads-msb-first", "rtl/uart_rx.v", "shift[bit_idx] <= sync1;", "shift[7 - bit_idx] <= sync1;", False),
-    ("rx-ignores-stop-bit", "rtl/uart_rx.v", "                        if (sync1) begin\n                            data  <= shift;", "                        if (1'b1) begin\n                            data  <= shift;", False),
-    ("rx-no-glitch-filter", "rtl/uart_rx.v", "                        if (!sync1) begin\n                            count   <=", "                        if (1'b1) begin\n                            count   <=", False),
+    ("rx-reads-msb-first", "rtl/uart_rx.v", "shift   <= {sync1, shift[7:1]};", "shift   <= {shift[6:0], sync1};", False),
+    ("rx-ignores-stop-bit", "rtl/uart_rx.v", "                        if (sync1) begin\n                            valid <= 1'b1;", "                        if (1'b1) begin\n                            valid <= 1'b1;", False),
+    ("rx-no-glitch-filter", "rtl/uart_rx.v", "if (sync1 && (look || low_stop)) begin", "if (1'b0) begin", False),
     ("rx-samples-at-end-of-bit", "rtl/uart_rx.v", "localparam integer HALF_WAIT = CLKS_PER_BIT / 2;", "localparam integer HALF_WAIT = CLKS_PER_BIT - 1;", False),
     ("rx-never-flags-framing-error", "rtl/uart_rx.v", "frame_err <= 1'b1;", "frame_err <= 1'b0;", False),
-    ("rx-reads-seven-bits", "rtl/uart_rx.v", "                        if (bit_idx == 3'd7) begin\n                            state <= S_STOP;", "                        if (bit_idx == 3'd6) begin\n                            state <= S_STOP;", False),
+    ("rx-reads-seven-bits", "rtl/uart_rx.v", "if (bit_idx == 3'd7) state <= S_STOP;", "if (bit_idx == 3'd6) state <= S_STOP;", False),
     ("rx-not-reset-by-rst", "rtl/uart_rx.v", "        if (rst) begin\n            sync0", "        if (1'b0) begin\n            sync0", False),
     # caught only by the back-to-back sweep: with idle time after a frame a late stop sample still reads high
-    ("rx-stop-sample-late-at-100", "rtl/uart_rx.v", "                S_STOP: begin\n                    if (count == CLKS_PER_BIT - 1) begin", "                S_STOP: begin\n                    if (count == CLKS_PER_BIT - 1 + (CLKS_PER_BIT >= 100 ? 12 : 0)) begin", False),
+    ("rx-stop-sample-late-at-100", "rtl/uart_rx.v", "else                   left <= CLKS_PER_BIT - 1;", "else                   left <= CLKS_PER_BIT - 1 + (state == S_DATA && bit_idx == 3'd7 && CLKS_PER_BIT >= 100 ? 12 : 0);", False),
     ("tx-stop-bit-low", "rtl/uart_tx.v", "tx    <= 1'b1;    // stop bit", "tx    <= 1'b0;    // stop bit", False),
     ("tx-start-bit-high", "rtl/uart_tx.v", "tx      <= 1'b0;      // start bit begins now", "tx      <= 1'b1;      // start bit begins now", False),
     ("tx-always-ready", "rtl/uart_tx.v", "assign ready = (state == S_IDLE);", "assign ready = 1'b1;", False),

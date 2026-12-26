@@ -86,11 +86,12 @@ make formal-plot    # redraws docs/img/fifo-counterexample.svg
 
 | What | Result |
 |---|---|
-| `make sim` | all four bit widths pass: 43 checks at 4, 8 and 16 clocks per bit, 62 at 100 |
+| `make sim` | all four bit widths pass: 320 checks at 4 clocks per bit, 585 at 8 and 16, 584 at 100 |
 | Clock tolerance, isolated frames (idle line after each frame; sweep in simulation, all 256 byte values, 100 clocks per bit, steps of 1 clock) | all 256 bytes right for sender bit widths of 95 to 105 clocks (-5 % to +5 %). At 94 and 106 clocks, 128 of 256 are wrong |
-| Clock tolerance, back-to-back frames (no idle time, the same 256 bytes in one stream) | all 256 bytes right for 96 to 105 clocks (-4 % to +5 %). At 95 clocks 1 of 256 is right, with 245 framing errors |
+| Clock tolerance, back-to-back frames (no idle time, the same 256 bytes in one stream) | all 256 bytes right for 96 to 105 clocks (-4 % to +5 %). At 95 clocks 0 of 256 are right, with 182 framing errors |
+| One low stop bit in back-to-back traffic (every byte value except 0, 100 clocks per bit) | only that frame is lost, and it gives one framing error (senders up to 2 % fast or slow; further off, see [limits](docs/LIMITS.md)). A break (low for a whole frame or longer) gives one framing error and no byte |
 | `make mutation` | 12 of 12 real bugs caught; the 13th (remove the input synchronizer) is not caught, as expected: simulation has no metastability |
-| `make synth` | no latches; generic cells: 89 (tx), 186 (rx); yosys iCE40 mapping estimate: tx 35 LUT4 and 20 flip-flops, rx 55 LUT4 and 31 flip-flops. This is an estimate with no place and route, no timing and no chip |
+| `make synth` | no latches; generic cells: 89 (tx), 102 (rx); yosys iCE40 mapping estimate: tx 35 LUT4 and 20 flip-flops, rx 31 LUT4 and 24 flip-flops. This is an estimate with no place and route, no timing and no chip |
 
 **Why back-to-back is narrower.** The receiver takes its last look, at the stop bit, about 950.5 clocks after the start edge. A sender with 95 clocks per bit has finished its frame after 950 clocks: an idle line is still high there, but with no gap the look lands in the next start bit and reports a framing error.
 
@@ -109,7 +110,7 @@ One run on 22 Dec 2026, Icarus Verilog 12.0 and yosys 0.52 on Ubuntu under WSL2.
 | Binary pointers instead of Gray | passes with zero delay, fails with wire delay | `make fifo-mutation` |
 | FIFO of 16 x 8 bits, yosys estimate | 389 generic cells, 168 flip-flops (128 are the memory). iCE40 mapping: 168 flip-flops and 158 LUT4 (135 LUT4 in CI) | `make fifo-synth` |
 
-LUT counts depend on the yosys version. The same is true of `make synth` above: with yosys 0.33, CI prints 198 generic cells and 59 LUT4 for the receiver. No place and route and no timing analysis were run.
+LUT counts depend on the yosys version. The same is true of `make synth` above: with yosys 0.33, CI prints 105 generic cells and 31 LUT4 for the receiver. No place and route and no timing analysis were run.
 
 See [EXPLAIN.md](EXPLAIN.md#the-async-fifo) for how it works.
 
