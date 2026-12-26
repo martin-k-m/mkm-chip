@@ -88,7 +88,7 @@ The size is a mapping estimate. For place and route see "Clock speed".
 
 The node alone is 846 LUT4 and 341 flip-flops with this yosys. The slowest path goes from the bit timing to an error counter or the receive data.
 
-The board that the RISC-V SoC is made for runs at 12 MHz. **This is the estimate of nextpnr's timing model for this chip, not a measurement on one.** The node was placed alone. Together with the SoC it makes 13.6 MHz, see [riscv/CAN.md](../riscv/CAN.md#size-and-speed). The ways from the rx pin and to the tx pin are not in these numbers.
+The board that the RISC-V SoC is made for runs at 12 MHz. **This is the estimate of nextpnr's timing model for this chip, not a measurement on one.** The node was placed alone. Together with the SoC it makes 13.2 MHz, see [riscv/CAN.md](../riscv/CAN.md#size-and-speed). The ways from the rx pin and to the tx pin are not in these numbers.
 
 **Why an outside reference.** 36 of the 51 caught bugs pass when the node only talks to a copy of itself. A wrong CRC polynomial is one of them: both sides are wrong in the same way and agree.
 
