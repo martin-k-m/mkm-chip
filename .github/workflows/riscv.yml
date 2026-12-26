@@ -150,6 +150,22 @@ jobs:
             riscv/build/sta/seed1.txt
             riscv/build/sta/seed1.json
 
+  # The same two commands on a Mac: Apple's make 3.81 and Homebrew's Python, no other tools.
+  sta-mac:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+      - name: The right make and Python
+        run: |
+          /usr/bin/make --version | grep '3\.81'
+          python3 --version
+          python3 -c 'import sys; print(sys.prefix); sys.exit("homebrew" not in sys.prefix.lower())'
+      - run: /usr/bin/make -C riscv sta-check
+      - run: /usr/bin/make -C riscv sta REPORT=fpga/sta_seed1.json
+
   # The small computer on an iCE40 UP5K: synthesis, the netlist in simulation,
   # place and route, static timing. No board is involved. Fails below 12 MHz.
   timing:

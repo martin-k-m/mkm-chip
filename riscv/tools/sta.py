@@ -25,6 +25,7 @@ KINDS = {"clk-to-q", "routing", "logic", "setup"}
 NOT_COVERED = """What this is not (TIMING.md has the details):
   no hold check that says anything   nextpnr has no real hold data for the iCE40
   no I/O timing                      paths from and to pins have no limit here
+  no clock skew, no uncertainty      this report has no term for them
   one corner                         one set of delays, no voltage or temperature
   an estimate                        no chip was measured"""
 
@@ -43,10 +44,12 @@ def place_and_route(seed):
     report = json.loads(base.with_suffix(".json").read_text())
     (clock, fmax), = report["fmax"].items()
     path, = (p["path"] for p in report["critical_paths"] if p["from"] == p["to"] == f"posedge {clock}")
-    # The log's last histogram starts at the smallest slack, in ps. nextpnr gets that
-    # number from its own analysis of all paths, not from the list of arcs.
-    log = base.with_suffix(".log").read_text().rpartition("Slack histogram:")[2]
-    worst = re.search(r"^Info: \[ *(-?\d+),", log, re.M)[1]
+    # The log says how much of this path is routing. Its last histogram starts at the
+    # smallest slack, in ps: the same total as Fmax, seen from the 12 MHz clock.
+    log = base.with_suffix(".log").read_text()
+    wire = re.search(r"([\d.]+) ns logic, ([\d.]+) ns routing",
+                     log.rpartition(f"Critical path report for clock '{clock}'")[2])[2]
+    worst = re.search(r"^Info: \[ *(-?\d+),", log.rpartition("Slack histogram:")[2], re.M)[1]
     find, seen, arcs = soc.sources("kept", TOP), set(), []
     for s in path:
         (x0, y0), (x1, y1) = s["from"]["loc"], s["to"]["loc"]
@@ -62,7 +65,8 @@ def place_and_route(seed):
     return {"seed": seed, "tools": [version("yowasp-yosys"), version("yowasp-nextpnr-ice40")],
             "start": path[1]["net"], "end": re.sub(r"_SB_.*", "", path[-1]["to"]["cell"]) + "." + path[-1]["to"]["port"],
             "nextpnr_fmax_mhz": fmax["achieved"], "nextpnr_target_mhz": fmax["constraint"],
-            "nextpnr_worst_slack_ps": int(worst), "arcs": arcs}
+            "nextpnr_worst_slack_ps": int(worst),
+            "nextpnr_wire_ns": float(wire), "arcs": arcs}
 
 
 def save(run, file):
@@ -73,7 +77,7 @@ def save(run, file):
 
 
 def disagreement(run):
-    """Do the arcs give nextpnr's Fmax and its smallest slack? None, or a text."""
+    """Do the arcs give nextpnr's total (Fmax, smallest slack) and its share of wire? None, or a text."""
     arcs = [(a["kind"], a["ns"]) for a in run["arcs"]]
     kinds = [k for k, _ in arcs]
     if set(kinds) - KINDS or kinds[0] != "clk-to-q" or kinds[-1] != "setup" or kinds.count("setup") != 1:
@@ -85,6 +89,8 @@ def disagreement(run):
         return f"the arcs need a period of {shortest:.3f} ns, nextpnr's Fmax means {theirs:.3f} ns"
     if abs(t.slack - run["nextpnr_worst_slack_ps"] / 1000) > 0.002:
         return f"slack {t.slack:.3f} ns, nextpnr's smallest is {run['nextpnr_worst_slack_ps'] / 1000:.3f} ns"
+    if abs(t.wire - run["nextpnr_wire_ns"]) > 0.006:
+        return f"{t.wire:.3f} ns in wires, nextpnr says {run['nextpnr_wire_ns']:.2f} ns"
     return None
 
 

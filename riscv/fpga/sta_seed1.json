@@ -9,6 +9,7 @@
  "nextpnr_fmax_mhz": 13.33031177520752,
  "nextpnr_target_mhz": 12,
  "nextpnr_worst_slack_ps": 8316,
+ "nextpnr_wire_ns": 51.95,
  "arcs": [
   {"kind": "clk-to-q", "ns": 1.39, "where": "(21,5) O"},
   {"kind": "routing", "ns": 2.409, "where": "(21,5) to (20,2)", "joins": "core.wb_result"},
