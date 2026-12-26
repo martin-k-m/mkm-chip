@@ -228,7 +228,7 @@ def hardware_side(block):
     """The parts of both testbenches that drive and watch the hardware ports, by name."""
     hw = block.hw_ports()
     inputs = [(n, f"{r.name}_{f.name}_ev", w) for d, w, n, r, f in hw if d == "input"]
-    events = [(n, ev) for n, ev, _ in inputs if n.endswith("_set_i")]
+    events = [(n, f"{r.name}_{f.name}_ev") for d, _, n, r, f in hw if d == "input" and f.access == "w1c"]
     outs = [(n, w) for d, w, n, _, _ in hw if d == "output"]
     side = {"signals": [f"  logic {vrange(w):<7} {n}{' = 0' if d == 'input' else ''};" for d, w, n, _, _ in hw]
             + [f"  logic {vrange(w):<7} {ev} = 0;" for _, ev, w in inputs],
