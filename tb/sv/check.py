@@ -18,7 +18,7 @@ SV = os.path.join(ROOT, "tb", "sv")
 MINE = os.path.join(SV, "practice", "my_props.sv")
 FLAGS = ["--binary", "--assert",         # --assert: older Verilator skips assertions without it
          "--coverage-user",              # without it cover property is dropped
-         "--timescale", "1ps/1ps", "-Wno-WIDTHEXPAND", "-Wno-ZERODLY", "-Wno-fatal", "-j", "2", "--top-module", "tb_fifo_sva"]
+         "--timescale", "1ps/1ps", "-Wno-WIDTHEXPAND", "-Wno-ZERODLY", "-j", "2", "--top-module", "tb_fifo_sva"]
 
 FULL, EMPTY = "{~rgray_s2[AW:AW-1], rgray_s2[AW-2:0]}", "(rgray_next == wgray_s2)"
 W_GRAY, R_GRAY = "wbin_next ^ (wbin_next >> 1);", "rbin_next ^ (rbin_next >> 1);"
@@ -81,9 +81,6 @@ def simulate(rtl, checker, aw=2):
         if build.returncode:
             said = (build.stdout + build.stderr).splitlines()
             sys.exit("does not compile:\n" + "\n".join([x for x in said if x.strip()][:40]))
-        for line in build.stderr.splitlines():
-            if line.startswith("%Warning"):
-                print(line)
         run = subprocess.run(["./obj/sim", "+verilator+seed+1"], cwd=work,
                              capture_output=True, text=True, timeout=600)
     out = run.stdout + run.stderr

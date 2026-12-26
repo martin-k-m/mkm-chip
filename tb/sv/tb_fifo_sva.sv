@@ -13,32 +13,23 @@ module tb_fifo_sva;
     always #(whalf) wclk = ~wclk;
     always #(rhalf) rclk = ~rclk;
 
-    logic       wrst = 1, rrst = 1, winc, rinc, wfull, rempty;
+    logic       wrst = 1, rrst = 1, winc = 0, rinc = 0, wfull, rempty;
     logic [7:0] wdata, rdata;
     async_fifo #(.WIDTH(8), .AW(AW)) dut (.*);
 
     // ---- drivers -------------------------------------------------------------
-    // A clocking block fixes when a testbench looks and when it drives: inputs from just
-    // before the edge, outputs just after it. So there is no race with the design.
-    clocking w @(posedge wclk);
-        output winc, wdata;
-    endclocking
-    clocking r @(posedge rclk);
-        output rinc;
-    endclocking
-
+    // Requests change on the falling edge, half a period away from the edge where the
+    // design and the assertions look at them. A clocking block would be the usual way,
+    // but its outputs came at the wrong moment in Verilator 5.020 (see README.md).
+    // Requests go on while the FIFO is full or empty: it has to refuse them.
     logic sending = 0;
     int   wpct = 100, rpct = 100;                 // how often each side asks, in percent
-    // Requests go on while the FIFO is full or empty: it has to refuse them.
-    initial forever begin
-        @(w);
-        w.winc  <= sending && $urandom_range(99) < wpct;
-        w.wdata <= 8'($urandom);
+    always @(negedge wclk) begin
+        winc  <= sending && $urandom_range(99) < wpct;
+        wdata <= 8'($urandom);
     end
-    initial forever begin
-        @(r);
-        r.rinc <= !rrst && $urandom_range(99) < rpct;
-    end
+    always @(negedge rclk)
+        rinc <= !rrst && $urandom_range(99) < rpct;
 
     // ---- scoreboard: what goes in must come out, in the same order -----------
     logic [7:0] expected [$];
