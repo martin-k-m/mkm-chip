@@ -6,28 +6,30 @@ and route, no timing analysis, no chip. Counts can differ between yosys versions
 
 Usage: python3 tools/fifo_synth.py     (needs yosys)
 """
+import json
 import os
-import re
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCES = "rtl/async_fifo.v rtl/uart_tx.v rtl/uart_tx_fifo.v"
-CELL = re.compile(r"^\s+(\$\S+|SB_\S+)\s+(\d+)\s*$", re.MULTILINE)
 
 
 def cells(top, synth):
     """Run yosys for one top module and return {cell type: count}."""
-    stat = f"build/stat_{top}_{synth.split()[0]}.txt"
-    script = (f"read_verilog -sv {SOURCES}; hierarchy -check -top {top}; proc; check -assert; "
-              f"{synth} -top {top}; flatten; tee -o {stat} stat")
-    subprocess.run(["yosys", "-q", "-p", script], cwd=ROOT, check=True, capture_output=True)
+    stat = f"build/stat_{top}_{synth.split()[0]}.json"
+    # Latch check: after proc, and again after synth, because some latches only show up there.
+    # synth_ice40 turns latches into LUTs, so for those the generic run (first) is the check.
+    script = (f"read_verilog -sv {SOURCES}; hierarchy -check -top {top}; proc; "
+              f"select -assert-none t:$*latch*; check -assert; "
+              f"{synth} -top {top}; select -assert-none t:$*LATCH*; flatten; tee -q -o {stat} stat -json")
+    done = subprocess.run(["yosys", "-q", "-p", script], cwd=ROOT, capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"fifo_synth: yosys failed on {top}\n{done.stdout}{done.stderr}")
     with open(os.path.join(ROOT, stat)) as f:
-        found = {name: int(count) for name, count in CELL.findall(f.read())}
+        found = json.load(f)["design"]["num_cells_by_type"]
     if not found:
         sys.exit(f"fifo_synth: no cell counts found in {stat}")
-    if any("LATCH" in name.upper() for name in found):
-        sys.exit(f"fifo_synth: a latch was inferred in {top}")
     return found
 
 

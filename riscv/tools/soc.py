@@ -158,9 +158,13 @@ def synth(name, top="soc", yosys=None):
         after = f"-chparam PROGRAM {program}"
     elif top == "soc":
         before = f"chparam -set PROGRAM {program} soc; "
+    read = f"read_verilog -defer -sv {files}; {before}hierarchy -check -top {top} {chparam} {after}"
+    # Latch check, in its own run so the netlist below does not change. synth_ice40 would turn a
+    # latch into LUTs. opt is where a "flip-flop" that never changes on the clock shows as a latch.
+    latches = "select -assert-none t:$*latch*"
+    rv.run([yosys, "-q", "-p", f"{read}; proc; {latches}; flatten; opt; {latches}"], cwd=rv.ROOT.parent)
     rv.run([yosys, "-q", "-p",
-            f"read_verilog -defer -sv {files}; {before}hierarchy -check -top {top} {chparam} {after}" +
-            f"; synth_ice40 -device u -top {top} -json {rel}.json; check -assert; "
+            f"{read}; synth_ice40 -device u -top {top} -json {rel}.json; check -assert; "
             f"write_verilog -noattr {rel}.v; tee -q -o {rel}.stat stat -json"], cwd=rv.ROOT.parent)
     cells = json.loads(base.with_suffix(".stat").read_text())["design"]["num_cells_by_type"]
     return {"lut4": cells["SB_LUT4"], "flip_flops": sum(n for t, n in cells.items() if "DFF" in t),

@@ -23,14 +23,14 @@ wave:
 	$(SIM) -DWAVE -Ptb_uart.CPB=16 -o $(BUILD)/wave $(SRC) tb/tb_uart.v tb/dump.v
 	vvp -n $(BUILD)/wave | tail -2
 
+# The latch check is the two `select` commands: after proc, and again on the gates,
+# because some latches only show up during synth.
 synth:
 	@mkdir -p $(BUILD)
-	yosys -q -l $(BUILD)/synth.log -p "read_verilog -sv $(SRC); hierarchy -check; proc; check -assert; synth -top uart_tx; stat" >/dev/null
+	yosys -q -l $(BUILD)/synth.log -p "read_verilog -sv $(SRC); hierarchy -check; proc; select -assert-none t:\$$*latch*; check -assert; synth -top uart_tx; select -assert-none t:\$$*LATCH*; stat" >/dev/null
 	@grep -E "Number of cells|\\$$_|DFF|Chip area" $(BUILD)/synth.log | head -20
-	@! grep -Eq '^ +\$$_?(DLATCH|dlatch)' $(BUILD)/synth.log || { echo "synth: a latch was inferred"; exit 1; }
-	yosys -q -l $(BUILD)/synth_rx.log -p "read_verilog -sv $(SRC); hierarchy -check; proc; check -assert; synth -top uart_rx; stat" >/dev/null
+	yosys -q -l $(BUILD)/synth_rx.log -p "read_verilog -sv $(SRC); hierarchy -check; proc; select -assert-none t:\$$*latch*; check -assert; synth -top uart_rx; select -assert-none t:\$$*LATCH*; stat" >/dev/null
 	@grep -E "Number of cells" $(BUILD)/synth_rx.log | head -3
-	@! grep -Eq '^ +\$$_?(DLATCH|dlatch)' $(BUILD)/synth_rx.log || { echo "synth: a latch was inferred"; exit 1; }
 	@yosys -q -l $(BUILD)/ice40.log -p "read_verilog -sv $(SRC); hierarchy -check; synth_ice40 -top uart_tx; stat" >/dev/null 2>&1 && grep -E "SB_LUT4|SB_DFF" $(BUILD)/ice40.log | tail -4 | sed 's/^/uart_tx on iCE40 (estimate): /' || true
 	@yosys -q -l $(BUILD)/ice40rx.log -p "read_verilog -sv $(SRC); hierarchy -check; synth_ice40 -top uart_rx; stat" >/dev/null 2>&1 && grep -E "SB_LUT4|SB_DFF" $(BUILD)/ice40rx.log | tail -5 | sed 's/^/uart_rx on iCE40 (estimate): /' || true
 	@echo "synth: ok (a mapping estimate only: no place and route, no timing, no chip)"
