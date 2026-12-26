@@ -94,3 +94,24 @@ formal-trace:
 
 formal-plot:
 	python3 tools/plot_formal.py
+
+# ---- SystemVerilog assertions on the FIFO (Verilator) ------------------------
+#   make sva            testbench with 14 concurrent assertions, bound from outside
+#   make sva-bugs       14 planted bugs: which assertion notices each one
+#   make sva-practice   checks your own three assertions in tb/sv/practice/my_props.sv
+#   make sva-probes     what iverilog, yosys and Verilator do with each construct
+.PHONY: sva sva-bugs sva-practice sva-practice-selftest sva-probes
+sva:
+	python3 tb/sv/check.py design
+
+sva-bugs:
+	python3 tb/sv/check.py bugs
+
+sva-practice:
+	python3 tb/sv/check.py practice
+
+sva-practice-selftest:
+	python3 tb/sv/check.py selftest
+
+sva-probes:
+	python3 tb/sv/probes/run_probes.py
