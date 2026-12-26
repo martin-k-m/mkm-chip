@@ -33,14 +33,14 @@ Just generate: `python3 -m regforge maps/timer.toml -o build/timer` (add `--bus 
 
 ## Results
 
-From the CI run on 22 December 2026 (Ubuntu 24.04, Icarus Verilog, Verilator, Yosys). All of it is simulation and generic synthesis.
+From the CI run on 26 December 2026 (Ubuntu 24.04, Icarus Verilog, Verilator, Yosys). All of it is simulation and generic synthesis.
 
 | What | Simple bus | APB |
 |---|---|---|
 | Testbench on `maps/timer.toml` | 3616 checks pass | 7270 checks pass |
 | Testbench on `maps/gpio.toml` | 3107 checks pass | 6705 checks pass |
 | Planted bugs (`scripts/mutants.py`) | 10 of 10 caught | 14 of 14 caught |
-| Random maps (`scripts/fuzz.py`) | 25 of 25 pass | 25 of 25 pass |
+| Random maps (`scripts/fuzz.py`), half with awkward names | 50 of 50 pass | 50 of 50 pass |
 | Yosys, timer block, generic cells | 202, 46 of them flip-flops | 202, 46 of them flip-flops |
 
 Cell counts are generic gates, not area on a real chip, and they change with the
