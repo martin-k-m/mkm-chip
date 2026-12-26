@@ -82,6 +82,11 @@ def timing_bugs(block, rtl, bus):
     yield "a write right after a write is lost", change(
         (f"if (bus_wr && {hit})", f"if (bus_wr && {hit} && !busy)"),
         logic=[late("busy1", 1, "bus_wr"), late("busy2", 1, "busy1"), "  wire busy = busy1 || busy2;"])
+    # On APB the clock just before a write is its own SETUP, so look one clock further back.
+    before = "quiet2" if bus == "apb" else "quiet1"
+    yield "a write after a quiet clock is lost", change(
+        (f"if (bus_wr && {hit})", f"if (bus_wr && {hit} && !{before})"),
+        logic=[late("quiet1", 1, "!(bus_valid || bus_write)"), late("quiet2", 1, "quiet1")])
     yield "asleep for two clocks after reset", change(
         (f"if (bus_wr && {hit})", f"if (bus_wr && {hit} && awake)"),
         logic=[late("awake1", 1, "1'b1"), late("awake", 1, "awake1")])
