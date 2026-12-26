@@ -86,7 +86,7 @@ make formal-plot    # redraws docs/img/fifo-counterexample.svg
 
 | What | Result |
 |---|---|
-| `make sim` | all four bit widths pass: 320 checks at 4 clocks per bit, 585 at 8 and 16, 582 at 100 |
+| `make sim` | all four bit widths pass: 320 checks at 4 clocks per bit, 585 at 8 and 16, 584 at 100 |
 | Clock tolerance, isolated frames (idle line after each frame; sweep in simulation, all 256 byte values, 100 clocks per bit, steps of 1 clock) | all 256 bytes right for sender bit widths of 95 to 105 clocks (-5 % to +5 %). At 94 and 106 clocks, 128 of 256 are wrong |
 | Clock tolerance, back-to-back frames (no idle time, the same 256 bytes in one stream) | all 256 bytes right for 96 to 105 clocks (-4 % to +5 %). At 95 clocks 0 of 256 are right, with 182 framing errors |
 | One low stop bit in back-to-back traffic (every byte value except 0, 100 clocks per bit) | only that frame is lost, and it gives one framing error (senders up to 2 % fast or slow; further off, see [limits](docs/LIMITS.md)). A break (low for a whole frame or longer) gives one framing error and no byte |
