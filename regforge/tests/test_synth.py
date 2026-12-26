@@ -1,12 +1,10 @@
 """scripts/synth.tcl must refuse every kind of latch and accept a flip-flop. Needs yosys."""
-import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "synth.tcl"
-YOSYS = os.environ.get("YOSYS", "yosys")
 
 PORTS = "input logic clk, rst_n, en, input logic [7:0] d, output logic [7:0] q"
 FLOP = "always_ff @(posedge clk or negedge rst_n) if (!rst_n) q <= 0; else if (en) q <= d;"
@@ -25,7 +23,7 @@ class Latches(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "dut.sv").write_text(f"module dut({PORTS});\n  {body}\nendmodule\n")
             (Path(folder) / "rtl.f").write_text("// one file\ndut.sv\n")
-            result = subprocess.run([YOSYS, "-q", "-c", SCRIPT], cwd=folder, capture_output=True, text=True)
+            result = subprocess.run(["yosys", "-q", "-c", SCRIPT], cwd=folder, capture_output=True, text=True)
             return result.returncode, result.stdout + result.stderr
 
     def test_flip_flop_is_accepted(self):

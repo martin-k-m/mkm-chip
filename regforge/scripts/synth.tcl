@@ -8,6 +8,9 @@ foreach line [split [read $list] "\n"] {
 close $list
 hierarchy -check -auto-top
 procs ;# yosys "proc" is called "procs" here, because Tcl already has a proc
-select -assert-none {t:$dlatch}
+# Any kind of latch: $dlatch, $adlatch (with a reset), $dlatchsr. Checked again after
+# synth, on the gates ($_DLATCH_...), because some only turn into a latch there.
+select -assert-none {t:$*latch*}
 synth -flatten -auto-top
+select -assert-none {t:$*LATCH*}
 check -assert
