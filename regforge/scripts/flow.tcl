@@ -4,7 +4,7 @@
 # It is plain Tcl and uses no yosys command, so `tclsh scripts/flow.tcl` works too.
 #
 # Read from the environment:
-#   MAP     register map                   BUS     simple (default) or apb
+#   MAP     register map (timer)           BUS     simple (default) or apb
 #   OUT     output folder                  STRICT  1: a tool that is missing is a failure
 #   VERILATOR  name of the verilator program
 
@@ -38,7 +38,7 @@ proc step {name body} {
 }
 
 set root [file dirname [file dirname [file normalize [info script]]]]
-set map  [file normalize [setting MAP maps/timer.toml]]
+set map  [file normalize [setting MAP $root/maps/timer.toml]]
 set bus  [setting BUS simple]
 set base [file rootname [file tail $map]]
 if {$bus ne "simple"} { append base _$bus }
