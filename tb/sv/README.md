@@ -78,7 +78,7 @@ Measured by `probes/run_probes.py`, not taken from a manual. Every probe has an 
 | `cover property` | error | IGNORED | error | works | IGNORED | works | IGNORED |
 | `bind` | error | error | IGNORED | works | IGNORED | works | works |
 | assertions on two unrelated clocks | error | IGNORED | error | works | IGNORED | works | works |
-| `clocking` block | error | error | error | WRONG | works | works | works |
+| `clocking` block | error | error | error | works | works | works | works |
 | queue | works | works | error | works | works | works | works |
 | `covergroup` | error | error | error | error | error | works | works |
 | `randomize()` with a `constraint` | error | error | error | ignored (CONSTRAINTIGN) | ignored (CONSTRAINTIGN) | works | works |
@@ -97,8 +97,8 @@ What it means:
 3. **iverilog's own error message suggests `-gsupported-assertions`.** With it the simple `assert property` compiles and is never checked.
 4. **yosys** takes plain `assert (...)` in a clocked block, `$past` included. That is why `formal/` is written that way. Its open front end stops at the `@` in `assert property (@(posedge clk) ...)`. Version 0.33 reads `bind` and drops it.
 5. **Verilator 5.020 has no `##1`, no sequences and no `s_eventually`.** The assertions here must run on it, so they look back with `$past(x, 3)` instead of forward with `##[1:3]`.
-6. **`clocking` outputs in 5.020 arrive one edge too early.** The first version of this testbench drove the FIFO through clocking blocks. It passed on 5.055, and on 5.020 it reported a broken FIFO that was fine. The drivers now use the falling edge.
-7. **No functional coverage and no constrained random in this testbench.** 5.020 has no `covergroup` and ignores a `constraint`. In 5.055 both small probes work (for constraints it needs the solver `z3` installed). The random numbers here are plain `$urandom_range`, and the coverage is 7 `cover property` lines.
+6. **`clocking` blocks were not safe to use here.** The first version of this testbench drove the FIFO through two clocking blocks, one for each clock. It passed on 5.055. On 5.020 it said that the good FIFO was broken, from the first write on. With drivers on the falling edge both versions pass. The small probe with one clock works on 5.020, so the exact cause was not found. A "works" in the table is not a promise for bigger code.
+7. **No functional coverage and no constrained random in this testbench.** 5.020 has no `covergroup` and ignores a `constraint`. In 5.055 both small probes work (the solver `z3` was installed there). The random numbers here are plain `$urandom_range`, and the coverage is 7 `cover property` lines.
 
 iverilog 14 and yosys 0.72 gave the same results on 26 Dec 2026, except that yosys 0.72 rejects this `bind` with an error. One small probe per construct shows that this form works, not that every form does. Commercial simulators were not used.
 

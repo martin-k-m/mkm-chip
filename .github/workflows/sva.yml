@@ -1,6 +1,7 @@
 name: sva
 on:
   push:
+    branches: [main]
     paths: &paths ["tb/sv/**", "rtl/async_fifo.v", "Makefile", ".github/workflows/sva.yml"]
   pull_request:
     paths: *paths

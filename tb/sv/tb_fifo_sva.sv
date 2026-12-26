@@ -19,8 +19,8 @@ module tb_fifo_sva;
 
     // ---- drivers -------------------------------------------------------------
     // Requests change on the falling edge, half a period away from the edge where the
-    // design and the assertions look at them. A clocking block would be the usual way,
-    // but its outputs came at the wrong moment in Verilator 5.020 (see README.md).
+    // design and the assertions look at them. Clocking blocks would be the usual
+    // way, but with them this testbench gave false failures on Verilator 5.020 (README.md).
     // Requests go on while the FIFO is full or empty: it has to refuse them.
     logic sending = 0;
     int   wpct = 100, rpct = 100;                 // how often each side asks, in percent
