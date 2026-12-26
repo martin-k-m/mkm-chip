@@ -116,6 +116,8 @@ The core alone, between registers instead of memories (`fpga/core_pins.v`). The 
 
 `make timing` prints both, and for one seed of each the registers that come in along the slowest path. All runs are in `fpga/timing.json`. These are tool estimates, not measurements.
 
+[TIMING.md](TIMING.md) takes the slowest path of the core alone apart, arc by arc, with its slack (`make sta`).
+
 **Is 12 MHz still safe?** With the pinned tools yes, but with almost nothing to spare: all 10 seeds make it, and the slowest gives 12.03 MHz, less than 1 % over. Before the UART receiver was changed (25 December 2026) the slowest seed gave 12.6. The receiver is not on the slowest path. A different netlist is placed differently, and a change this size can move a variant by as much as 10 %. With the yosys and nextpnr that Ubuntu 24.04 ships the estimate is 11.7 MHz (median of 3 seeds, 11.5 to 11.7), which is too slow. It was 11.5 MHz with the first receiver.
 
 **What the counters and the access faults cost.** In the small computer 399 LUT4 and 130 flip-flops, mostly the two 64-bit counters: a version with only the counters had 330 LUT4 and 128 flip-flops more than before. The median went from 13.1 to 13.0 MHz, the slowest seed from 12.9 to 12.6 MHz. This was measured with the first UART receiver.

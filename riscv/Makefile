@@ -7,7 +7,11 @@
 #   make soc-gates  the same test on the iCE40 netlist
 #   make timing     place and route for the UP5K: size and clock speed of the small
 #                   computer and of the core alone, over several seeds
-# The last two need: pip install -r fpga/requirements.txt
+#   make sta        the slowest path of the core, arc by arc, with its slack (TIMING.md).
+#                   SEED=2, PERIOD=70 (ns) or FREQ=14 (MHz) change the question
+# The last three need: pip install -r fpga/requirements.txt
+#   make sta REPORT=fpga/sta_seed1.json    the same report from a saved run, without those tools
+#   make sta-check  tests of the report's arithmetic. Needs only Python
 #   make two        two small computers with CAN nodes on one wire (CAN.md), without errors
 #   make two-errors, two-bugs, two-gates, two-timing    the rest of that page.
 #                   The last two need the same Python packages
@@ -15,7 +19,7 @@ PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all demo setup tests random shrink shrink-bugs shrink-pairs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can
+.PHONY: all demo setup tests random shrink shrink-bugs shrink-pairs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing sta sta-check bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can
 all: tests traps random reset programs mutants trap-bugs synth soc
 
 demo:
@@ -67,6 +71,10 @@ soc-gates:
 	$(PY)/soc.py gates
 timing:
 	$(PY)/soc.py timing $(SEEDS)
+sta:
+	$(PY)/sta.py --seed $(or $(SEED),1) $(if $(REPORT),--report $(REPORT)) $(if $(PERIOD),--period $(PERIOD)) $(if $(FREQ),--freq $(FREQ))
+sta-check:
+	cd tools && python3 -m unittest test_sta
 two two-errors two-bugs two-gates two-timing: mkm-can
 two:
 	$(PY)/soc_can.py sim
