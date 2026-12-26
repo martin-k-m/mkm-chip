@@ -41,3 +41,22 @@ jobs:
       - name: The table in tb/sv/README.md is what the tools do
         if: ${{ !cancelled() }}
         run: python3 tb/sv/probes/run_probes.py -v --check
+
+  # The way a reader with a Mac runs it: whatever Homebrew has today. Verilator is not pinned.
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew update --quiet && brew install verilator icarus-verilog yosys z3
+      - run: verilator --version && iverilog -V | head -1 && yosys -V && c++ --version
+      - run: make sva
+      - run: make sva-bugs
+        if: ${{ !cancelled() }}
+      - run: make sva-practice-selftest
+        if: ${{ !cancelled() }}
+      - name: What these tools do with each construct
+        if: ${{ !cancelled() }}
+        run: python3 tb/sv/probes/run_probes.py -v --check

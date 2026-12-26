@@ -97,7 +97,7 @@ formal-plot:
 
 # ---- SystemVerilog assertions on the FIFO (Verilator) ------------------------
 #   make sva            testbench with 14 concurrent assertions, bound from outside
-#   make sva-bugs       14 planted bugs: which assertion notices each one
+#   make sva-bugs       15 planted bugs: which assertion notices each one
 #   make sva-practice   checks your own three assertions in tb/sv/practice/my_props.sv
 #   make sva-probes     what iverilog, yosys and Verilator do with each construct
 .PHONY: sva sva-bugs sva-practice sva-practice-selftest sva-probes

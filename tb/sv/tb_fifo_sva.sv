@@ -9,9 +9,9 @@ module tb_fifo_sva;
 
     // ---- two clocks that have nothing to do with each other ------------------
     int   whalf = 5000, rhalf = 5000;             // half periods in ps
-    logic wclk = 0, rclk = 0;
+    logic wclk = 0, rclk = 0, rclk_runs = 1;
     always #(whalf) wclk = ~wclk;
-    always #(rhalf) rclk = ~rclk;
+    always #(rhalf) if (rclk_runs) rclk = ~rclk;
 
     logic       wrst = 1, rrst = 1, winc = 0, rinc = 0, wfull, rempty;
     logic [7:0] wdata, rdata;
@@ -71,8 +71,20 @@ module tb_fifo_sva;
         repeat (2) @(posedge wclk);               // winc is low before the next reset
     endtask
 
+    // +STOP_RCLK, for the practice check: only writes, while the read clock stands still.
+    // A rule about the write side has to work then too.
+    task automatic write_side_only();
+        repeat (4) @(posedge wclk);
+        repeat (4) @(posedge rclk);
+        rclk_runs = 0;
+        @(negedge wclk) wrst = 0;
+        sending = 1;
+        repeat (20) @(posedge wclk);
+    endtask
+
     initial begin
-        for (int t = 0; t < TRIALS && fails.exists("stuck") == 0; t++)
+        if ($test$plusargs("STOP_RCLK") != 0) write_side_only();
+        else for (int t = 0; t < TRIALS && fails.exists("stuck") == 0; t++)
             case (t)
                 0:       trial( 1000, 20000, 100, 100, 0);       // fast writer
                 1:       trial(20000,  1000, 100, 100, 1);       // fast reader

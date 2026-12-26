@@ -4,8 +4,9 @@
 // How to read one:   a |=> b     if a is true on a clock edge, b is true on the next edge
 //                    a |-> b     if a is true on a clock edge, b is true on the same edge
 //                    disable iff (wrst)     no check during reset
-// Every value is the one from just before the clock edge, so a register that changes on
-// edge 5 is seen with its new value on edge 6.
+// The signals in the rule itself are read as they were just before the clock edge, so a
+// register that changes on edge 5 is seen with its new value on edge 6. The condition of
+// `disable iff` is different: it is not sampled, so a reset counts from the moment it rises.
 module fifo_sva #(parameter int AW = 4) (
     input logic        wclk, wrst, winc, wfull,
     input logic [AW:0] wbin, wgray, rgray_cross,
@@ -32,21 +33,21 @@ module fifo_sva #(parameter int AW = 4) (
     // An accepted write moves it by exactly one.
     w_step: assert property (@(posedge wclk) disable iff (wrst)
         winc && !wfull |=> wbin == $past(wbin) + 1'b1) else fail("w_step");
-    // The pointer that crosses to the other clock changes at most one bit at a time.
+    // The wires that cross to the other clock change at most one bit at a time.
     w_one_bit: assert property (@(posedge wclk) disable iff (wrst)
-        $onehot0(wgray ^ $past(wgray))) else fail("w_one_bit");
+        $onehot0(wgray_cross ^ $past(wgray_cross))) else fail("w_one_bit");
     // A write is never accepted when all DEPTH places are in use.
     w_no_overflow: assert property (@(posedge wclk) disable iff (wrst)
         winc && !wfull |-> stored < DEPTH) else fail("w_no_overflow");
     // Full may be late, but not stuck: if it is high on four edges in a row, there was
-    // no room on the first of them.
+    // no room on the first of them. Four edges fit a synchronizer of two flip-flops.
     w_full_drops: assert property (@(posedge wclk) disable iff (wrst)
         wfull && $past(wfull, 1) && $past(wfull, 2) && $past(wfull, 3)
         |-> $past(stored, 3) >= DEPTH) else fail("w_full_drops");
-    // Full falls because of a read pointer that was on the wire three edges ago: one edge
-    // for each flip-flop of the synchronizer and one for the flag. This counts flip-flops.
-    // It does not test that two are enough. wgray equals the read pointer with its top
-    // two bits inverted when the FIFO is full.
+    // Full never falls too early: the read pointer that made room was already on the wire
+    // three edges ago. That is one edge for each flip-flop of the synchronizer and one for
+    // the flag, so this checks "at least two flip-flops". It does not test that two are
+    // enough. When the FIFO is full, wgray is the read pointer with its top two bits inverted.
     w_two_flops: assert property (@(posedge wclk) disable iff (wrst)
         $fell(wfull) |-> wgray != ($past(rgray_cross, 3) ^ {2'b11, {(AW-1){1'b0}}}))
         else fail("w_two_flops");
@@ -59,7 +60,7 @@ module fifo_sva #(parameter int AW = 4) (
     r_step: assert property (@(posedge rclk) disable iff (rrst)
         rinc && !rempty |=> rbin == $past(rbin) + 1'b1) else fail("r_step");
     r_one_bit: assert property (@(posedge rclk) disable iff (rrst)
-        $onehot0(rgray ^ $past(rgray))) else fail("r_one_bit");
+        $onehot0(rgray_cross ^ $past(rgray_cross))) else fail("r_one_bit");
     r_no_underflow: assert property (@(posedge rclk) disable iff (rrst)
         rinc && !rempty |-> stored > 0) else fail("r_no_underflow");
     r_empty_drops: assert property (@(posedge rclk) disable iff (rrst)
@@ -69,8 +70,15 @@ module fifo_sva #(parameter int AW = 4) (
         $fell(rempty) |-> rgray != $past(wgray_cross, 3)) else fail("r_two_flops");
 
     // ---- covers: the interesting cases did happen ------------------------------
-    // An assertion with |-> says nothing while its left side is false. These show that
-    // the left sides were true at some point.
+    // An assertion with |-> or |=> says nothing while its left side is false. For every
+    // such assertion above, one of these is hit only if its left side was true.
+    c_write_reset:     cover property (@(posedge wclk) $rose(wrst) && wbin != 0)
+                           hit("c_write_reset");
+    c_last_place:      cover property (@(posedge wclk) !wrst && winc && !wfull && stored == DEPTH - 1)
+                           hit("c_last_place");
+    c_full_four_edges: cover property (@(posedge wclk) !wrst && wfull && $past(wfull, 1)
+                           && $past(wfull, 2) && $past(wfull, 3))
+                           hit("c_full_four_edges");
     c_write_refused:   cover property (@(posedge wclk) !wrst && winc && wfull)
                            hit("c_write_refused");
     c_full_drops:      cover property (@(posedge wclk) !wrst && $fell(wfull))
@@ -83,6 +91,11 @@ module fifo_sva #(parameter int AW = 4) (
                            hit("c_empty_drops");
     c_read_when_full:  cover property (@(posedge rclk) !rrst && rinc && !rempty && stored == DEPTH)
                            hit("c_read_when_full");
+    c_last_word:       cover property (@(posedge rclk) !rrst && rinc && !rempty && stored == 1)
+                           hit("c_last_word");
+    c_empty_four_edges: cover property (@(posedge rclk) !rrst && rempty && $past(rempty, 1)
+                           && $past(rempty, 2) && $past(rempty, 3))
+                           hit("c_empty_four_edges");
     c_reset_with_data: cover property (@(posedge rclk) $rose(rrst) && !rempty)
                            hit("c_reset_with_data");
 endmodule

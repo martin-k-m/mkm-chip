@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """What do the free tools really do with each SystemVerilog construct? Measure it.
 
-Each probe holds an assertion that must fail. The result is one of
-  works        it fired, and the assertion that must hold stayed quiet
-  IGNORED      the tool accepted the file and never checked anything, without a word
+The probes of assertions hold one that must fail and one that must hold. The other five
+(cover property, clocking, queue, covergroup, constraint) test the result of the construct
+and print FIRED if it is right. The result is one of
+  works        it fired and the one that must hold stayed quiet, or the result was right
+  IGNORED      the tool accepted the file and the construct did nothing, without a word
   ignored (W)  the same, but the tool gave warning W first
-  WRONG        the assertion that must hold fired
+  WRONG        the assertion that must hold fired, or the result was wrong
   error        the file does not compile
 
   python3 run_probes.py           print the table for the tools that are installed
-  python3 run_probes.py --check   also compare it with the table in ../README.md
+  python3 run_probes.py --check   also compare it with the table in ../README.md. A tool
+                                  version that is not in that table is named at the end
 """
 import os
 import re
@@ -162,8 +165,11 @@ def main():
         for text, heading in wrong:
             print(f"README differs: {heading}, {text}: {cells.get((text, heading))}")
         skipped = [h for h, _ in tools if h not in head]
-        print(f"{len(compared)} results compared with the README, {len(wrong)} differ"
-              + (f"; not in the README: {', '.join(skipped)}" if skipped else ""))
+        print(f"{len(compared)} results compared with the README, {len(wrong)} differ")
+        for h in skipped:
+            print(f"NOT CHECKED: the README has no column for {h}")
+            if os.environ.get("GITHUB_ACTIONS"):        # shows on the page of the run
+                print(f"::warning::run_probes.py: no column for {h} in the README, not checked")
         sys.exit(1 if wrong or not compared else 0)
 
 
