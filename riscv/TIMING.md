@@ -70,12 +70,12 @@ An `lb` is in WB. Right behind it a `beq` in EX compares the loaded value. All o
 | `jump` | 43.86 | is it a branch, and is it taken? | 1 | 3.50 |
 | `next_pc[2]` | 48.34 | the target or pc + 4 | 1 | 3.60 |
 | `redirect` | 62.82 | `next_pc` against `ex_pred_next`: was the guess right? A trap also counts | 4 | 9.97 |
-| `next pc, bit 4` | 70.73 | the new pc is chosen | 3 | 5.28 |
-| `copy of pc[4]` | 73.78 | the wire to the last flip-flop | | 3.06 |
+| `next pc, bit 4` (input of `pc`) | 70.73 | the new pc is chosen | 3 | 5.28 |
+| `copy of pc[4]` (made by yosys, not in the source) | 73.78 | the wire to the last flip-flop | | 3.06 |
 
 Some of these nets carry the opposite value, for example "not equal". That is the same step.
 
-**What is the last register?** Not a block RAM. It is a flip-flop (`SB_DFF`) in a logic cell, and the 1.23 ns are the setup time of that cell. The source has no such register: it reads the predictor with `pc`, without a clock. A block RAM needs its address before the edge. So yosys moved the address register `pc` into the memories: they get the next `pc` instead of `pc`. The tags and targets went into block RAMs, and this net drives the address pins of four of them. The 2-bit counters `btb_ctr` stayed in flip-flops. To read those, yosys made its own copy of the address bits, and bit 4 of that copy is the end of this path. `RADDR` in the name in the report is the name of the net, not of the register.
+**What is the last register?** Not a block RAM. It is a flip-flop (`SB_DFF`) in a logic cell, and the 1.23 ns are the setup time of that cell. The source has no such register: it reads the predictor with `pc`, without a clock. A block RAM needs its address before the edge. So yosys also feeds the next `pc` to the memories, at the same edge that writes it into `pc`. `pc` itself is still there and still drives `imem_addr`. The tags and targets went into block RAMs, and this net drives the address pins of four of them. The 2-bit counters `btb_ctr` stayed in flip-flops. To read those, yosys made a copy of address bits, and the copy of bit 4 is the end of this path. It selects the counter only. The `btb_valid` bits are also in flip-flops, but they are selected with `pc[4]` itself. `RADDR` in the name in the report is the name of the net, not of the register.
 
 **How the names were found.** The mapped netlist has names like `..._SB_LUT4_I3_O`. The report prints which registers come in at each step; that part you can run. To be sure, a script gave the registers random values, worked out the netlist, and compared each net of the path with the signals of the Verilog. It used 250 random states, all with a branch, a jump or a plain instruction in EX and both operands forwarded. That script was run once and is not in this repository.
 
@@ -109,7 +109,7 @@ The other seeds (`fpga/timing.json`, seeds 1 to 10, core alone) go from 12.48 to
 
 - The arcs must give nextpnr's total delay and nextpnr's share of wire. Otherwise `make sta` stops with FAIL. The total is compared twice, with Fmax and with the smallest slack in the log, but that is one number in two forms. Single arcs are not checked against anything else.
 - `make sta-check` tests the arithmetic with a small path worked out by hand and with the saved path. Nine wrong versions of the sum and eight damaged paths must be refused.
-- It also compares this page with the saved path and `fpga/timing.json`: the table, the times under the diagram, the summary and the delays and clock speeds in the text. 16 planted mistakes in the page must be found. It does not check the words, the clock counts of the programs or the two I/O delays.
+- It also compares this page with the saved path and `fpga/timing.json`: the delays in the table, the diagram and the summary, and some in the text. 16 planted mistakes in the page must be found. The other numbers in the text, such as the clock counts of the programs, and the words are not checked.
 
 ## Try to write it yourself
 
@@ -132,4 +132,4 @@ make sta REPORT=fpga/sta_seed1.json PERIOD=70        # your sums in the report: 
 
 **5. How do you know your report is right?** The total and the share of wire must agree with what nextpnr prints itself. Damaged paths are refused, and that is tested. It does not prove that nextpnr's delays are right.
 
-**6. Your path ends in a register that is not in your source. Why?** yosys made it. Block RAM needs the address before the edge, so yosys moved the `pc` register into the predictor's memories. This flip-flop is its copy of `pc[4]` for the counters, which are not in block RAM.
+**6. Your path ends in a register that is not in your source. Why?** yosys made it. Block RAM needs the address before the edge, so yosys also feeds the next `pc` to the predictor's memories. `pc` itself is still there. This flip-flop is a copy of `pc[4]`. It selects the counter, which is not in block RAM.
