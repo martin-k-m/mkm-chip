@@ -105,7 +105,7 @@ What it means:
 6. **`clocking` blocks were not safe to use here.** The first version of this testbench drove the FIFO through two clocking blocks, one for each clock. It passed on 5.055. On 5.020 it said that the good FIFO was broken, from the first write on. With drivers on the falling edge both versions pass. The small probe with one clock works on 5.020, so the exact cause was not found. A "works" in the table is not a promise for bigger code.
 7. **No functional coverage and no constrained random in this testbench.** 5.020 has no `covergroup` and ignores a `constraint`. In 5.055 both small probes work (the solver `z3` was installed there). The random numbers here are plain `$urandom_range`, and the coverage is 12 `cover property` lines.
 
-iverilog 14 and yosys 0.72 gave the same results on 26 Dec 2026, except that yosys 0.72 rejects this `bind` with an error. One small probe per construct shows that this form works, not that every form does. Commercial simulators were not used.
+Other versions, compared with this table on 26 Dec 2026: Verilator 5.054 gave the same results as 5.055 (macOS, Homebrew). iverilog 13 and 14 gave the same as 12. yosys 0.72 gave the same as 0.33, except that it rejects this `bind` with an error. One small probe per construct shows that this form works, not that every form does. Commercial simulators were not used.
 
 ## Practice
 

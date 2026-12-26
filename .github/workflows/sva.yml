@@ -57,6 +57,7 @@ jobs:
         if: ${{ !cancelled() }}
       - run: make sva-practice-selftest
         if: ${{ !cancelled() }}
-      - name: What these tools do with each construct
+      # Only printed. The README has no columns for versions that change with Homebrew.
+      - name: What these tools do with each construct (not compared with the README)
         if: ${{ !cancelled() }}
-        run: python3 tb/sv/probes/run_probes.py -v --check
+        run: python3 tb/sv/probes/run_probes.py -v
