@@ -26,3 +26,31 @@ jobs:
       - run: make fuzz
       # The committed figure must be what the simulation draws today.
       - run: python3 scripts/plot_apb.py && git diff --exit-code docs/img/apb-waveform.svg
+
+  # The same on a Mac with the newest Homebrew tools. They are years ahead of Ubuntu's.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      STRICT: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: brew install yosys verilator icarus-verilog tcl-tk
+      - name: versions
+        run: |
+          sw_vers -productVersion
+          yosys -V
+          verilator --version
+          iverilog -V 2>/dev/null | head -1
+          python3 -V
+          which tclsh && echo 'puts "tcl [info patchlevel]"' | tclsh
+      - run: make -C regforge
+      - run: make -C regforge MAP=maps/gpio.toml BUS=apb
+      - run: make -C regforge filelists TOP=soc
+      - run: make -C regforge practice
+      - run: cd regforge && python3 -m unittest discover -s tests -v
+      - run: make -C regforge mutants
+      - run: tclsh regforge/scripts/flow.tcl
