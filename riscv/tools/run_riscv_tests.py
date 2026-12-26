@@ -16,7 +16,10 @@ SUITE = rv.DEPS / "riscv-tests"
 
 def names(suite="rv32ui"):
     """The test list is read from the suite's own makefile."""
-    text = (SUITE / f"isa/{suite}/Makefrag").read_text()
+    makefrag = SUITE / f"isa/{suite}/Makefrag"
+    if not makefrag.exists():
+        sys.exit("The official tests are not here. Run `make setup` once first.")
+    text = makefrag.read_text()
     block = re.search(rf"{suite}_sc_tests = \\\n(.*?)\n\n", text, re.S)[1]
     return block.replace("\\", " ").split()
 

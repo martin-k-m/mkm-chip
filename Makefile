@@ -32,7 +32,7 @@ synth:
 	@grep -E "Number of cells" $(BUILD)/synth_rx.log | head -3
 	@! grep -Eq '^ +\$$_?(DLATCH|dlatch)' $(BUILD)/synth_rx.log || { echo "synth: a latch was inferred"; exit 1; }
 	@yosys -q -l $(BUILD)/ice40.log -p "read_verilog -sv $(SRC); hierarchy -check; synth_ice40 -top uart_tx; stat" >/dev/null 2>&1 && grep -E "SB_LUT4|SB_DFF" $(BUILD)/ice40.log | tail -4 | sed 's/^/uart_tx on iCE40 (estimate): /' || true
-	@yosys -q -l $(BUILD)/ice40rx.log -p "read_verilog -sv $(SRC); hierarchy -check; synth_ice40 -top uart_rx; stat" >/dev/null 2>&1 && grep -E "SB_LUT4|SB_DFF" $(BUILD)/ice40rx.log | tail -4 | sed 's/^/uart_rx on iCE40 (estimate): /' || true
+	@yosys -q -l $(BUILD)/ice40rx.log -p "read_verilog -sv $(SRC); hierarchy -check; synth_ice40 -top uart_rx; stat" >/dev/null 2>&1 && grep -E "SB_LUT4|SB_DFF" $(BUILD)/ice40rx.log | tail -5 | sed 's/^/uart_rx on iCE40 (estimate): /' || true
 	@echo "synth: ok (a mapping estimate only: no place and route, no timing, no chip)"
 
 mutation:

@@ -20,7 +20,7 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 
 **1. [riscv](riscv/): a five-stage RV32I processor** with forwarding, a load-use stall, a branch predictor and traps. Commands run in `riscv/`.
 
-- 43 of 43 official `rv32ui` tests pass: `make tests`
+- 43 of 43 official `rv32ui` tests pass: `make tests` (in `riscv/`, after `make setup` once)
 - 1,000 random programs, 1.3 million instructions, match the reference simulator Spike: `make random N=1000`
 - A solver finds no program that breaks one of the 37 RV32I instructions in the first 15 clocks after reset with memories that wait as they like, or 25 with block RAM timing. This is a bounded search with riscv-formal, not a proof: `make formal formal-ram`
 - Traps and CSRs: 13 of 13 official `rv32mi` tests that fit this core, three directed tests, all 4,096 CSR addresses compared with Spike, and 12 formal rules with no counterexample in the first 15 clocks with waits, or 25 with block RAM timing (fewer for the two counters). Also bounded, not a proof. 43 of 43 planted trap bugs are caught in simulation, and all 42 that were tried in the formal check: `make traps trap-bugs formal-traps formal-traps-ram formal-trap-bugs`
@@ -89,7 +89,7 @@ make formal-plot    # redraws docs/img/fifo-counterexample.svg
 | `make sim` | all four bit widths pass: 320 checks at 4 clocks per bit, 585 at 8 and 16, 584 at 100 |
 | Clock tolerance, isolated frames (idle line after each frame; sweep in simulation, all 256 byte values, 100 clocks per bit, steps of 1 clock) | all 256 bytes right for sender bit widths of 95 to 105 clocks (-5 % to +5 %). At 94 and 106 clocks, 128 of 256 are wrong |
 | Clock tolerance, back-to-back frames (no idle time, the same 256 bytes in one stream) | all 256 bytes right for 96 to 105 clocks (-4 % to +5 %). At 95 clocks 0 of 256 are right, with 182 framing errors |
-| One low stop bit in back-to-back traffic (every byte value except 0, 100 clocks per bit) | only that frame is lost, and it gives one framing error (senders up to 2 % fast or slow; further off, see [limits](docs/LIMITS.md)). A break (low for a whole frame or longer) gives one framing error and no byte |
+| One low stop bit in back-to-back traffic (every byte value except 0, 100 clocks per bit) | only that frame is lost, and it gives one framing error (senders up to 2 % fast or slow; further off, see [limits](docs/LIMITS.md)). A break (low for a whole frame or longer) gives no byte, and one framing error if it starts on an idle line, two if it starts inside a byte |
 | `make mutation` | 12 of 12 real bugs caught; the 13th (remove the input synchronizer) is not caught, as expected: simulation has no metastability |
 | `make synth` | no latches; generic cells: 89 (tx), 102 (rx); yosys iCE40 mapping estimate: tx 35 LUT4 and 20 flip-flops, rx 31 LUT4 and 24 flip-flops. This is an estimate with no place and route, no timing and no chip |
 
