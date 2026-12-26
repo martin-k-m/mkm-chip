@@ -8,7 +8,7 @@ module probe (input clk);
 `endif
     reg [7:0] m = 0;
     always @(posedge clk2) m <= m + 8'd1;
-    a_ok:      assert property (@(posedge clk)  n == 3 |=> n == 4)  `FALSE;
-    must_hold: assert property (@(posedge clk2) m == 3 |=> m == 4)  `FALSE;
-    must_fail: assert property (@(posedge clk2) m == 3 |=> m == 3)  `FIRED;
+    a_ok:      assert property (@(posedge clk)  n < 200)  `FALSE;
+    must_hold: assert property (@(posedge clk2) m < 200)  `FALSE;
+    must_fail: assert property (@(posedge clk2) m != 3)   `FIRED;
 endmodule

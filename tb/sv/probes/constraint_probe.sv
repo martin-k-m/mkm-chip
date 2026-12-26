@@ -4,7 +4,7 @@ module probe (input clk);
     `COUNTER
     class item;
         rand int x;
-        constraint small { x inside {[10:12]}; }
+        constraint limits { x inside {[10:12]}; }
     endclass
     item it;
     int  bad = 0, refused = 0;

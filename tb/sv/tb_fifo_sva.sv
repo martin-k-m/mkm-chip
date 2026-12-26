@@ -61,11 +61,12 @@ module tb_fifo_sva;
     task automatic trial(int wh, int rh, int wp, int rp, bit drain);
         int start;
         whalf = wh; rhalf = rh; wpct = wp; rpct = rp;
-        wrst <= 1; rrst <= 1;                     // both together, four edges of each clock
+        @(negedge wclk);
+        wrst = 1; rrst = 1;                       // both together, four edges of each clock
         repeat (4) @(posedge wclk);
         repeat (4) @(posedge rclk);
-        @(negedge wclk) wrst <= 0;
-        @(negedge rclk) rrst <= 0;
+        @(negedge wclk) wrst = 0;
+        @(negedge rclk) rrst = 0;
         start   = words_read;
         sending = 1;
         for (int i = 0; i < 100_000 && words_read < start + WORDS; i++) @(posedge rclk);
@@ -80,7 +81,7 @@ module tb_fifo_sva;
     endtask
 
     initial begin
-        for (int t = 0; t < TRIALS && !fails.exists("stuck"); t++)
+        for (int t = 0; t < TRIALS && fails.exists("stuck") == 0; t++)
             case (t)
                 0:       trial( 1000, 20000, 100, 100, 0);       // fast writer
                 1:       trial(20000,  1000, 100, 100, 1);       // fast reader
