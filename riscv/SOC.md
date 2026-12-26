@@ -118,6 +118,8 @@ The core alone, between registers instead of memories (`fpga/core_pins.v`). The 
 
 **Is 12 MHz still safe?** By the estimate yes, but it is tight. All 10 seeds make it, and the slowest has 5 % to spare. It was 7 % before the counters and the access faults were added. With the yosys and nextpnr that Ubuntu ships the estimate is 11.5 MHz, which is too slow.
 
+**With the smaller receiver.** The tables above and `fpga/timing.json` were made with the first `uart_rx.v`. With the one that is here now, the same tools give 13.1 MHz for the kept variant, 12.8 to 13.3 over the same 10 seeds, with 3,093 LUT4 and 1,040 flip-flops. The receiver is not on the slowest path. The other variants moved too, by -6 % to +11 %, although only the receiver changed. So a small difference between two versions says little.
+
 **What the counters and the access faults cost.** In the small computer 399 LUT4 and 130 flip-flops, mostly the two 64-bit counters: a version with only the counters had 330 LUT4 and 128 flip-flops more than before. The median went from 13.1 to 13.0 MHz, the slowest seed from 12.9 to 12.6 MHz.
 
 **The critical path before.** A loaded byte leaves the block RAM, is moved into place, is forwarded into EX, and goes through the ALU. Then its low two bits are checked for a misaligned address. If they are bad, that is a trap, and an instruction that traps must not train the branch predictor. So the path ends at the predictor's table. All in one clock.
