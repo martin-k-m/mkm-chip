@@ -44,12 +44,15 @@ class Coverage(uvm_subscriber):
         self.bins = make_bins(self.model)
         self.first_hit = {}  # bin -> number of the transfer that hit it first
         self.previous = None  # the last finished transfer
+        self.closed = False  # set when the random part is over
 
     def hit(self, group, name, number):
         assert (group, name) in self.bins, f"unknown coverage bin {group}: {name}"
         self.first_hit.setdefault((group, name), number)
 
     def write(self, c):
+        if self.closed:
+            return
         self.sample_w1c(c)
         if not c.done:
             return

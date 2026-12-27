@@ -35,6 +35,14 @@ The clock is 10 ns. Inputs change on the falling edge. The monitor samples 4 ns
 later, 1 ns before the rising edge. So it sees the values the flip-flops are
 about to capture, and there is no race between driving and sampling.
 
+## The second reset
+
+Random traffic cannot find a problem with reset, because reset happens before it
+starts. So at the end `env.py` writes all ones to every register, pulses `rst_n`
+low between two clock edges and writes a register right away, once for each
+register. An asynchronous reset clears the block without a clock. A synchronous one
+misses the pulse.
+
 ## The scoreboard and its model
 
 `regmodel.py` reads the same TOML map as the generator, with its own code. For

@@ -8,7 +8,10 @@ import json
 import sys
 
 from checks import CHECKS
-from sim import HERE, simulate
+from sim import HERE, REGFORGE, regforge_cli, regmap, simulate
+
+sys.path.insert(0, str(REGFORGE / "scripts"))
+from mutants import timing_bugs  # noqa: E402  regforge's bugs in when things happen
 
 REGS, BRIDGE = "rtl/timer_regs.sv", "rtl/timer_apb.sv"
 WMASK = "{{8{bus_wstrb[3]}}, {8{bus_wstrb[2]}}, {8{bus_wstrb[1]}}, {8{bus_wstrb[0]}}}"
@@ -38,6 +41,7 @@ BUGS = [
     ("acts in SETUP, not ACCESS", BRIDGE,
      "access = psel && penable;", "access = psel && !penable;"),
     ("PSEL ignored", BRIDGE, "access = psel && penable;", "access = penable;"),
+    ("reset made synchronous", REGS, "@(posedge clk or negedge rst_n)", "@(posedge clk)"),
 ]
 
 # Broken masters from faults.py, for the three rules the block cannot break.
@@ -48,12 +52,19 @@ MASTER_BUGS = [
 ]
 
 
+def planted_timing_bugs():
+    """The same list that tests regforge's own testbench, each as a whole broken file."""
+    block = regmap.load(REGFORGE / "maps" / "timer.toml")
+    text = regforge_cli.outputs(block, bus="apb")[REGS]
+    return [(name, REGS, text, broken) for name, broken in timing_bugs(block, text, "apb")]
+
+
 def main():
     clean = simulate("timer", "bug_none")
     if clean["checks"]:
         sys.exit(f"the unchanged block fails: {clean['checks']}")  # every bug would look caught
 
-    runs = [(name, {"bug": (file, good, bad)}) for name, file, good, bad in BUGS]
+    runs = [(name, {"bug": (file, good, bad)}) for name, file, good, bad in BUGS + planted_timing_bugs()]
     runs += [(name, {"faulty_driver": driver}) for name, driver in MASTER_BUGS]
     results, fired = [], set()
     for i, (name, kwargs) in enumerate(runs):

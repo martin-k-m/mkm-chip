@@ -7,10 +7,10 @@ from dataclasses import dataclass
 import pyuvm
 from cocotb import top
 from cocotb.clock import Clock
-from cocotb.triggers import FallingEdge
+from cocotb.triggers import FallingEdge, Timer
 from pyuvm import ConfigDB, uvm_component, uvm_env, uvm_factory, uvm_sequencer, uvm_test
 
-from apb import ApbDriver, ApbMonitor, RandomSeq, ReadAllSeq, field_value
+from apb import ApbDriver, ApbMonitor, RandomSeq, ReadAllSeq, WriteReadSeq, field_value
 from checks import CheckLog, ProtocolChecker, Scoreboard
 from faults import FAULTY_DRIVERS
 from fcov import Coverage
@@ -84,7 +84,7 @@ class ApbEnv(uvm_env):
 
 @pyuvm.test()
 class RandomTest(uvm_test):
-    """Reset, read everything, then constrained random transfers."""
+    """Reset, read everything, constrained random transfers, then reset again."""
 
     def build_phase(self):
         env = os.environ
@@ -106,6 +106,24 @@ class RandomTest(uvm_test):
             await FallingEdge(dut.clk)
         dut.rst_n.value = 1
 
+    async def reset_again(self):
+        """Reset with a pulse between two clock edges, then write at once.
+
+        A reset that waits for the clock, or a register that is not ready right after
+        reset, fails here. These directed transfers do not count towards coverage.
+        """
+        cfg = self.cfg
+        self.env.coverage.closed = True
+        for addr in cfg.model.regs:  # leave something for the reset to clear
+            await WriteReadSeq("fill", addr).start(self.env.sequencer)
+        for addr in cfg.model.regs:
+            await Timer(1, unit="ns")
+            cfg.dut.rst_n.value = 0
+            await Timer(1, unit="ns")
+            cfg.model.reset()
+            cfg.dut.rst_n.value = 1
+            await WriteReadSeq("after_reset", addr).start(self.env.sequencer)
+
     async def run_phase(self):
         self.raise_objection()
         cfg = self.cfg
@@ -114,13 +132,16 @@ class RandomTest(uvm_test):
         await ReadAllSeq("read_all", cfg.model).start(self.env.sequencer)
         await RandomSeq("random", cfg.model, cfg.transfers - len(cfg.model.regs),
                         cfg.rng("transfers"), cfg.constrained, cfg.log).start(self.env.sequencer)
+        self.random_transfers = cfg.log.finished
+        if not cfg.log.aborted:
+            await self.reset_again()
         for _ in range(3):  # let the outputs of the last write be checked
             await FallingEdge(cfg.dut.clk)
         self.drop_objection()
 
     def report_phase(self):
         cfg = self.cfg
-        report = {"transfers": cfg.log.finished, "checks": cfg.log.report(),
+        report = {"transfers": self.random_transfers, "checks": cfg.log.report(),
                   "coverage": self.env.coverage.report()}
         with open(os.environ["REPORT"], "w") as handle:
             json.dump(report, handle)
