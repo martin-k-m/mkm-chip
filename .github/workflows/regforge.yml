@@ -27,6 +27,19 @@ jobs:
       # The committed figure must be what the simulation draws today.
       - run: python3 scripts/plot_apb.py && git diff --exit-code docs/img/apb-waveform.svg
 
+  # The proofs take a few minutes, so they do not hold up the job above.
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog yosys
+      - run: make -C regforge formal
+      - run: make -C regforge formal-bugs
+      - run: python3 regforge/scripts/formal.py --fuzz 5
+      - run: make -C regforge coverage
+      - run: python3 regforge/scripts/coverage.py --fuzz 25
+
   # The same on a Mac with the newest Homebrew tools. They are years ahead of Ubuntu's.
   macos:
     runs-on: macos-latest
@@ -53,4 +66,5 @@ jobs:
       - run: make -C regforge practice
       - run: cd regforge && python3 -m unittest discover -s tests -v
       - run: make -C regforge mutants
+      - run: make -C regforge formal coverage
       - run: tclsh regforge/scripts/flow.tcl

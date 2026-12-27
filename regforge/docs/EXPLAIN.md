@@ -1,6 +1,6 @@
 # regforge, explained
 
-This project was built with Claude Code. It has run in simulation and generic synthesis only. No FPGA, no silicon.
+This project was built with Claude Code. It has run in simulation, formal proof and generic synthesis only. No FPGA, no silicon.
 
 ## How it works, in plain words
 
@@ -43,9 +43,9 @@ Three kinds of field:
 - Reads are combinational. On a large map that long path would limit clock speed.
 - No clock domain crossing handling. All hardware inputs are assumed to be on
   `clk`. No reset synchroniser.
-- Testing is directed steps plus 200 random accesses with a fixed seed. No
-  coverage measurement, no assertions (SVA), no UVM.
-- The testbench spells out every expected value (about 890 lines for the
+- Testing is directed steps plus 200 random accesses with a fixed seed. Coverage is
+  [measured](checks/coverage.md) on the APB testbench only. No assertions (SVA) and no UVM in this folder.
+- The testbench spells out every expected value (about 1240 lines for the
   timer). It would not scale to hundreds of registers.
 - 32 bit data only. No register arrays, write-only fields or clear-on-read.
 - The C header is only checked to compile, plus three values in the Python
@@ -77,8 +77,8 @@ settle before the rising edge that samples them.
 
 ### Limits
 
-- Tested in simulation and generic synthesis. No commercial protocol checker, no
-  formal proof, no hardware. It is not claimed to be APB compliant.
+- Tested in simulation and generic synthesis, and [proved](checks/formal.md) against properties
+  from the register map. No commercial protocol checker, no hardware. It is not claimed to be APB compliant.
 - No wait states. The testbench master does not wait either: it expects `PREADY`
   high in the first ACCESS clock.
 - No `PPROT`, and none of the signals added after APB4.
