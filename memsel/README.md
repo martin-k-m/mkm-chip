@@ -11,13 +11,13 @@ A chip stores bits in flip-flops or in SRAM. An SRAM macro is a ready-made block
 A design rarely needs exactly the size that a macro has. So a flow builds the memory from several macros:
 
 - **Wider:** put macros side by side. Each one stores some of the bits of a word. These are the columns.
-- **Deeper:** stack macros. Each row, or bank, stores some of the words. A read mux then picks the right bank, and that costs time.
+- **Deeper:** stack macros. Each row, or bank, stores some of the words. A read mux then picks the right bank. Each time the number of rows doubles, the mux gets one more level and the read takes longer. A small macro can still win on time, because it is faster itself: in the table below, 4 rows of 256 words beat 2 rows of 512.
 
 There are many ways to do this, and each has its own area and speed. `memsel` tries every macro in the list, drops those with the wrong ports or a read that is too slow, and takes the smallest area. On a tie it takes the faster one, then the one with fewer macros, then the first name in the alphabet.
 
 ## Run it
 
-Needs `make`, Python 3.12 or newer and, for the tests, `iverilog`. From the top folder of the repository:
+Needs `make`, Python 3.12 or newer and, for the tests, `iverilog` and `yosys`. From the top folder of the repository:
 
 ```sh
 make -C memsel demo   # one report, and the Verilog in memsel/build/
@@ -60,12 +60,13 @@ How to check the chosen line by hand:
 
 The demo writes two files. `mem_1000x40_1rw.v` is the wrapper: it connects the macros. `fake_1rw_512x32_sim.v` is a model of the macro, for simulation only.
 
-- **Reads take one clock.** The data comes after the clock edge that takes the address. It stays the same until the next read.
+- **Reads take one clock.** The data comes after the clock edge that takes the address. It stays the same until the next read. That is a rule of these made-up models. A real macro may do something else, so read its datasheet.
 - **The bank number must wait too.** The data comes one clock after the address. By then the address may point to another bank. So the wrapper stores the bank number in a register, `read_bank`, at each read. Without that register, the mux picks the wrong bank.
+- **The read mux is a tree.** Each level uses one bit of the bank number and halves the number of words left. So 64 banks need 6 levels, not a chain of 64.
 - **Read and write of one address in the same cycle (`1r1w`):** the read gives the old word. The new word is there from the next cycle. This is a rule of these models. For a real macro, read its datasheet.
 - **Addresses at or above the depth:** do not use them. Nothing checks them. If the macros have spare words there, they work like normal words. If there is no bank there, a write is lost and a read gives 0. Neither one changes a word below the depth.
 
-The tests simulate the generated Verilog next to one plain array, with random reads and writes, and compare the read data in every cycle. They cover both port types, eight shapes each, and every macro in the list. They also plant bugs in the Verilog, such as a bank number with no register, swapped columns and a write that goes to every bank. The simulation must fail for each one.
+The tests simulate the generated Verilog next to one plain array, with random reads and writes, and compare the read data in every cycle. They cover both port types, eight shapes each, and every macro in the list. They also plant bugs in the Verilog, such as a bank number with no register, swapped columns and a write that goes to every bank. The simulation must fail for each one. One more test asks yosys for the longest path, to see that the mux grows like a tree.
 
 ## Your part
 

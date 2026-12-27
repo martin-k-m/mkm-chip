@@ -1,4 +1,4 @@
-"""Tests for memsel.py. The Verilog tests need iverilog."""
+"""Tests for memsel.py. The Verilog tests need iverilog and yosys."""
 import contextlib
 import io
 import re
@@ -75,7 +75,8 @@ def build(spec, macro):
 def simulate(spec, best, wrapper, model):
     """Run the Verilog against the reference. Returns the line that it prints."""
     one_port = spec.ports == "1rw"
-    pins = (".en(wr || rd), .we(wr), .addr(wr ? waddr : raddr)" if one_port else
+    # In a cycle with no read or write, en is 0 and we is random: nothing may be stored.
+    pins = (".en(wr || rd), .we(wr || (!rd && wdata[0])), .addr(wr ? waddr : raddr)" if one_port else
             ".we(wr), .waddr(waddr), .re(rd), .raddr(raddr)")
     bench = TESTBENCH % {
         "aw": memsel.address_bits(spec.depth), "width": spec.width, "one_port": one_port,
@@ -159,22 +160,45 @@ class Test2Selection(unittest.TestCase):
         good = {"--depth": 64, "--width": 8, "--ports": "1rw", "--max-ns": "1"}
         for flag, value in [("--depth", 0), ("--depth", -5), ("--depth", "x"), ("--width", 0),
                             ("--ports", "2rw"), ("--max-ns", 0), ("--max-ns", "nan"),
-                            ("--max-ns", "inf"), ("--max-ns", "fast"), ("--macros", "missing.toml")]:
+                            ("--max-ns", "inf"), ("--max-ns", "fast"), ("--macros", "missing.toml"),
+                            ("--max-ns", "1e400"), ("--max-ns", "1e100000000"),
+                            ("--depth", "99999999999999999999"), ("--depth", 65537),
+                            ("--width", 1025), ("--out", HERE / "Makefile")]:
             with self.subTest(flag=flag, value=value):
                 args = [x for pair in {**good, flag: value}.items() for x in pair]
-                self.assertEqual(run_main(*args)[0], 2)
+                code, _, err = run_main(*args)
+                self.assertEqual(code, 2)
+                self.assertRegex(err, r"error: .+\n\Z")
+
+    def test_limit_in_ps_is_exact(self):
+        self.assertEqual(memsel.ns_to_ps("1.001"), 1001)
 
     def test_bad_macro_file(self):
         text = (HERE / "macros.toml").read_text()
-        for old, new in [("depth = 256", "depth = 300"), ("area = 750", "area = 0"),
-                         ('ports = "1rw"', 'ports = "3w"'), ("fake_1rw_256x32", "fake_1rw_256x16"),
-                         ("width = 16", ""), ("mux_level_ps", "other")]:
+        for old, new, message in [
+                ("depth = 256", "depth = 300", "power of two"),
+                ("area = 750", "area = 0", "area must be"),
+                ("area = 750", "area = nan", "area must be"),
+                ("width = 16", "width = 16.5", "width must be"),
+                ("width = 16", "", "needs exactly"),
+                ('ports = "1rw"', 'ports = "3w"', "ports must be"),
+                ("fake_1rw_256x32", "fake_1rw_256x16", "same name"),
+                ("fake_1rw_256x16", "../escaped", "name must be"),
+                ("fake_1rw_256x16", "my macro-1", "name must be"),
+                ("fake_1rw_256x16", "module", "name must be"),
+                ("mux_level_ps = 80", 'mux_level_ps = "80"', "mux_level_ps must be"),
+                ("mux_level_ps = 80", "mux_level_ps = -80", "mux_level_ps must be"),
+                ("mux_level_ps = 80", "", "mux_level_ps must be"),
+                (text, "", "no [[macro]] entries")]:
             with self.subTest(new=new), tempfile.TemporaryDirectory() as folder:
                 path = Path(folder, "macros.toml")
                 self.assertIn(old, text)
                 path.write_text(text.replace(old, new, 1))
-                self.assertEqual(run_main("--depth", 8, "--width", 8, "--ports", "1rw",
-                                          "--max-ns", 1, "--macros", path)[0], 2)
+                code, _, err = run_main("--depth", 8, "--width", 8, "--ports", "1rw",
+                                        "--max-ns", 1, "--macros", path)
+                self.assertEqual(code, 2)
+                self.assertRegex(err, r"\Aerror: .+\n\Z")  # one line
+                self.assertIn(message, err)
 
     def test_report_in_readme_is_real_and_files_are_written(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -221,6 +245,24 @@ class Test3Verilog(unittest.TestCase):
                 spec = Spec(macro.depth + 1, macro.width + 1, macro.ports, 9999)
                 self.check(spec, macro, (2, 2))
 
+    def test_read_mux_is_a_tree(self):
+        """yosys counts the gates on the longest path. Twice the rows: about one more."""
+        lengths = []
+        for rows in (2, 4, 8, 16, 32, 64):
+            spec = Spec(rows * 8, 4, "1r1w", 999)
+            _, wrapper, model = build(spec, SMALL["1r1w"])
+            with tempfile.TemporaryDirectory() as folder:
+                Path(folder, "wrapper.v").write_text(wrapper)
+                Path(folder, "macro.v").write_text(model)
+                text = subprocess.run(  # -lib: the macro is a black box
+                    ["yosys", "-p", "read_verilog -lib macro.v; read_verilog wrapper.v; "
+                     f"synth -top {memsel.wrapper_name(spec)}; ltp -noff"],
+                    cwd=folder, check=True, timeout=60, capture_output=True, text=True).stdout
+            lengths.append(int(re.search(r"Longest topological path.*length=(\d+)", text)[1]))
+        for before, after in zip(lengths, lengths[1:]):
+            self.assertLessEqual(after - before, 2, lengths)
+        self.assertLessEqual(lengths[-1] - lengths[0], 8, lengths)  # 5 doublings
+
     def test_testbench_catches_broken_verilog(self):
         for ports, macro in SMALL.items():
             spec = Spec(20, 8, ports, 999)
@@ -233,11 +275,12 @@ class Test3Verilog(unittest.TestCase):
                 ("write data columns swapped",
                  r"(col0 [^;]*wdata_padded)\[3:0\]", r"\1[7:4]"),
                 ("read data columns swapped",
-                 r"assign rdata =[^;]*;", lambda m: re.sub(
-                     r"(bank\d_rdata)\[7:0\]", r"{\1[3:0], \1[7:4]}", m[0])),
+                 r"(bank\d_rdata)\[7:0\]", r"{\1[3:0], \1[7:4]}"),
                 ("write goes to every bank", r" && w?addr\[4:3\] == \d", ""),
-                ("two banks mixed up", r"read_bank == 1 \? bank1", "read_bank == 1 ? bank2"),
+                ("two banks mixed up", r"bank1_rdata\[7:0\]", "bank2_rdata[7:0]"),
             ]
+            if ports == "1rw":
+                bugs.append(("write with en low", r"\.en\(en", ".en((en || we)"))
             for name, find, put in bugs:
                 with self.subTest(ports=ports, bug=name):
                     broken, count = re.subn(find, put, wrapper)

@@ -3,6 +3,7 @@
 The macros in macros.toml are MADE UP. See README.md.
 """
 import argparse
+import re
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 WARNING = "MADE-UP MACROS: not from a foundry or a memory compiler. Do not use for a chip."
+MAX_DEPTH, MAX_WIDTH, MAX_PS = 65536, 1024, 1_000_000
 
 
 @dataclass(frozen=True)
@@ -31,12 +33,6 @@ class Spec:
     ports: str
     max_ps: int
 
-    def __post_init__(self):
-        if min(self.depth, self.width, self.max_ps) < 1:
-            raise ValueError("depth, width and the speed limit must be positive")
-        if self.ports not in ("1rw", "1r1w"):
-            raise ValueError(f"ports must be 1rw or 1r1w, not {self.ports}")
-
 
 @dataclass(frozen=True)
 class Candidate:
@@ -52,19 +48,43 @@ class Candidate:
 
 def load_macros(path):
     data = tomllib.loads(Path(path).read_text())
-    macros = [Macro(**entry) for entry in data["macro"]]
+    entries, fields = data.get("macro"), list(Macro.__annotations__)
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"{path}: no [[macro]] entries")
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != set(fields):
+            raise ValueError(f"{path}: each [[macro]] needs exactly {', '.join(fields)}")
+    return [Macro(**entry) for entry in entries], data.get("mux_level_ps")
+
+
+def whole(what, value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{what} must be a whole number from {low} to {high}, not {value!r}")
+
+
+def validate(spec, macros, mux_level_ps):
+    """Every rule for the input is here. The first broken rule raises ValueError."""
+    whole("speed limit in ps", spec.max_ps, 1, MAX_PS)
+    whole("mux_level_ps", mux_level_ps, 0, MAX_PS)
+    for name, item in [("memory", spec)] + [(f"macro {m.name!r}", m) for m in macros]:
+        whole(f"{name}: depth", item.depth, 1, MAX_DEPTH)
+        whole(f"{name}: width", item.width, 1, MAX_WIDTH)
+        if item.ports not in ("1rw", "1r1w"):
+            raise ValueError(f"{name}: ports must be 1rw or 1r1w, not {item.ports!r}")
     for m in macros:
-        if m.ports not in ("1rw", "1r1w"):
-            raise ValueError(f"{m.name}: unknown ports {m.ports}")
-        if min(m.width, m.area, m.access_ps) < 1:
-            raise ValueError(f"{m.name}: width, area and access_ps must be positive")
+        whole(f"macro {m.name!r}: area", m.area, 1, 10**9)
+        whole(f"macro {m.name!r}: access_ps", m.access_ps, 1, MAX_PS)
+        # The name goes into the Verilog and into a file name. The prefix keeps
+        # it apart from Verilog keywords, and from real macros.
+        if not re.fullmatch("fake_[A-Za-z0-9_]+", str(m.name)):
+            raise ValueError(f"macro {m.name!r}: the name must be fake_ and then "
+                             "only letters, digits or _")
         # A power of two lets the low address bits go to the macro and the
         # high bits pick the bank.
         if m.depth < 2 or m.depth & (m.depth - 1):
-            raise ValueError(f"{m.name}: depth must be a power of two")
+            raise ValueError(f"macro {m.name!r}: depth must be a power of two, 2 or more")
     if len({m.name for m in macros}) != len(macros):
         raise ValueError("two macros have the same name")
-    return macros, data["mux_level_ps"]
 
 
 def address_bits(depth):
@@ -161,15 +181,21 @@ def emit_wrapper(spec, best):
                         f"    .re(re{picks('raddr', r)}), .raddr(raddr_low)")
             out.append(f"  {m.name} bank{r}_col{c} (.clk(clk), {pins},\n"
                        f"    .wdata(wdata_padded{bits}), .rdata(bank{r}_rdata{bits}));")
-    if rows == 1:
-        out.append(f"  assign rdata = bank0_rdata[{spec.width - 1}:0];")
-    else:
+    if rows > 1:
         # Read data arrives a clock after the address, so the bank number must wait too.
         out += [f"  reg [{high - low}:0] read_bank;",
-                f"  always @(posedge clk) if ({read}) read_bank <= {raddr}[{high}:{low}];",
-                "  assign rdata ="]
-        out += [f"    read_bank == {r} ? bank{r}_rdata[{spec.width - 1}:0] :" for r in range(rows)]
-        out.append(f"    {spec.width}'d0;  // no such bank")
+                f"  always @(posedge clk) if ({read}) read_bank <= {raddr}[{high}:{low}];"]
+    # The read mux is a tree. Bit 0 of the bank number picks one of each pair, bit 1
+    # picks one of each pair of results, and so on. A bank that does not exist reads 0.
+    words = [f"bank{r}_rdata[{spec.width - 1}:0]" for r in range(rows)]
+    for level in range((rows - 1).bit_length()):
+        if len(words) % 2:
+            words.append(f"{spec.width}'d0")
+        pairs = list(zip(words[0::2], words[1::2]))
+        words = [f"mux{level}_{i}" for i in range(len(pairs))]
+        for name, (if_0, if_1) in zip(words, pairs):
+            out.append(f"  wire [{spec.width - 1}:0] {name} = read_bank[{level}] ? {if_1} : {if_0};")
+    out.append(f"  assign rdata = {words[0]};")
     return "\n".join(out + ["endmodule", ""])
 
 
@@ -187,11 +213,14 @@ def emit_model(m):
 
 
 def ns_to_ps(text):
-    """Decimal, not float, so that a limit of 0.73 ns is exactly 730 ps."""
+    """Decimal is exact. With float, 1.001 ns would become 1000 ps, not 1001."""
     try:
-        return int(Decimal(text) * 1000)
-    except (InvalidOperation, ValueError, OverflowError):
-        raise argparse.ArgumentTypeError(f"not a time in ns: {text}") from None
+        ns = Decimal(text)
+        if 0 < ns <= MAX_PS // 1000:  # checked first: int() of 1e100000000 never ends
+            return int(ns * 1000)
+    except InvalidOperation:
+        pass
+    raise argparse.ArgumentTypeError(f"must be a time above 0 and up to {MAX_PS // 1000} ns")
 
 
 def main(argv=None):
@@ -203,21 +232,23 @@ def main(argv=None):
     parser.add_argument("--macros", default=HERE / "macros.toml")
     parser.add_argument("--out", type=Path, help="folder for the Verilog")
     args = parser.parse_args(argv)
+    spec = Spec(args.depth, args.width, args.ports, args.max_ns)
     try:
-        spec = Spec(args.depth, args.width, args.ports, args.max_ns)
         macros, mux_level_ps = load_macros(args.macros)
-    except (ValueError, KeyError, TypeError, OSError) as problem:
-        parser.error(str(problem))  # exit code 2
-    candidates = [evaluate(spec, m, mux_level_ps) for m in macros]
-    best = choose(candidates)
-    print(report(spec, candidates, best))
-    if best is None:
-        print("error: no macro fits. Allow more time or add a macro.", file=sys.stderr)
-        return 1
-    if args.out:
-        args.out.mkdir(parents=True, exist_ok=True)
-        (args.out / f"{wrapper_name(spec)}.v").write_text(emit_wrapper(spec, best))
-        (args.out / f"{best.macro.name}_sim.v").write_text(emit_model(best.macro))
+        validate(spec, macros, mux_level_ps)
+        candidates = [evaluate(spec, m, mux_level_ps) for m in macros]
+        best = choose(candidates)
+        print(report(spec, candidates, best))
+        if best is None:
+            print("error: no macro fits. Allow more time or add a macro.", file=sys.stderr)
+            return 1
+        if args.out:
+            args.out.mkdir(parents=True, exist_ok=True)
+            (args.out / f"{wrapper_name(spec)}.v").write_text(emit_wrapper(spec, best))
+            (args.out / f"{best.macro.name}_sim.v").write_text(emit_model(best.macro))
+    except (ValueError, OSError) as problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 2
     return 0
 
 

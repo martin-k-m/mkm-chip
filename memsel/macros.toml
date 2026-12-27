@@ -2,6 +2,7 @@
 # The names, sizes, areas and times were invented for this exercise. They do not
 # come from a foundry, a memory compiler or a datasheet. Do not use them for a chip.
 #
+# name       must start with fake_
 # ports      1rw  = one port, a read or a write in each clock cycle
 #            1r1w = one read port and one write port, both usable in one cycle
 # area       made-up area units
