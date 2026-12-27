@@ -70,6 +70,10 @@ BUGS = [
 # An assumption that is too strong: the sender stops after two bytes. The proof still
 # passes, because fewer cases are looked at. Only the covers show that something is wrong.
 TOO_STRONG = "    always @* assume (!(valid && taken >= 2));\n"
+# It must not forbid everything: the two bytes themselves can still be taken. If FREE_SENDER
+# stopped working, the two assumptions would contradict each other and this would be lost too.
+STILL_REACHED = "two_bytes_taken"
+STILL_COVER = f"    always @(posedge gclk) {STILL_REACHED}: cover (taken == 2);\n"
 
 
 def read(*path):
@@ -153,7 +157,7 @@ def cover(name, steps, defines=(), extra=""):
     found = {}
     for line in out.splitlines():
         if "Reached cover" in line:
-            for c in COVERS:
+            for c in [*COVERS, STILL_REACHED]:
                 if re.search(rf"\b{c}\b", line):
                     found[c] = int(re.search(r"in step (\d+)", line).group(1))
     return found, seconds
@@ -183,10 +187,10 @@ def check_covers():
     base, step, _, why = prove("strong_proof", 2, 2, TOO_STRONG)
     print(f"induction  with it: {'still passes' if base and step else 'FAILS ' + str(why)}")
     ok &= base and step
-    without, _ = cover("free_covers", SHORT_STEPS, ["FREE_SENDER"])
-    with_it, _ = cover("strong_covers", SHORT_STEPS, ["FREE_SENDER"], TOO_STRONG)
-    for c in FULL_COVERS:
-        good = c in without and c not in with_it
+    without, _ = cover("free_covers", SHORT_STEPS, ["FREE_SENDER"], STILL_COVER)
+    with_it, _ = cover("strong_covers", SHORT_STEPS, ["FREE_SENDER"], TOO_STRONG + STILL_COVER)
+    for c in [*FULL_COVERS, STILL_REACHED]:
+        good = c in without and (c in with_it) == (c == STILL_REACHED)
         ok &= good
         print(f"cover      {c:20} without it: {'reached' if c in without else 'NOT REACHED':12} "
               f"with it: {'reached' if c in with_it else 'not reached'}{'' if good else '  UNEXPECTED'}")
