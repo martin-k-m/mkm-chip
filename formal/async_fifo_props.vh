@@ -131,6 +131,9 @@
         followed_word_out:    cover (came_out);
         a_bit_arrives_late:   cover (!w_arrived && !r_arrived);
     end
+    // the reader empties a full FIFO between two write clock edges. No testbench does this
+    always @(posedge wclk) if (ready && !wrst)
+        read_jumps_by_depth:  cover (rgray_wire == (rgray_s1 ^ {2'b11, {(AW-1){1'b0}}}));
 
     // ---- 6. Helper facts, only for the induction proof -----------------------------
     // Induction starts from any state, also ones the FIFO can never be in. These facts

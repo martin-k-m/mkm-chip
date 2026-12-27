@@ -32,6 +32,7 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 
 - The FIFO's safety properties hold for any number of steps at depth 4 and 16, by induction, under the assumptions below: `make formal`
 - 80,000 words crossed the two clocks in order, at 100 pairs of clock periods: `make fifo-sim`
+- The FIFO with the transmitter behind it: a byte that goes in comes out on the pin once, in order and unchanged, for any number of steps. By induction, for four sizes: `make formal-top`. Pages with interview questions: [proof](docs/checks/fifo-top-proof.md), [covers](docs/checks/fifo-covers.md), [coverage](docs/checks/fifo-coverage.md)
 - [SystemVerilog assertions](tb/sv/) bound into the FIFO, run with Verilator. Each of the 14 fails for at least one planted bug: `make sva sva-bugs` (in this folder)
 
 **3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 74 of 74 planted bugs are caught: `make mutants`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
@@ -61,6 +62,9 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 | `tools/plot_fifo.py` | draws the figure below from a simulation |
 | `formal/async_fifo_props.vh` | the formal properties of the FIFO, the clock and wire model, and the helper facts for induction |
 | `tools/fifo_formal.py` | runs them with yosys, yosys-smtbmc and z3, on the design and on 9 planted bugs |
+| `formal/uart_tx_fifo_props.vh`, `tools/uart_fifo_formal.py` | the same kind of check for `uart_tx_fifo`, from the input port to the pin, and 11 planted bugs |
+| `tb/tb_uart_tx_fifo_random.v` | second testbench of the top module: random clocks, pauses, resets in the middle of traffic |
+| `tb/fifo_cover.v`, `tools/fifo_coverage.py` | which cases each FIFO testbench reaches, and which none reaches |
 | `tools/plot_formal.py` | draws the counterexample figure from `formal/binary-pointers-trace.json` |
 | `tb/sv/` | SystemVerilog assertions and covers on the FIFO, their testbench and planted bugs ([README](tb/sv/README.md)) |
 | `Makefile` | `make sim`, `make synth`, `make mutation`, `make wave`, `make fifo`, `make plot`, `make formal`, `make sva` |
@@ -78,11 +82,14 @@ make wave        # writes build/uart.vcd for a waveform viewer (GTKWave)
 make fifo-sim       # FIFO at depth 4 and 16, with and without wire delay, then the top module
 make fifo-mutation  # 6 planted bugs in the FIFO
 make fifo-synth     # yosys: FIFO cell and flip-flop counts
+make fifo-random    # second testbench of the top module
+make fifo-coverage  # which cases the FIFO testbenches reach
 make plot           # redraws docs/img/async-fifo.svg
 make fifo           # fifo-sim, fifo-synth and fifo-mutation
 
 make formal         # needs z3 too: bounded search, covers and induction on the FIFO
 make formal-bugs    # 9 planted bugs: which ones give a counterexample
+make formal-top     # induction on the FIFO with the transmitter (also: formal-top-covers, formal-top-bugs)
 make formal-trace   # finds the counterexample of the figure again
 make formal-plot    # redraws docs/img/fifo-counterexample.svg
 ```

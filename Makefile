@@ -83,6 +83,43 @@ fifo-mutation:
 plot:
 	python3 tools/plot_fifo.py
 
+# ---- what the FIFO testbenches reach -------------------------------------------
+#   make fifo-random    second testbench of the top module: pauses, resets in traffic
+#   make fifo-coverage  which cases each testbench reaches, and the holes that are left
+#   make fifo-coverage-bugs  shows that both can fail
+.PHONY: fifo-random fifo-coverage fifo-coverage-bugs
+fifo-random:
+	@mkdir -p $(BUILD)
+	@bad=0; for size in "2 4" "4 8"; do set -- $$size; \
+	  $(SIM) -Wno-timescale -s tb_uart_tx_fifo_random -Ptb_uart_tx_fifo_random.AW=$$1 -Ptb_uart_tx_fifo_random.CPB=$$2 \
+	    -o $(BUILD)/top_random rtl/async_fifo.v rtl/uart_tx_fifo.v $(SRC) tb/tb_uart_tx_fifo_random.v || exit 1; \
+	  vvp -n $(BUILD)/top_random > $(BUILD)/top_random.log; \
+	  grep -E "FAIL|ALL PASSED" $(BUILD)/top_random.log; \
+	  grep -q "ALL PASSED" $(BUILD)/top_random.log || bad=1; \
+	done; \
+	if [ $$bad = 0 ]; then echo "fifo-random: all passed"; else echo "fifo-random: FAILED"; exit 1; fi
+
+fifo-coverage:
+	python3 tools/fifo_coverage.py
+
+fifo-coverage-bugs:
+	python3 tools/fifo_coverage.py selftest
+	python3 tools/fifo_coverage.py bugs
+
+# ---- formal check of the FIFO with the transmitter behind it ---------------------
+#   make formal-top         induction: bytes on the pin are the bytes that went in
+#   make formal-top-covers  the interesting cases can happen under the same assumptions
+#   make formal-top-bugs    11 planted bugs, each one must be noticed on the pin or on ready
+.PHONY: formal-top formal-top-covers formal-top-bugs
+formal-top:
+	python3 tools/uart_fifo_formal.py proof
+
+formal-top-covers:
+	python3 tools/uart_fifo_formal.py covers
+
+formal-top-bugs:
+	python3 tools/uart_fifo_formal.py bugs
+
 # ---- formal check of the FIFO (yosys, yosys-smtbmc, z3) ----------------------
 #   make formal         properties of the FIFO: bounded search, covers, induction
 #   make formal-bugs    planted bugs: which ones give a counterexample
