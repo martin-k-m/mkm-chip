@@ -83,6 +83,7 @@
     // SCHEDULE fixes most free choices, so that the solver finds these long traces quickly.
     // It only removes traces: one found with it is also a trace without it.
     // Both clocks tick on every second step, the sender offers OFFERED bytes at once.
+    // With FREE_SENDER it offers what it likes, for the self-test of the covers.
 `ifdef SCHEDULE
 `ifndef OFFERED
 `define OFFERED 2 * DEPTH
@@ -93,7 +94,9 @@
     always @* begin
         assume (sys_clk == phase && uart_clk == phase);
         assume (sys_rst == !f_ready && uart_rst == !f_ready);
+`ifndef FREE_SENDER
         assume (valid == (taken < OFFERED));
+`endif
         assume (data == {taken, 4'h5});
     end
 `endif

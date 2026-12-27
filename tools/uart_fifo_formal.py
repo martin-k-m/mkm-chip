@@ -20,12 +20,13 @@ from fifo_formal import ROOT, WORK, replace_once, solve
 K = 4                # length of the induction step
 BASE_STEPS = 12      # base case of the induction; K steps would be enough
 COVER_STEPS = 360    # 8 frames of 10 bits, 2 clocks per bit, 2 steps per clock, and some room
-SHORT_STEPS = 100    # enough for two frames, and for all covers but pointers_wrap
+SHORT_STEPS = 30     # self-test of the covers: enough to fill the design
 BUG_STEPS = 260      # a planted bug must show within this many steps
 SIZES = [(2, 2), (2, 4), (2, 16), (4, 16)]     # (AW, CLKS_PER_BIT) of the proof
 
 COVERS = ["byte_refused", "design_holds_max", "followed_byte_sent", "next_frame_follows",
           "pointers_wrap"]
+FULL_COVERS = ["byte_refused", "design_holds_max"]     # the two that need a full FIFO
 
 # Signals that the scratch copies bring out to the top: (width, name in the props, source)
 FIFO_OUT = [("", "pick"), ("", "w_arrived"), ("", "ready"), ("[AW+1:0]", "words_in"),
@@ -176,13 +177,20 @@ def check_covers():
     print(f"           ({seconds:.0f} s, FIFO depth 4, 2 clocks per bit)")
     ok = len(found) == len(COVERS)
 
-    print("\nThe same with an assumption that is too strong: the sender stops after two bytes")
+    # Self-test: the only difference between the two cover runs is the assumption
+    print(f"\nSelf-test, {SHORT_STEPS} steps, sender free: add an assumption that is too strong "
+          "(the sender stops after two bytes)")
     base, step, _, why = prove("strong_proof", 2, 2, TOO_STRONG)
-    print(f"induction  {'still passes' if base and step else 'FAILS ' + str(why)}")
-    found, _ = cover("strong_covers", SHORT_STEPS, ["OFFERED=2"], TOO_STRONG)
-    lost = [c for c in COVERS if c not in found and c != "pointers_wrap"]    # that one needs more steps
-    print(f"cover      not reached any more: {', '.join(lost) or 'none'}")
-    return ok and base and step and lost == ["byte_refused", "design_holds_max"]
+    print(f"induction  with it: {'still passes' if base and step else 'FAILS ' + str(why)}")
+    ok &= base and step
+    without, _ = cover("free_covers", SHORT_STEPS, ["FREE_SENDER"])
+    with_it, _ = cover("strong_covers", SHORT_STEPS, ["FREE_SENDER"], TOO_STRONG)
+    for c in FULL_COVERS:
+        good = c in without and c not in with_it
+        ok &= good
+        print(f"cover      {c:20} without it: {'reached' if c in without else 'NOT REACHED':12} "
+              f"with it: {'reached' if c in with_it else 'not reached'}{'' if good else '  UNEXPECTED'}")
+    return ok
 
 
 def check_bugs():

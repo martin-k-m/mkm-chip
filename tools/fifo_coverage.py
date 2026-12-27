@@ -134,6 +134,7 @@ def table():
 
 
 # A testbench made weaker on purpose. The test still passes, only the coverage shows it.
+# (The first one has its own check that full was reached. That check is deleted here too.)
 WEAKER = [
     ("reads never stop, slow writer", "fifo-4",
      [("tb/tb_async_fifo.v", "if (t == 0) begin whalf = 1000;  rhalf = 20000;", "begin whalf = 20000; rhalf = 1000; rpct = 100;"),
@@ -170,6 +171,9 @@ BUGS = [
      False, True),
     ("ready ignores full",
      [("rtl/uart_tx_fifo.v", "ready = !full && !sys_rst", "ready = !sys_rst")], True, True),
+    ("ready has a second driver",
+     [("rtl/uart_tx_fifo.v", "    assign ready = !full && !sys_rst;",
+       "    assign ready = !full && !sys_rst;\n    assign ready = !sys_rst;")], True, True),
 ]
 
 

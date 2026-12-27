@@ -7,7 +7,7 @@
 // in both orders. In every fourth trial both sides run on the same clock edges.
 //
 // Checks: every byte that was taken comes out once, in order, and nothing else does; `ready`
-// is low in reset; no broken frame. After a cut trial the old bytes must be gone.
+// is low in reset and never x; no broken frame. After a cut trial the old bytes must be gone.
 // Plusarg: +SEED=n
 `timescale 1ns/1ps
 module tb_uart_tx_fifo_random;
@@ -63,6 +63,7 @@ module tb_uart_tx_fifo_random;
     integer   n_taken = 0, n_out = 0, target = 0, total = 0;
     always @(posedge sys_clk) begin
         if (sys_rst && ready !== 1'b0) fail("ready is not low in reset");
+        if (ready === 1'bx)            fail("ready is not 0 or 1");     // `if (ready)` takes x for 0
         if (valid && ready) begin
             taken[n_taken] = data;
             n_taken = n_taken + 1;

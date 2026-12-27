@@ -30,7 +30,12 @@ The assumptions of the proof, and more: a fixed clock pattern, a sender that off
 
 ## It can fail
 
-The script also runs with one assumption that is too strong on purpose: the sender stops after two bytes. **The induction still passes.** The covers `byte_refused` and `design_holds_max` are not reached any more. So the proof alone does not notice the mistake, and the covers do.
+The script has a self-test. It adds one assumption that is too strong on purpose: the sender stops after two bytes.
+
+- **The induction still passes** with it. So the proof alone does not notice the mistake.
+- The covers run twice for 30 steps, with a sender that is free to offer a byte or not. The only difference is that assumption. Without it `byte_refused` and `design_holds_max` are reached. With it neither is.
+
+The self-test looks at these two covers only. The other three need more than 30 steps.
 
 ## What it does not show
 

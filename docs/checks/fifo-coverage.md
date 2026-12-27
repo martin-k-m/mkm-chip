@@ -39,8 +39,11 @@ The open one needs a reader that stops and then empties a full FIFO within one w
 
 ## It can fail
 
-- Two testbenches are made weaker on purpose (the FIFO never fills, no reset in traffic). Both still print `ALL PASSED`. The coverage shows the new holes.
+- Two testbenches are made weaker on purpose, and the coverage shows the new holes.
+  - No reset in traffic: the testbench still prints `ALL PASSED`.
+  - The FIFO never fills: the older testbench has its own check for that ("the test never reached full") and fails. The script also deletes that check. Only then does it print `ALL PASSED`.
 - Two planted bugs pass the older testbench of the top module and are caught by the new one: `ready` is high in reset, and a reset does not stop a frame.
+- A second `assign ready = !sys_rst;` next to the right one gives X (unknown) when the FIFO is full. The first version of the new testbench took X for "not ready" and passed. A reader found that. Now it checks that `ready` is 0 or 1, and this bug is in `make fifo-coverage-bugs`.
 
 ## What it assumes and does not show
 
