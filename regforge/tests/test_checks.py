@@ -91,6 +91,11 @@ class BrokenBlocks(unittest.TestCase):
                 self.refused("selection is not empty", self.broken(
                     "rtl/timer_regs.sv", "@(posedge clk or", f"@({edge} or"))
 
+    def test_latch(self):
+        self.refused("selection is not empty", self.broken(
+            "rtl/timer_apb.sv", "assign pslverr = bus_err;",
+            "logic e;\n  always_latch if (psel) e = bus_err;\n  assign pslverr = e;"))
+
     def test_two_drivers(self):
         self.refused("Found [0-9]+ problems in 'check -assert'", self.broken(
             "rtl/timer_apb.sv", "endmodule", "  assign pslverr = bus_err & !pwdata[7];\nendmodule"))
