@@ -99,9 +99,11 @@ make fifo           # fifo-sim, fifo-synth and fifo-mutation
 make formal         # needs z3 too: bounded search, covers and induction on the FIFO
 make formal-bugs    # 9 planted bugs: which ones give a counterexample
 make formal-top     # induction on the FIFO with the transmitter (also: formal-top-covers, formal-top-bugs)
-make formal-trace   # finds the counterexample of the figure again
-make formal-plot    # redraws docs/img/fifo-counterexample.svg
+make formal-plot    # redraws docs/img/fifo-counterexample.svg from the saved trace
+make formal-trace   # searches again and OVERWRITES the saved trace, formal/binary-pointers-trace.json
 ```
+
+Another yosys or z3 may find another trace, and then `make formal-plot` stops with `not in the trace`. To get the saved one back: `git checkout formal/binary-pointers-trace.json`.
 
 The SystemVerilog assertions need `verilator` 5.020 or newer and a C++ compiler (Ubuntu 24.04: `sudo apt install verilator g++`, see [tb/sv/README.md](tb/sv/README.md)):
 
@@ -189,7 +191,7 @@ Planted bugs, `make formal-bugs`, depth 4. The one-bit rule is off, so a bug mus
 | empty flag one read late | read from an empty FIFO, step 14 | the same, step 14 |
 | empty test ignores the top bit | empty flag stuck, step 26 (search started there) | the same, step 26 |
 | full one word early | full flag stuck, step 18 | the same, step 18 |
-| every A5 byte is dropped | empty flag stuck, step 13 | write accepted with a full count of words, step 13 |
+| every A5 byte is dropped | empty flag stuck or write into a full FIFO, step 13 (the solver picks) | the same, step 13 |
 | a read is sometimes ignored | wrong word, step 14 | the same, step 14 |
 | one flip-flop synchronizer | not caught | not caught |
 
