@@ -71,7 +71,16 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 
 ## Run it
 
-Needs `make`, `iverilog`, `yosys` and `python3` (Ubuntu: `sudo apt install iverilog yosys`). The formal check also needs `z3`: `pip install z3-solver==5.5.0.0` in a virtual environment brings the program. The older z3 in Ubuntu 24.04 is much slower on these questions. The Python scripts use the standard library only.
+Use Linux: Ubuntu, or Ubuntu under WSL2 on Windows. Run these commands in the top folder of the clone (after the short demo, `cd ..` first).
+
+Needs `make`, `iverilog`, `yosys` and `python3`. The formal checks also need `z3`. The older z3 in Ubuntu 24.04 is much slower on these questions, so take it from PyPI. The Python scripts use the standard library only.
+
+```sh
+sudo apt install make git iverilog yosys python3 python3-venv
+python3 -m venv ~/z3env                        # this and the next two lines: only for the formal checks
+~/z3env/bin/pip install z3-solver==5.5.0.0
+export PATH="$HOME/z3env/bin:$PATH"            # again in each new terminal
+```
 
 ```sh
 make sim         # four bit widths: 4, 8, 16 and 100 clocks per bit
@@ -94,7 +103,7 @@ make formal-trace   # finds the counterexample of the figure again
 make formal-plot    # redraws docs/img/fifo-counterexample.svg
 ```
 
-The SystemVerilog assertions need `verilator` 5.020 or newer and a C++ compiler ([tb/sv/README.md](tb/sv/README.md)):
+The SystemVerilog assertions need `verilator` 5.020 or newer and a C++ compiler (Ubuntu 24.04: `sudo apt install verilator g++`, see [tb/sv/README.md](tb/sv/README.md)):
 
 ```sh
 make sva            # 14 assertions and 12 covers on the FIFO, depth 4 and 16
@@ -109,6 +118,10 @@ make -C riscv sta REPORT=fpga/sta_seed1.json   # the slowest path, arc by arc, w
 ```
 
 Without `REPORT=` it places and routes again, which needs the pinned yosys and nextpnr (`pip install -r riscv/fpga/requirements.txt` in a virtual environment). [riscv/TIMING.md](riscv/TIMING.md) explains the report.
+
+**Some targets take long.** Times from the CI runs of 26 and 27 December 2026: `make mutation` 12 minutes, `make formal` 3, `make formal-top` 4 to 5. In `riscv/`: `make trap-bugs` 13, `make mutants` 25, `make timing` 29, and `make formal`, `formal-ram`, `formal-traps` and `formal-traps-ram` 12 to 23 each. Those last four also need `sby` and `bitwuzla` ([riscv/README.md](riscv/README.md#run-it)).
+
+**On a Mac** (`brew install icarus-verilog yosys z3 verilator python`): CI runs `make sva`, `make sva-bugs` and the saved `sta` report above on macOS. `make synth`, `make fifo-sim` and `make -C memsel demo` were also tried on one Mac (27 December, Icarus Verilog 13.0). The other targets at the top and in `regforge/` were not tried there. In `riscv/`, `make setup` fetches a compiler for x86-64 Linux, so `tests`, `random`, `traps`, `mutants` and the other targets that need it want Linux.
 
 ## UART results (one run on 22 Dec 2026, Icarus Verilog and yosys on Ubuntu under WSL2)
 

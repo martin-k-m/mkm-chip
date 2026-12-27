@@ -379,7 +379,7 @@ What this does not cover:
 
 ## Run it
 
-Linux on x86-64. Needs `make`, `iverilog`, `yosys`, `python3`, a C++ compiler and `dtc` (Ubuntu: `sudo apt install iverilog yosys device-tree-compiler g++`).
+Linux on x86-64. Needs `make`, `git`, `curl`, `iverilog`, `yosys`, `python3`, a C++ compiler and `dtc` (Ubuntu: `sudo apt install make git curl iverilog yosys device-tree-compiler python3 g++`).
 
 ```sh
 make demo             # the small computer end to end, see Try it
@@ -403,7 +403,9 @@ make soc              # the small computer in simulation, bad addresses, and 7 p
 make plot             # draws the figures again (after make programs)
 ```
 
-`make soc-gates` and `make timing` also need `pip install -r fpga/requirements.txt` (yosys and nextpnr, pinned versions).
+`make soc-gates` and `make timing` also need `pip install -r fpga/requirements.txt` (yosys and nextpnr, pinned versions). On Ubuntu, make the virtual environment first: `sudo apt install python3-venv`, `python3 -m venv ~/fpgaenv`, `. ~/fpgaenv/bin/activate`.
+
+The formal targets need `sby` and `bitwuzla`, which the `apt` line above does not install. Both are in the [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases): unpack it and put its `bin` folder on `PATH`. CI uses the release of 2026-12-23 ([riscv-formal.yml](../.github/workflows/riscv-formal.yml)).
 
 `tools/setup.sh` pins the exact version of all three. `python3 tools/randprog.py 7` prints random program number 7.
 

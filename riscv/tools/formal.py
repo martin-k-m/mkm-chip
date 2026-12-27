@@ -281,5 +281,8 @@ if __name__ == "__main__":
             "traps": lambda: design("design", True), "traps-ram": lambda: design("ram", True), "trap-bugs": lambda: bugs(TRAP_BUGS)}
     if len(sys.argv) != 2 or sys.argv[1] not in jobs:
         sys.exit(__doc__)
+    missing = [tool for tool in ("sby", "yosys", "bitwuzla") if not shutil.which(tool)]
+    if missing:
+        sys.exit(f"formal: not on PATH: {', '.join(missing)}. See riscv/README.md, Run it")
     fetch()
     sys.exit(not jobs[sys.argv[1]]())

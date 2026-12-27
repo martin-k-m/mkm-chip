@@ -17,7 +17,7 @@ There are many ways to do this, and each has its own area and speed. `memsel` tr
 
 ## Run it
 
-Needs `make`, Python 3.12 or newer and, for the tests, `iverilog` and `yosys`. From the top folder of the repository:
+Needs `make`, Python 3.12 or newer and, for the tests, `iverilog` and `yosys`. Ubuntu 24.04: `sudo apt install make python3 iverilog yosys`. Mac: `brew install python icarus-verilog yosys` (the `python3` that comes with macOS is too old). From the top folder of the repository:
 
 ```sh
 make -C memsel demo   # one report, and the Verilog in memsel/build/
