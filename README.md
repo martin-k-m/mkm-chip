@@ -77,10 +77,12 @@ Needs `make`, `iverilog`, `yosys` and `python3`. The formal checks also need `z3
 
 ```sh
 sudo apt install make git iverilog yosys python3 python3-venv
-python3 -m venv ~/z3env                        # this and the next two lines: only for the formal checks
+python3 -m venv ~/z3env
 ~/z3env/bin/pip install z3-solver==5.5.0.0
-export PATH="$HOME/z3env/bin:$PATH"            # again in each new terminal
+export PATH="$HOME/z3env/bin:$PATH"
 ```
+
+The last three lines are only for the formal checks. Type the `export` line again in each new terminal. Some command blocks have `#` comments. In zsh, the Mac's shell, run `setopt interactivecomments` first, or leave the comments off.
 
 ```sh
 make sim         # four bit widths: 4, 8, 16 and 100 clocks per bit

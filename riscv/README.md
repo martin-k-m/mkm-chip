@@ -379,7 +379,7 @@ What this does not cover:
 
 ## Run it
 
-Linux on x86-64. Needs `make`, `git`, `curl`, `iverilog`, `yosys`, `python3`, a C++ compiler and `dtc` (Ubuntu: `sudo apt install make git curl iverilog yosys device-tree-compiler python3 g++`).
+Linux on x86-64. Needs `make`, `git`, `curl`, `iverilog`, `yosys`, `python3`, a C++ compiler and `dtc` (Ubuntu: `sudo apt install make git curl iverilog yosys device-tree-compiler python3 g++`). Some command blocks have `#` comments. In zsh, the Mac's shell, run `setopt interactivecomments` first, or leave the comments off.
 
 ```sh
 make demo             # the small computer end to end, see Try it
