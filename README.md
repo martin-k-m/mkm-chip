@@ -36,6 +36,8 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 
 **4. [can](can/): a CAN 2.0 node with arbitration, error frames and bus-off**, compared bit by bit with separate C and Python code and tested on one simulated bus with the OpenCores CAN core. It also sits in the small RISC-V computer: [two of them](riscv/CAN.md) exchange 4,095 byte messages over one simulated wire. That computer nearly fills the FPGA: 95 % of the logic cells and every block RAM, by a tool estimate. In simulation only.
 
+**5. [memsel](memsel/): memory selection.** Picks the smallest SRAM macro arrangement that meets a speed limit and writes the Verilog wrapper. The macros are made up: `make -C memsel test`
+
 **Not done:** no hardware, no cache, no interrupts. The formal checks of the processor are bounded and do not cover the setting that the computer with CAN uses (`LOAD_USE = 2`), and it does not have every machine-mode register. Metastability is not modelled, so a missing synchronizer is not caught. The planted bugs were chosen by the project. CI runs every check above. The numbers in this summary were compared with the CI logs of `main` at `08a239d` on 25 Dec 2026.
 
 **AI help:** built with Claude Code (Sonnet 5.5, Sonnet 5.6 and Opus 5.6) as a coding assistant, the checks included. To follow the designs, read [EXPLAIN.md](EXPLAIN.md) and [riscv/EXPLAIN.md](riscv/EXPLAIN.md).

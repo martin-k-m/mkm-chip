@@ -16,6 +16,7 @@ jobs:
       - run: make fifo-sim
       - run: make fifo-synth
       - run: make fifo-mutation
+      - run: make -C memsel test
       - name: The figure matches the simulation
         run: make plot && git diff --exit-code docs/img
       - name: Every latch check refuses a latch (Ubuntu's yosys)

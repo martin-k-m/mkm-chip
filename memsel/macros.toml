@@ -1,0 +1,75 @@
+# EVERY MACRO IN THIS FILE IS MADE UP.
+# The names, sizes, areas and times were invented for this exercise. They do not
+# come from a foundry, a memory compiler or a datasheet. Do not use them for a chip.
+#
+# name       must start with fake_
+# ports      1rw  = one port, a read or a write in each clock cycle
+#            1r1w = one read port and one write port, both usable in one cycle
+# area       made-up area units
+# access_ps  made-up time from the clock edge to the read data, in picoseconds
+
+mux_level_ps = 80   # made-up delay of one 2-to-1 level of the read mux
+
+[[macro]]
+name = "fake_1rw_256x16"
+ports = "1rw"
+depth = 256
+width = 16
+area = 750
+access_ps = 500
+
+[[macro]]
+name = "fake_1rw_256x32"
+ports = "1rw"
+depth = 256
+width = 32
+area = 1225
+access_ps = 520
+
+[[macro]]
+name = "fake_1rw_512x32"
+ports = "1rw"
+depth = 512
+width = 32
+area = 2170
+access_ps = 650
+
+[[macro]]
+name = "fake_1rw_1024x16"
+ports = "1rw"
+depth = 1024
+width = 16
+area = 2360
+access_ps = 800
+
+[[macro]]
+name = "fake_1rw_1024x32"
+ports = "1rw"
+depth = 1024
+width = 32
+area = 4070
+access_ps = 850
+
+[[macro]]
+name = "fake_1r1w_128x16"
+ports = "1r1w"
+depth = 128
+width = 16
+area = 720
+access_ps = 480
+
+[[macro]]
+name = "fake_1r1w_256x32"
+ports = "1r1w"
+depth = 256
+width = 32
+area = 1850
+access_ps = 560
+
+[[macro]]
+name = "fake_1r1w_512x32"
+ports = "1r1w"
+depth = 512
+width = 32
+area = 3260
+access_ps = 700
