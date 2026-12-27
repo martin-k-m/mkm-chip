@@ -18,6 +18,8 @@ For `uart_tx_fifo`, depth 4, 2 clocks per bit:
 
 The FIFO alone had five covers before this page (`make formal`): full, empty after full, both pointers wrap, a followed word comes out, a bit arrives late. One is new: `read_jumps_by_depth`, the reader empties a full FIFO between two write clock edges. No testbench reaches that ([coverage page](fifo-coverage.md)).
 
+The step numbers are from yosys 0.52. With Ubuntu 24.04's yosys 0.33, which CI uses, each one is one higher.
+
 ## How to run it
 
 ```sh

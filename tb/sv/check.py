@@ -9,6 +9,7 @@
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -207,4 +208,6 @@ if __name__ == "__main__":
              "selftest": selftest}
     if len(sys.argv) != 2 or sys.argv[1] not in modes:
         sys.exit(__doc__)
+    if not shutil.which("verilator"):
+        sys.exit("sva: verilator is not on PATH. It needs 5.020 or newer, see tb/sv/README.md")
     sys.exit(1 if modes[sys.argv[1]]() else 0)
