@@ -41,7 +41,7 @@ PROPERTIES = ["no_write_when_full", "no_read_when_empty", "order_and_value", "co
               "empty_not_stuck", "full_not_stuck",
               "write_pointer_one_bit", "read_pointer_one_bit"]
 COVERS = ["full_reached", "empty_after_full", "both_pointers_wrap", "followed_word_out",
-          "a_bit_arrives_late"]
+          "a_bit_arrives_late", "read_jumps_by_depth"]
 
 EDITS = {name: edits for name, edits, _, _ in MUTANTS}
 EDITS["full-one-word-early"] = [
