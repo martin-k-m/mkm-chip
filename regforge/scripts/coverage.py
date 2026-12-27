@@ -4,7 +4,7 @@
 A small monitor prints every clock of the simulation. Python reads that and ticks bins.
 The list of bins comes from the register map, before the simulation runs.
 
-  python3 scripts/coverage.py               timer and gpio. Fails if a bin is empty
+  python3 scripts/coverage.py               timer and gpio. Fails if a bin is empty or the testbench fails
   python3 scripts/coverage.py --fuzz 25     and 25 random maps, and 25 with awkward names
   python3 scripts/coverage.py --selftest    plant bugs: bins must become empty
 """
@@ -44,21 +44,24 @@ def number(text):
         return None  # x or z: only before the first reset
 
 
-def clocks(block, files):
-    """Simulate, and yield one dictionary per rising clock edge."""
+def simulate(block, files):
+    """(does the testbench pass, [one dictionary per rising clock edge])"""
     with tempfile.TemporaryDirectory() as folder:
         cli.write({**files, "monitor.sv": monitor(block)}, folder)
         subprocess.run(["iverilog", "-g2012", "-s", f"tb_{block.name}_apb", "-s", "monitor", "-o", "sim.vvp",
                         "-f", "sim.f", "monitor.sv"], cwd=folder, check=True)
-        text = subprocess.run(["vvp", "sim.vvp"], cwd=folder, capture_output=True, text=True).stdout
-    for line in text.splitlines():
+        run = subprocess.run(["vvp", "sim.vvp"], cwd=folder, capture_output=True, text=True)
+    lines, clocks = run.stdout.splitlines(), []
+    for line in lines:
         if line.startswith("CLOCK "):
             values = [number(v) for v in line.split()[1:]]
             clock = dict(zip(BUS, values))
             rest = values[len(BUS):]
             for i, r in enumerate(block.registers):
                 clock[r.offset] = dict(zip(("now", "sets", "ro"), rest[3 * i:3 * i + 3]))
-            yield clock
+            clocks.append(clock)
+    passed = run.returncode == 0 and any(line.startswith("PASS: ") for line in lines)
+    return passed, clocks
 
 
 def bits(mask):
@@ -95,7 +98,7 @@ def make_bins(block):
 
 
 def cover(block, files):
-    """({group: names}, {(group, name) that happened}, transfers)"""
+    """({group: names}, {(group, name) that happened}, transfers, does the testbench pass)"""
     bins, hit, regs = make_bins(block), set(), {r.offset: r for r in block.registers}
     listed = tb.unused_words(block)
 
@@ -103,7 +106,8 @@ def cover(block, files):
         assert name in bins[group], f"unknown bin: {group}: {name}"
         hit.add((group, name))
     last, transfers, before = None, 0, None
-    for c in clocks(block, files):
+    passed, clocks = simulate(block, files)
+    for c in clocks:
         if c["rst_n"] != 1:
             # The flip-flops hold their reset values already, so work out what they held just before.
             for r in block.registers:
@@ -127,7 +131,7 @@ def cover(block, files):
                     tick("w1c bit", f"event and clear in one clock on {name}")
                 if event and not old and done and not c["pwrite"] and addr == r.offset:
                     tick("w1c bit", f"event during a read of {name}")
-                if writing and old and not event:
+                if writing and old and not event and (one or lane):  # 0 with the strobe off tests nothing
                     what = "write 0 keeps" if not one else "write 1 clears" if lane else "strobe off keeps"
                     tick("w1c bit", f"{what} {name}")
         if not c["psel"]:
@@ -167,7 +171,7 @@ def cover(block, files):
         for b in bits(r.mask("ro")):
             if lanes >> b & 1 and c["pwdata"] >> b & 1 != c[addr]["ro"] >> b & 1:
                 tick("ro bit", f"write the opposite of {r.name}[{b}]")
-    return bins, hit, transfers
+    return bins, hit, transfers, passed
 
 
 def lane_mask(c):
@@ -184,11 +188,13 @@ def after(r, c):
 
 
 def report(title, block, files):
-    """Print the table. Returns the empty bins."""
-    bins, hit, transfers = cover(block, files)
+    """Print the table. Returns (the empty bins, does the testbench pass)."""
+    bins, hit, transfers, passed = cover(block, files)
     empty = sorted((g, n) for g, names in bins.items() for n in names if (g, n) not in hit)
     total = sum(map(len, bins.values()))
     print(f"{title}: {total - len(empty)} of {total} bins hit in {transfers} transfers")
+    if not passed:
+        print("  THE TESTBENCH FAILS on this block, so full bins do not count")
     for group, names in bins.items():
         left = [n for g, n in empty if g == group]
         print(f"  {group:<11} {len(names) - len(left):>4} of {len(names)}")
@@ -196,7 +202,7 @@ def report(title, block, files):
             print(f"      never: {name}")
         if len(left) > 10:
             print(f"      and {len(left) - 10} more")
-    return empty
+    return empty, passed
 
 
 def without(files, bench, step):
@@ -209,7 +215,6 @@ def without(files, bench, step):
 
 def selftest():
     """Bins must become empty when the block is broken, and when the testbench does less."""
-    from mutants import simulate
     block = regmap.load(ROOT / "maps/timer.toml")
     files, design, bench = cli.outputs(block, bus="apb"), "rtl/timer_regs.sv", "tb/tb_timer_apb.sv"
 
@@ -224,15 +229,13 @@ def selftest():
         (8, "reset changes ctrl[0]"),
         (10, "write load PSTRB=1101"))]
     for title, changed, name in trials:
-        empty = [n for _, n in report(title, block, changed)]
+        empty = [n for _, n in report(title, block, changed)[0]]
         good &= name in empty
         print(f"{'caught' if name in empty else 'MISSED'}  expected to be empty: {name}\n")
     # Step 10 fills a hole that hid a real kind of bug: decode of an address nobody tried.
     alias = broken("hit_ctrl = (bus_addr == 8'h00);", "hit_ctrl = (bus_addr == 8'h00) || (bus_addr == 8'h9c);")
     for title, changed, want in (("without step 10", without(alias, bench, 10), "PASS"), ("complete", alias, "FAIL")):
-        with tempfile.TemporaryDirectory() as folder:
-            cli.write(changed, folder)
-            said = simulate(folder).stdout.split()[0].strip(":")
+        said = "PASS" if simulate(block, changed)[0] else "FAIL"
         good &= said == want
         print(f"unused address 0x9c also writes ctrl, testbench {title}: {said}")
     return 0 if good else 1
@@ -246,15 +249,12 @@ def main():
     opts = args.parse_args()
     if opts.selftest:
         return selftest()
-    empty = []
-    for path in opts.maps:
-        block = regmap.load(path)
-        empty += report(Path(path).stem, block, cli.outputs(block, bus="apb"))
+    blocks = [(Path(path).stem, regmap.load(path)) for path in opts.maps]
     if opts.fuzz:
         from fuzz import maps
-        for name, block in maps(opts.fuzz):
-            empty += report(name, block, cli.outputs(block, bus="apb"))
-    return 1 if empty else 0
+        blocks += maps(opts.fuzz)
+    results = [report(name, block, cli.outputs(block, bus="apb")) for name, block in blocks]
+    return 0 if all(passed and not empty for empty, passed in results) else 1
 
 
 if __name__ == "__main__":

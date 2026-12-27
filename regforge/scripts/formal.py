@@ -33,8 +33,13 @@ VERDICTS = {
 def script(block, ends):
     """Two questions for each property: does it always hold (ok), and does its case ever happen (case)?"""
     lines = ["read_verilog -sv design.sv", f"hierarchy -check -top {block.name}_apb_props",
+             "proc", "flatten",
+             "check -assert",  # no signal with two drivers or none: sat would accept both
+             # The solver has one step per clock and no edges, so look at the clock of each flip-flop here.
+             "opt_clean", "select -assert-none t:$*latch* t:$sr", "select -assert-none r:CLK_POLARITY=1'0",
+             "select -assert-none t:$*ff* w:clk %co1:+[CLK] %d",
              # async2sync: one step per clock. An active reset still acts at once, without an edge.
-             "proc", "flatten", "async2sync"]
+             "async2sync"]
     for name, ok, _ in formal.properties(block):
         if ok and "ok" in ends:
             lines += [f"log @@ {name}_ok", f"sat -tempinduct -maxsteps {STEPS} -set-at 1 rst_n 0 -prove {name}_ok 1"]

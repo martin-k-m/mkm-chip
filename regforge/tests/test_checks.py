@@ -1,10 +1,13 @@
 """The checks in scripts/formal.py and scripts/coverage.py must not pass by accident."""
+import contextlib
+import io
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
@@ -53,12 +56,67 @@ class ResetToOne(unittest.TestCase):
         self.assertIn("async reset", self.simulate(self.bad))
 
     def test_coverage(self):
-        bins, hit, _ = coverage.cover(self.block, self.files)
+        bins, hit, _, passed = coverage.cover(self.block, self.files)
+        self.assertTrue(passed)
         self.assertEqual({(g, n) for g, names in bins.items() for n in names} - hit, set())
 
     def test_proof(self):
         self.assertEqual(prover.split(prover.solve(self.block, self.files)), ([], []))
-        self.assertEqual(prover.split(prover.solve(self.block, self.bad))[0], ["reset_a (broken)"])
+        # This reset loads the flip-flop from itself. Yosys may call that a logic loop and stop before the proof.
+        try:
+            said = prover.split(prover.solve(self.block, self.bad))[0]
+        except SystemExit as stop:
+            said = re.findall("logic loop", str(stop))[:1]
+        self.assertIn(said, (["reset_a (broken)"], ["logic loop"]))
+
+
+class BrokenBlocks(unittest.TestCase):
+    """Blocks that a check once accepted. An independent reader found them."""
+
+    def setUp(self):
+        self.block = regmap.load(ROOT / "maps" / "timer.toml")
+        self.files = cli.outputs(self.block, bus="apb")
+
+    def broken(self, file, good, bad):
+        self.assertEqual(self.files[file].count(good), 1)
+        return {**self.files, file: self.files[file].replace(good, bad)}
+
+    def refused(self, message, files):
+        with self.assertRaisesRegex(SystemExit, message):
+            prover.solve(self.block, files, ends=("ok",))
+
+    def test_wrong_clock(self):
+        for edge in ("negedge clk", "posedge bus_write"):
+            with self.subTest(edge):
+                self.refused("selection is not empty", self.broken(
+                    "rtl/timer_regs.sv", "@(posedge clk or", f"@({edge} or"))
+
+    def test_two_drivers(self):
+        self.refused("Found [0-9]+ problems in 'check -assert'", self.broken(
+            "rtl/timer_apb.sv", "endmodule", "  assign pslverr = bus_err & !pwdata[7];\nendmodule"))
+
+    def test_coverage_of_a_failing_block(self):
+        # Every bin is hit, but the testbench fails. The command must fail too.
+        bad = self.broken("rtl/timer_regs.sv", "(bus_addr == 8'h00);", "(bus_addr == 8'h00) || (bus_addr == 8'h9c);")
+        for files, code in ((self.files, 0), (bad, 1)):
+            with mock.patch.object(coverage.cli, "outputs", return_value=files), \
+                    mock.patch.object(sys, "argv", ["coverage.py", str(ROOT / "maps" / "timer.toml")]), \
+                    contextlib.redirect_stdout(io.StringIO()) as text:
+                self.assertEqual(coverage.main(), code)
+            self.assertIn("667 of 667", text.getvalue())
+
+    def test_write_0_needs_the_strobe(self):
+        # The flag is set. A write of 0 with every strobe off must not count as "write 0 keeps".
+        def clock(**pins):
+            idle = {n: 0 for n in coverage.BUS} | {"rst_n": 1}
+            words = {r.offset: {"now": 0, "sets": 0, "ro": 0} for r in self.block.registers}
+            words[0x0C]["now"] = 1
+            return {**idle, **words, **pins}
+        for strobe, expected in ((0b0000, False), (0b1110, False), (0b0001, True)):
+            write = clock(psel=1, penable=1, pwrite=1, paddr=0x0C, pstrb=strobe)
+            with self.subTest(strobe), mock.patch.object(coverage, "simulate", return_value=(True, [write])):
+                hit = coverage.cover(self.block, self.files)[1]
+                self.assertEqual(("w1c bit", "write 0 keeps status[0]") in hit, expected)
 
 
 class Properties(unittest.TestCase):

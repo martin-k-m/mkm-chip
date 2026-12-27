@@ -44,6 +44,17 @@ Together they mean: in every clock, forever. One step is enough here (length 1),
 because every stored bit is visible on an output pin and each rule only compares two clocks
 that follow each other. So a `proved` result is not bounded to a number of clocks.
 
+## Before the proof
+
+The solver has one step per clock. It does not see edges, and it accepts a signal with two
+drivers. So `scripts/formal.py` first looks at the circuit and stops if it finds:
+
+- a flip-flop that is not on the rising edge of `clk`, or a latch
+- a signal with two drivers, or with none (`check -assert` in Yosys)
+
+An independent reader found this gap: a block on `negedge clk` was "proved" in the first version.
+`tests/test_checks.py` keeps those blocks.
+
 ## What a planted bug does
 
 `make formal-bugs` breaks the generated Verilog. The 40 APB bugs of `scripts/mutants.py`
@@ -72,6 +83,7 @@ not "broken": Yosys has no trace from reset.
 - It proves the blocks of the maps that were run. It does not prove the generator for every map.
 - A wrong rule. The same author wrote the rules and the generator.
 - Reset pulses shorter than a clock. The model has one step per clock. In it, an active reset acts at once.
+- That `clk` is the right clock. The check above only sees that every flip-flop uses it.
 - Timing, glitches, setup and hold, clock domain crossing, power up values.
 - The simple bus top. Its register block is the same file, and it is proved only through the bridge.
 - Full APB compliance. There is no commercial checker behind this.

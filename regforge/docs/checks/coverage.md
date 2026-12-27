@@ -24,7 +24,7 @@ watches the simulation and reports the empty ones.
 ## Run it
 
 ```sh
-make coverage                                # fails if a bin is empty. Needs only Icarus Verilog
+make coverage                                # fails if a bin is empty or the testbench fails. Needs only Icarus Verilog
 python3 scripts/coverage.py --selftest       # the check must be able to fail
 python3 scripts/coverage.py --fuzz 25        # 25 random maps and 25 with awkward names too
 ```
@@ -59,7 +59,8 @@ empty. It also cuts steps 8 and 10 out of the testbench, and their bins become e
 ## What it does not show
 
 - **That anything was checked.** A bin counts what happened, not whether the testbench would notice a
-  mistake. Planted bugs (`make mutants`) test that.
+  mistake. Planted bugs (`make mutants`) test that. A block with a bug can fill every bin, so
+  the command also fails when the testbench does not end with `PASS`.
 - Combinations that nobody listed: pairs of bits, long sequences, special data values.
 - Unaligned addresses away from a register, such as `0x9d`. No bin asks for them. In the
   timer, a bug there passes the testbench and only the [proof](formal.md) sees it.
