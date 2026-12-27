@@ -85,7 +85,8 @@ What it still cannot see:
 - On APB, inputs change only in ACCESS or while the bus is idle, never in SETUP.
 - `bus_rdata` and `prdata` during a write or on an idle bus. Nothing checks them.
 - A mistake in the rules. The generator and the testbench come from the same reading of them.
-- What nobody planted. 74 of 74 is about these 74 bugs. There is no coverage measurement.
+- What nobody planted. 74 of 74 is about these 74 bugs.
+  [Coverage](checks/coverage.md) and a [formal proof](checks/formal.md) look at it from two other sides.
 
 **If Verilator is missing**, the flow still runs the rest and ends with exit code
 0, so you can work without it. It says `SKIPPED` at the step, and the last line is

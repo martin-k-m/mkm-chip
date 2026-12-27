@@ -99,6 +99,13 @@ def unmapped_addresses(block):
     return sorted(a for a in near - mapped if 0 <= a <= top)
 
 
+def unused_words(block, limit=64):
+    """Every aligned address with no register, or [] if the address space has more words than limit."""
+    used = {r.offset for r in block.registers}
+    words = range(0, 1 << block.addr_width, 4)
+    return [a for a in words if a not in used] if len(words) <= limit else []
+
+
 def sequence(block, seed, steps, apb=False):
     bench = Bench(block)
     regs, holes = block.registers, unmapped_addresses(block)
@@ -181,9 +188,13 @@ def sequence(block, seed, steps, apb=False):
             bench.expect(reg.offset)
 
     bench.emit("// 8. Reset between clock edges: outputs must clear without a clock")
+    # Every stored bit must differ from its reset value, or nobody sees the reset. A w1c bit that
+    # resets to 1 has to be cleared for that, and must get no event.
+    opposite = {r.offset: ~r.reset & 0xFFFFFFFF | r.mask("w1c") for r in regs}
+    events = {o: m & ~bench.model.regs[o].reset for o, m in all_sets.items()}
     for r in regs:
-        bench.write(r.offset, ~r.reset & 0xFFFFFFFF)
-    bench.idle(sets=all_sets)
+        bench.write(r.offset, opposite[r.offset])
+    bench.idle(sets=events)
     bench.emit("rst_n = 0;")
     bench.emit("#1;")
     for r in regs:
@@ -194,7 +205,7 @@ def sequence(block, seed, steps, apb=False):
     bench.model.reset()
     bench.emit("// The first access after reset must already work, on every register")
     for r in regs:
-        bench.write(r.offset, ~r.reset & 0xFFFFFFFF, sets=all_sets)
+        bench.write(r.offset, opposite[r.offset], sets=events)
         bench.expect(r.offset)
         bench.emit("rst_n = 0;")
         bench.emit("@(negedge clk);")
@@ -213,6 +224,26 @@ def sequence(block, seed, steps, apb=False):
     bench.expect()  # these outputs are looked at after the reads above
     for addr in holes[:1]:
         bench.emit(f"read_check({bench.aw}'h{addr:x}, 32'h0, 1'b1, \"unmapped read\");")
+
+    bench.emit("// 10. What scripts/coverage.py found missing: every strobe, every order, every unused word")
+    bench.emit(f"read_strb = 4'h{'0' if apb else 'f'};")
+    for r in regs:
+        for strobe in range(16):
+            bench.write(r.offset, ~bench.model.read(r.offset) & 0xFFFFFFFF, strobe)
+            bench.read(r.offset)
+    for first in regs:
+        for second in regs:
+            for kinds in range(4):  # read or write, then read or write, with no gap
+                for reg, write in ((first, kinds & 1), (second, kinds & 2)):
+                    if write:
+                        bench.write(reg.offset, ~bench.model.read(reg.offset) & 0xFFFFFFFF)
+                    else:
+                        bench.read(reg.offset)
+        bench.expect()
+    for addr in sorted(({r.offset + 3 for r in regs} | set(unused_words(block))) - set(holes)):
+        bench.emit(f"read_check({bench.aw}'h{addr:x}, 32'h0, 1'b1, \"unmapped read\");")
+        bench.write(addr, 0xFFFFFFFF)
+    bench.expect()
     return bench.lines
 
 

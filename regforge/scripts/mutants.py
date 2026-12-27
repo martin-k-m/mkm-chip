@@ -63,7 +63,8 @@ def timing_bugs(block, rtl, bus):
 
     def late(name, width, value):
         return (f"  logic [{width - 1}:0] {name};\n"
-                f"  always_ff @(posedge clk or negedge rst_n) {name} <= !rst_n ? 0 : {value};")
+                f"  always_ff @(posedge clk or negedge rst_n)\n"
+                f"    if (!rst_n) {name} <= 0; else {name} <= {value};")
 
     reg, f = pick("rw")
     out, sel, hit = f"{reg.name}_{f.name}_o", f.sel, f"hit_{reg.name}"
@@ -121,8 +122,8 @@ def simulate(folder):
     return subprocess.run(["vvp", "sim.vvp"], cwd=folder, capture_output=True, text=True)
 
 
-def plant(map_name, bus):
-    """Returns (bugs caught, bugs planted) for one map on one bus."""
+def planted(map_name, bus):
+    """(block, its correct files, [(bug, file, whole broken file)]). scripts/formal.py uses it too."""
     block = regmap.load(ROOT / "maps" / f"{map_name}.toml")
     files = cli.outputs(block, bus=bus)
     design = f"rtl/{block.name}_regs.sv"
@@ -139,6 +140,12 @@ def plant(map_name, bus):
         old = files[file].replace(".bus_rdata(prdata)", ".bus_rdata(now)").replace(
             "  wire bus_err;", "  wire bus_err;\n  logic [31:0] now;\n  always_ff @(posedge clk) prdata <= now;")
         bugs.append(("PRDATA is taken in SETUP", file, old))
+    return block, files, bugs
+
+
+def plant(map_name, bus):
+    """Returns (bugs caught, bugs planted) for one map on one bus."""
+    block, files, bugs = planted(map_name, bus)
     with tempfile.TemporaryDirectory() as folder:
         cli.write(files, folder)
         clean = simulate(folder)

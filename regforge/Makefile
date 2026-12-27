@@ -6,6 +6,8 @@
 #   make test                          all tests. Needs iverilog, yosys and a C compiler
 #   make practice                      only the tests of order() in regforge/filelist.py
 #   make mutants / make fuzz           planted bugs / random maps
+#   make formal / make formal-bugs     prove the APB blocks / planted bugs must break a proof
+#   make coverage                      what the APB testbench exercises. An empty bin is a failure
 MAP ?= maps/timer.toml
 BUS ?= simple
 OUT ?=
@@ -14,7 +16,7 @@ VERILATOR ?= verilator
 TOP ?=
 PY := python3
 
-.PHONY: flow filelists test practice mutants fuzz clean
+.PHONY: flow filelists test practice mutants fuzz formal formal-bugs coverage clean
 flow:
 	@MAP="$(MAP)" BUS="$(BUS)" OUT="$(OUT)" STRICT="$(STRICT)" VERILATOR="$(VERILATOR)" \
 	  yosys -Q -T -c scripts/flow.tcl
@@ -33,6 +35,16 @@ mutants:
 
 fuzz:
 	$(PY) scripts/fuzz.py
+
+formal:
+	$(PY) scripts/formal.py
+
+formal-bugs:
+	$(PY) scripts/formal.py --bugs
+
+coverage:
+	$(PY) scripts/coverage.py
+	$(PY) scripts/coverage.py --selftest
 
 clean:
 	rm -rf build
