@@ -200,6 +200,15 @@ class Test2Selection(unittest.TestCase):
                 self.assertRegex(err, r"\Aerror: .+\n\Z")  # one line
                 self.assertIn(message, err)
 
+    def test_report_columns_stay_apart_at_the_largest_size(self):
+        code, out, _ = run_main("--depth", memsel.MAX_DEPTH, "--width", memsel.MAX_WIDTH,
+                                "--ports", "1r1w", "--max-ns", 1000)
+        self.assertEqual(code, 0)
+        rows = out.strip().split("\n")[4:]
+        self.assertEqual(len(rows), len(memsel.load_macros(HERE / "macros.toml")[0]))
+        for row in rows:
+            self.assertRegex(row, r"^\S+ +\d+ x \d+ +\d+ +\d+\.\d{3} +\d+  [A-Cr]")
+
     def test_report_in_readme_is_real_and_files_are_written(self):
         with tempfile.TemporaryDirectory() as folder:
             code, out, _ = run_main("--depth", 1000, "--width", 40, "--ports", "1rw",

@@ -36,9 +36,16 @@ python3 closure.py   # 40 runs: coverage against number of transfers, redraws th
 Each run leaves its log in `build/<name>/sim.log`. CI runs all three and fails if
 `results/` differs from what is committed.
 
+After the random transfers the test resets the block again, with a 1 ns pulse
+between two clock edges, and writes a register at once. It does this once for each
+register. A reset that waits for the clock fails here, and so does a register that
+is not ready right after reset. These directed transfers are not counted in the
+2000 and do not add coverage.
+
 ## Results
 
-One run on 23 December 2026. The seeds are fixed, so the numbers repeat.
+One run on 23 December 2026, and the planted bugs again on 26 December. The seeds are
+fixed, so the numbers repeat.
 
 | What | Result | Command |
 |---|---|---|
@@ -46,7 +53,7 @@ One run on 23 December 2026. The seeds are fixed, so the numbers repeat.
 | Gpio block, 2000 transfers, seed 1 | 0 failed checks, 65 of 65 coverage bins, the last one at transfer 335 | `python3 run.py` |
 | Full closure over 20 seeds (timer) | all 20 seeds, between transfer 180 and 830, median 314.5 | `python3 closure.py` |
 | Same, with plain random data and strobes | no seed closes: 66 to 70 of 76 bins after 3000 transfers | `python3 closure.py` |
-| Planted bugs | 17 of 17 caught, and each of the 10 checks fires at least once | `python3 bugs.py` |
+| Planted bugs | 30 of 30 caught, and each of the 10 checks fires at least once | `python3 bugs.py` |
 
 ![Coverage bins hit against number of APB transfers](results/closure.svg)
 
@@ -58,7 +65,9 @@ them in the 8 bit `prescale` field.
 ## Planted bugs
 
 Each row is one change to the generated Verilog (or, for the last three, to the
-driver). "Transfer" is the first one where a check failed.
+driver). The twelve from "a write lands one clock late" on are bugs in when things
+happen. They are the list in `regforge/scripts/mutants.py` that tests regforge's own
+testbench. "Transfer" is the first one where a check failed.
 
 | Planted bug | Caught by | Transfer |
 |---|---|---|
@@ -75,7 +84,20 @@ driver). "Transfer" is the first one where a check failed.
 | PSLVERR high in SETUP | pslverr-only-in-access | 1 |
 | PSLVERR on a write to a read-only register | slverr | 26 |
 | acts in SETUP, not ACCESS | pslverr-only-in-access, slverr, read-data, hw-outputs | 7 |
-| PSEL ignored | read-data, hw-outputs | 6 |
+| PSEL ignored | read-data, hw-outputs | 7 |
+| reset made synchronous | hw-outputs | 2009 |
+| a write lands one clock late | hw-outputs | 8 |
+| a read shows a write too late | read-data | 37 |
+| a write right after a write is lost | read-data, hw-outputs | 37 |
+| a write after a quiet clock is lost | read-data, hw-outputs | 28 |
+| asleep for two clocks after reset | read-data, hw-outputs | 2012 |
+| a read needs write strobes | read-data | 2 |
+| a ro input is read one clock late | read-data | 8 |
+| a read shows an event before it is stored | read-data | 416 |
+| an event is stored one clock late | read-data, hw-outputs | 2 |
+| a w1c clear lands one clock late | read-data, hw-outputs | 20 |
+| events are lost while the bus is quiet | read-data, hw-outputs | 2 |
+| an output shows an event before it is stored | hw-outputs | 2 |
 | master: PADDR moves in ACCESS | stable-in-access | 1 |
 | master: drops PSEL after SETUP | setup-then-access | 1 |
 | master: PSTRB high on reads | pstrb-zero-on-read | 1 |
@@ -113,8 +135,9 @@ driver). "Transfer" is the first one where a check failed.
   bins. The driver does wait for PREADY, but only the planted bug uses that.
 - regforge has no write-only field type. The nearest planted bug is a rw field
   that reads as 0.
-- Reset is applied once, at the start. A reset made synchronous passes this
-  testbench. The testbench inside regforge does catch it.
+- A block that ignores PWRITE, so that reads write too, passes this testbench. A
+  master that follows the rules holds PSTRB at 0 on a read, so that write changes
+  nothing. The testbench inside regforge does catch it.
 - Bugs are planted in the timer block only. The gpio block is only run unchanged.
 - 100 % means every bin on this list was hit. It does not mean the block has no
   bugs. No code coverage was measured.

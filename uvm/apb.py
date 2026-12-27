@@ -37,6 +37,20 @@ class ReadAllSeq(uvm_sequence):
             await self.finish_item(item)
 
 
+class WriteReadSeq(uvm_sequence):
+    """Write all ones to one register and read it back, with no idle clock."""
+
+    def __init__(self, name, addr):
+        super().__init__(name)
+        self.addr = addr
+
+    async def body(self):
+        for write in (True, False):
+            item = ApbItem(write=write, addr=self.addr, data=0xFFFFFFFF, strb=0xF if write else 0)
+            await self.start_item(item)
+            await self.finish_item(item)
+
+
 def field_value(rng, field):
     """Field constraint: the two corners get as much weight as everything else."""
     pick = rng.choice(["zero", "max", "any", "any"])
@@ -112,7 +126,7 @@ class ApbDriver(uvm_driver):
         rng, dut = self.cfg.idle_rng, self.dut
         dut.psel.value = 0
         dut.penable.value = rng.getrandbits(1)  # PENABLE is shared between peripherals
-        dut.pwrite.value = 1
+        dut.pwrite.value = rng.getrandbits(1)  # 0 half the time: then no control line is high
         dut.paddr.value = rng.choice(list(self.cfg.model.regs))
         dut.pwdata.value = rng.getrandbits(32)
         dut.pstrb.value = 0xF

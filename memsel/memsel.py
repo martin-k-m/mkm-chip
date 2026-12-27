@@ -123,8 +123,8 @@ def choose(candidates):
 def report(spec, candidates, best):
     lines = [WARNING,
              f"Need: {spec.depth} words x {spec.width} bits, {spec.ports}, "
-             f"at most {spec.max_ps / 1000:.3f} ns", "",
-             f"{'macro':<18}{'rows x cols':>12}{'area':>8}{'ns':>8}{'wasted bits':>13}  result"]
+             f"at most {spec.max_ps / 1000:.3f} ns", ""]
+    table = [("macro", "rows x cols", "area", "ns", "wasted bits", "result")]
     for c in candidates:
         if c is best:
             result = "CHOSEN: smallest area that fits"
@@ -134,8 +134,14 @@ def report(spec, candidates, best):
             result = "rejected: same area, lost the tie break"
         else:
             result = "rejected: larger area"
-        lines.append(f"{c.macro.name:<18}{f'{c.rows} x {c.cols}':>12}{c.area:>8}"
-                     f"{c.delay_ps / 1000:>8.3f}{c.wasted_bits:>13}  {result}")
+        table.append((c.macro.name, f"{c.rows} x {c.cols}", str(c.area),
+                      f"{c.delay_ps / 1000:.3f}", str(c.wasted_bits), result))
+    # A column grows when a value needs it, so two numbers never touch.
+    name, *numbers = [max(least, 1 + max(len(row[i]) for row in table))
+                      for i, least in enumerate((18, 12, 8, 8, 13))]
+    for row in table:
+        cells = "".join(f"{text:>{width}}" for text, width in zip(row[1:5], numbers))
+        lines.append(f"{row[0]:<{name}}{cells}  {row[5]}")
     return "\n".join(lines)
 
 

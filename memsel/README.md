@@ -28,6 +28,8 @@ For another memory, in `memsel/`: `python3 memsel.py --depth 300 --width 20 --po
 
 `1rw` is one port that reads or writes in each clock cycle. `1r1w` is a read port and a write port that work in the same cycle.
 
+**Limits of the inputs.** The memory, and each macro in the list, has 1 to 65536 words of 1 to 1024 bits. A macro's depth must also be a power of two, 2 or more. `--max-ns` is above 0 and at most 1000. Anything finer than 1 ps is cut off. Input outside these limits is refused with an error (exit code 2). If no macro fits, the exit code is 1.
+
 ## A worked example
 
 `make -C memsel demo` asks for 1000 words of 40 bits, one port, and a read in at most 0.75 ns:

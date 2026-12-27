@@ -26,11 +26,13 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 - Traps and CSRs: 13 of 13 official `rv32mi` tests that fit this core, three directed tests, all 4,096 CSR addresses compared with Spike, and 12 formal rules with no counterexample in the first 15 clocks with waits, or 25 with block RAM timing (fewer for the two counters). Also bounded, not a proof. 43 of 43 planted trap bugs are caught in simulation, and all 42 that were tried in the formal check: `make traps trap-bugs formal-traps formal-traps-ram formal-trap-bugs`
 - Planted bugs in simulation: 50 of 50 caught (`make mutants`). In the formal check: 34 of those 50 were tried and 32 caught, and 6 new ones were all caught. The other 16 were not tried there (`make formal-bugs`)
 - It also sits in a small computer with block RAM and a serial port, placed and routed for an iCE40 FPGA: 12.4 MHz, a tool estimate for a 12 MHz board, and 12.03 for the slowest of 10 placements (with Ubuntu 24.04's own tools the estimate is 11.7 MHz, below it). No board was used. The same tools say what the predictor and forwarding cost: `make timing`, [the table](riscv/README.md#what-the-predictor-and-forwarding-cost)
+- A static timing report takes the slowest path of the core apart, arc by arc, with its setup slack: `make sta`, [TIMING.md](riscv/TIMING.md)
 
 **2. UART and asynchronous FIFO** (this folder): a serial port, and a FIFO between two clocks.
 
 - The FIFO's safety properties hold for any number of steps at depth 4 and 16, by induction, under the assumptions below: `make formal`
 - 80,000 words crossed the two clocks in order, at 100 pairs of clock periods: `make fifo-sim`
+- [SystemVerilog assertions](tb/sv/) bound into the FIFO, run with Verilator. Each of the 14 fails for at least one planted bug: `make sva sva-bugs` (in this folder)
 
 **3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 74 of 74 planted bugs are caught: `make mutants`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
 
@@ -60,7 +62,8 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 | `formal/async_fifo_props.vh` | the formal properties of the FIFO, the clock and wire model, and the helper facts for induction |
 | `tools/fifo_formal.py` | runs them with yosys, yosys-smtbmc and z3, on the design and on 9 planted bugs |
 | `tools/plot_formal.py` | draws the counterexample figure from `formal/binary-pointers-trace.json` |
-| `Makefile` | `make sim`, `make synth`, `make mutation`, `make wave`, `make fifo`, `make plot` |
+| `tb/sv/` | SystemVerilog assertions and covers on the FIFO, their testbench and planted bugs ([README](tb/sv/README.md)) |
+| `Makefile` | `make sim`, `make synth`, `make mutation`, `make wave`, `make fifo`, `make plot`, `make formal`, `make sva` |
 
 ## Run it
 
@@ -83,6 +86,22 @@ make formal-bugs    # 9 planted bugs: which ones give a counterexample
 make formal-trace   # finds the counterexample of the figure again
 make formal-plot    # redraws docs/img/fifo-counterexample.svg
 ```
+
+The SystemVerilog assertions need `verilator` 5.020 or newer and a C++ compiler ([tb/sv/README.md](tb/sv/README.md)):
+
+```sh
+make sva            # 14 assertions and 12 covers on the FIFO, depth 4 and 16
+make sva-bugs       # 15 planted bugs: which assertion notices each one
+make sva-practice   # checks your own three assertions in tb/sv/practice/my_props.sv
+```
+
+The static timing report of the RISC-V core can be printed from a saved place and route run, with only `make` and `python3`:
+
+```sh
+make -C riscv sta REPORT=fpga/sta_seed1.json   # the slowest path, arc by arc, with its slack
+```
+
+Without `REPORT=` it places and routes again, which needs the pinned yosys and nextpnr (`pip install -r riscv/fpga/requirements.txt` in a virtual environment). [riscv/TIMING.md](riscv/TIMING.md) explains the report.
 
 ## UART results (one run on 22 Dec 2026, Icarus Verilog and yosys on Ubuntu under WSL2)
 

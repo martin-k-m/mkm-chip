@@ -12,7 +12,9 @@ CPBS := 4 8 16 100
 sim:
 	@mkdir -p $(BUILD)
 	@bad=0; for c in $(CPBS); do \
-	  $(SIM) -Ptb_uart.CPB=$$c -o $(BUILD)/sim_$$c $(SRC) tb/tb_uart.v 2>/dev/null; \
+	  rm -f $(BUILD)/sim_$$c; \
+	  $(SIM) -Ptb_uart.CPB=$$c -o $(BUILD)/sim_$$c $(SRC) tb/tb_uart.v 2>$(BUILD)/sim_$$c.err \
+	    || { cat $(BUILD)/sim_$$c.err; bad=1; continue; }; \
 	  vvp -n $(BUILD)/sim_$$c | tee $(BUILD)/sim_$$c.log | grep -E "FAIL|ALL PASSED|info"; \
 	  grep -q "ALL PASSED" $(BUILD)/sim_$$c.log || bad=1; \
 	done; \
