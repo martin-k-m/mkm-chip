@@ -1,0 +1,253 @@
+"""Tests for memsel.py. The Verilog tests need iverilog."""
+import contextlib
+import io
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import memsel
+from memsel import Macro, Spec
+
+HERE = Path(__file__).parent
+SMALL = {p: Macro(f"small_{p}", p, 8, 4, 10, 100) for p in ("1rw", "1r1w")}
+
+# Inputs change on the falling edge, so nothing races with the rising edge.
+# "words" is the reference: one plain array, with no banks and no columns.
+TESTBENCH = """
+module tb;
+  localparam AW = %(aw)d, W = %(width)d, CAPACITY = %(capacity)d, ONE_PORT = %(one_port)d;
+  reg clk = 0, wr = 0, rd = 0, checking = 0;
+  reg [AW-1:0] waddr = 0, raddr = 0;
+  reg [W-1:0] wdata = 0, expected;
+  reg [W-1:0] words [0:(1<<AW)-1];
+  wire [W-1:0] rdata;
+  integer i, errors = 0, reads = 0, same = 0, idle = 0;
+  %(dut)s
+  always #5 clk = ~clk;
+
+  always @(posedge clk) begin
+    if (rd) begin
+      expected <= raddr < CAPACITY ? words[raddr] : 0;
+      checking <= 1;
+      reads = reads + 1;
+      if (wr && waddr == raddr) same = same + 1;
+    end else if (checking) idle = idle + 1;
+    if (wr) words[waddr] <= wdata;
+  end
+
+  task step(input do_write, input do_read, input [AW-1:0] wa, input [AW-1:0] ra);
+    begin
+      wr = do_write; rd = do_read; waddr = wa; raddr = ra;
+      for (i = 0; i < W; i = i + 1) wdata[i] = $random;
+      @(negedge clk);
+      if (checking && rdata !== expected) errors = errors + 1;
+    end
+  endtask
+
+  integer n;
+  reg w, r;
+  reg [AW-1:0] a, b;
+  initial begin
+    @(negedge clk);
+    for (n = 0; n < (1 << AW); n = n + 1) step(1, 0, n, 0);
+    for (n = 0; n < (1 << AW); n = n + 1) step(0, 1, 0, n);
+    for (n = 0; n < 4000; n = n + 1) begin
+      w = $random; r = $random; a = $random; b = $random;
+      if (ONE_PORT && w) r = 0;
+      if (n %% 4 == 0) b = a;
+      step(w, r, a, b);
+    end
+    for (n = 0; n < (1 << AW); n = n + 1) step(0, 1, 0, n);
+    $display("%%s reads=%%0d same=%%0d idle=%%0d", errors ? "FAIL" : "PASS", reads, same, idle);
+    $finish;
+  end
+endmodule
+"""
+
+
+def build(spec, macro):
+    best = memsel.evaluate(spec, macro, 0)
+    return best, memsel.emit_wrapper(spec, best), memsel.emit_model(macro)
+
+
+def simulate(spec, best, wrapper, model):
+    """Run the Verilog against the reference. Returns the line that it prints."""
+    one_port = spec.ports == "1rw"
+    pins = (".en(wr || rd), .we(wr), .addr(wr ? waddr : raddr)" if one_port else
+            ".we(wr), .waddr(waddr), .re(rd), .raddr(raddr)")
+    bench = TESTBENCH % {
+        "aw": memsel.address_bits(spec.depth), "width": spec.width, "one_port": one_port,
+        "capacity": best.rows * best.macro.depth,
+        "dut": f"{memsel.wrapper_name(spec)} dut (.clk(clk), {pins}, .wdata(wdata), .rdata(rdata));"}
+    with tempfile.TemporaryDirectory() as folder:
+        source, program = Path(folder, "all.v"), Path(folder, "sim")
+        source.write_text(wrapper + model + bench)
+        subprocess.run(["iverilog", "-g2005", "-Wall", "-Wno-timescale", "-o", program, source],
+                       check=True, timeout=60)
+        return subprocess.run(["vvp", "-n", program], check=True, timeout=60,
+                              capture_output=True, text=True).stdout.strip()
+
+
+def run_main(*args):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = memsel.main([str(a) for a in args])
+        except SystemExit as stop:
+            code = stop.code
+    return code, out.getvalue(), err.getvalue()
+
+
+class Test1Tiling(unittest.TestCase):
+    """The practice step in README.md. It runs first."""
+
+    def test_tiling(self):
+        for asked, answer in [
+            ((256, 32, 256, 32), (1, 1)),   # exact
+            ((1, 1, 256, 32), (1, 1)),      # much smaller than one macro
+            ((257, 32, 256, 32), (2, 1)),   # one word too many
+            ((256, 33, 256, 32), (1, 2)),   # one bit too many
+            ((1000, 40, 256, 16), (4, 3)),
+        ]:
+            self.assertEqual(memsel.tiling(*asked), answer,
+                             f"tiling{asked} should return (rows, cols) = {answer}")
+
+
+class Test2Selection(unittest.TestCase):
+    def pick(self, spec, *macros, mux=10):
+        candidates = [memsel.evaluate(spec, m, mux) for m in macros]
+        best = memsel.choose(candidates)
+        return best and best.macro.name
+
+    def test_numbers_of_one_candidate(self):
+        c = memsel.evaluate(Spec(20, 7, "1rw", 500), SMALL["1rw"], 30)
+        # 3 rows need 2 mux levels: 100 + 2 * 30. 6 macros of 32 bits hold 140 bits.
+        self.assertEqual((c.rows, c.cols, c.area, c.delay_ps, c.wasted_bits, c.problems),
+                         (3, 2, 60, 160, 52, ()))
+
+    def test_speed_limit_is_inclusive(self):
+        self.assertEqual(self.pick(Spec(16, 4, "1rw", 110), SMALL["1rw"]), "small_1rw")
+        self.assertIsNone(self.pick(Spec(16, 4, "1rw", 109), SMALL["1rw"]))
+
+    def test_wrong_ports(self):
+        self.assertIsNone(self.pick(Spec(8, 4, "1rw", 999), SMALL["1r1w"]))
+
+    def test_smallest_area_wins_over_speed(self):
+        self.assertEqual(self.pick(Spec(8, 4, "1rw", 999), Macro("fast", "1rw", 8, 4, 11, 1),
+                                   Macro("small", "1rw", 8, 4, 10, 900)), "small")
+
+    def test_tie_break(self):
+        spec = Spec(8, 8, "1rw", 999)
+        slow = Macro("a_slow", "1rw", 8, 8, 20, 101)
+        two = Macro("b_two", "1rw", 8, 4, 10, 100)
+        one = Macro("d_one", "1rw", 8, 8, 20, 100)
+        same = Macro("c_one", "1rw", 8, 8, 20, 100)
+        self.assertEqual(self.pick(spec, slow, two), "b_two")         # faster
+        self.assertEqual(self.pick(spec, slow, two, one), "d_one")    # fewer macros
+        self.assertEqual(self.pick(spec, one, same, two), "c_one")    # name
+        self.assertEqual(self.pick(spec, two, same, one), "c_one")    # order does not matter
+
+    def test_nothing_fits(self):
+        code, out, err = run_main("--depth", 64, "--width", 8, "--ports", "1rw", "--max-ns", "0.1")
+        self.assertEqual(code, 1)
+        self.assertIn("too slow", out)
+        self.assertIn("no macro fits", err)
+
+    def test_bad_input(self):
+        good = {"--depth": 64, "--width": 8, "--ports": "1rw", "--max-ns": "1"}
+        for flag, value in [("--depth", 0), ("--depth", -5), ("--depth", "x"), ("--width", 0),
+                            ("--ports", "2rw"), ("--max-ns", 0), ("--max-ns", "nan"),
+                            ("--max-ns", "inf"), ("--max-ns", "fast"), ("--macros", "missing.toml")]:
+            with self.subTest(flag=flag, value=value):
+                args = [x for pair in {**good, flag: value}.items() for x in pair]
+                self.assertEqual(run_main(*args)[0], 2)
+
+    def test_bad_macro_file(self):
+        text = (HERE / "macros.toml").read_text()
+        for old, new in [("depth = 256", "depth = 300"), ("area = 750", "area = 0"),
+                         ('ports = "1rw"', 'ports = "3w"'), ("fake_1rw_256x32", "fake_1rw_256x16"),
+                         ("width = 16", ""), ("mux_level_ps", "other")]:
+            with self.subTest(new=new), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder, "macros.toml")
+                self.assertIn(old, text)
+                path.write_text(text.replace(old, new, 1))
+                self.assertEqual(run_main("--depth", 8, "--width", 8, "--ports", "1rw",
+                                          "--max-ns", 1, "--macros", path)[0], 2)
+
+    def test_report_in_readme_is_real_and_files_are_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code, out, _ = run_main("--depth", 1000, "--width", 40, "--ports", "1rw",
+                                    "--max-ns", "0.75", "--out", folder)
+            self.assertEqual(code, 0)
+            self.assertIn(out, (HERE / "README.md").read_text())
+            files = {p.name: p.read_text() for p in Path(folder).iterdir()}
+        self.assertEqual(set(files), {"mem_1000x40_1rw.v", "fake_1rw_512x32_sim.v"})
+        for text in [out, *files.values()]:
+            self.assertIn("MADE-UP MACROS", text)
+
+
+class Test3Verilog(unittest.TestCase):
+    def check(self, spec, macro, shape):
+        best, wrapper, model = build(spec, macro)
+        self.assertEqual((best.rows, best.cols), shape)
+        result = simulate(spec, best, wrapper, model)
+        self.assertTrue(result.startswith("PASS"), result)
+        counts = dict(re.findall(r"(\w+)=(\d+)", result))
+        self.assertGreater(int(counts["reads"]), 500)
+        self.assertGreater(int(counts["idle"]), 100)  # read data must hold when there is no read
+        if spec.ports == "1r1w":
+            self.assertGreater(int(counts["same"]), 100)  # read and write of one address
+
+    def test_shapes(self):
+        for ports, macro in SMALL.items():
+            for depth, width, shape in [
+                (8, 4, (1, 1)),     # one macro exactly
+                (5, 3, (1, 1)),     # smaller than one macro
+                (1, 1, (1, 1)),
+                (8, 8, (1, 2)),     # wider
+                (32, 4, (4, 1)),    # deeper
+                (16, 12, (2, 3)),   # both
+                (20, 4, (3, 1)),    # 3 banks: addresses 24 to 31 have no bank
+                (37, 11, (5, 3)),   # nothing is a power of two
+            ]:
+                with self.subTest(ports=ports, depth=depth, width=width):
+                    self.check(Spec(depth, width, ports, 999), macro, shape)
+
+    def test_every_macro_in_the_list(self):
+        for macro in memsel.load_macros(HERE / "macros.toml")[0]:
+            with self.subTest(macro=macro.name):
+                spec = Spec(macro.depth + 1, macro.width + 1, macro.ports, 9999)
+                self.check(spec, macro, (2, 2))
+
+    def test_testbench_catches_broken_verilog(self):
+        for ports, macro in SMALL.items():
+            spec = Spec(20, 8, ports, 999)
+            best, wrapper, model = build(spec, macro)
+            # Each bug: name, what to find, what to put there.
+            bugs = [
+                ("bank select not registered",
+                 r"always @\(posedge clk\) if \(.*\) read_bank <=", "always @* read_bank ="),
+                ("bank select moves without a read", r"if \(.*\) read_bank", "read_bank"),
+                ("write data columns swapped",
+                 r"(col0 [^;]*wdata_padded)\[3:0\]", r"\1[7:4]"),
+                ("read data columns swapped",
+                 r"assign rdata =[^;]*;", lambda m: re.sub(
+                     r"(bank\d_rdata)\[7:0\]", r"{\1[3:0], \1[7:4]}", m[0])),
+                ("write goes to every bank", r" && w?addr\[4:3\] == \d", ""),
+                ("two banks mixed up", r"read_bank == 1 \? bank1", "read_bank == 1 ? bank2"),
+            ]
+            for name, find, put in bugs:
+                with self.subTest(ports=ports, bug=name):
+                    broken, count = re.subn(find, put, wrapper)
+                    self.assertGreater(count, 0, "the bug was not planted")
+                    self.assertIn("FAIL", simulate(spec, best, broken, model))
+            if ports == "1r1w":  # the rule for a read and a write of one address
+                broken = model.replace("mem[raddr]", "(we && waddr == raddr) ? wdata : mem[raddr]")
+                self.assertNotEqual(broken, model)
+                self.assertIn("FAIL", simulate(spec, best, wrapper, broken))
+
+
+if __name__ == "__main__":
+    unittest.main()
