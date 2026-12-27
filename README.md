@@ -35,7 +35,7 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 - The FIFO with the transmitter behind it: a byte that goes in comes out on the pin once, in order and unchanged, for any number of steps. By induction, for four sizes: `make formal-top`. Pages with interview questions: [proof](docs/checks/fifo-top-proof.md), [covers](docs/checks/fifo-covers.md), [coverage](docs/checks/fifo-coverage.md)
 - [SystemVerilog assertions](tb/sv/) bound into the FIFO, run with Verilator. Each of the 14 fails for at least one planted bug: `make sva sva-bugs` (in this folder)
 
-**3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 74 of 74 planted bugs are caught: `make mutants`. [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
+**3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 74 of 74 planted bugs are caught: `make mutants`. Pages on its checks, with interview questions: [proof](regforge/docs/checks/formal.md), [reachability](regforge/docs/checks/reachability.md), [coverage](regforge/docs/checks/coverage.md). [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
 
 **4. [can](can/): a CAN 2.0 node with arbitration, error frames and bus-off**, compared bit by bit with separate C and Python code and tested on one simulated bus with the OpenCores CAN core. It also sits in the small RISC-V computer: [two of them](riscv/CAN.md) exchange 4,095 byte messages over one simulated wire. That computer nearly fills the FPGA: 95 % of the logic cells and every block RAM, by a tool estimate. In simulation only.
 

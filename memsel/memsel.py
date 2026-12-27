@@ -222,11 +222,12 @@ def ns_to_ps(text):
     """Decimal is exact. With float, 1.001 ns would become 1000 ps, not 1001."""
     try:
         ns = Decimal(text)
-        if 0 < ns <= MAX_PS // 1000:  # checked first: int() of 1e100000000 never ends
+        # Checked first: int() of 1e100000000 never ends. Below 1 ps would be 0 ps.
+        if Decimal("0.001") <= ns <= MAX_PS // 1000:
             return int(ns * 1000)
     except InvalidOperation:
         pass
-    raise argparse.ArgumentTypeError(f"must be a time above 0 and up to {MAX_PS // 1000} ns")
+    raise argparse.ArgumentTypeError(f"must be a time from 0.001 to {MAX_PS // 1000} ns")
 
 
 def main(argv=None):

@@ -173,6 +173,13 @@ class Test2Selection(unittest.TestCase):
     def test_limit_in_ps_is_exact(self):
         self.assertEqual(memsel.ns_to_ps("1.001"), 1001)
 
+    def test_limit_below_1_ps(self):
+        good = ["--depth", 64, "--width", 8, "--ports", "1rw", "--max-ns"]
+        code, _, err = run_main(*good, "0.0009")  # cut to 1 ps steps this would be 0
+        self.assertEqual(code, 2)
+        self.assertIn("argument --max-ns: must be a time from 0.001 to 1000 ns", err)
+        self.assertEqual(run_main(*good, "0.001")[0], 1)  # allowed, but no macro fits
+
     def test_bad_macro_file(self):
         text = (HERE / "macros.toml").read_text()
         for old, new, message in [
