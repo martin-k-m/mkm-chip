@@ -10,6 +10,7 @@ A small program runs on the RISC-V computer in simulation, then on its synthesiz
 
 ```sh
 git clone https://github.com/martin-k-m/mkm-chip && cd mkm-chip/riscv
+sudo apt update                                  # Ubuntu
 sudo apt install make python3 iverilog yosys     # Ubuntu
 make demo
 ```
@@ -76,6 +77,7 @@ Use Linux: Ubuntu, or Ubuntu under WSL2 on Windows. Run these commands in the to
 Needs `make`, `iverilog`, `yosys` and `python3`. The formal checks also need `z3`. The older z3 in Ubuntu 24.04 is much slower on these questions, so take it from PyPI. The Python scripts use the standard library only.
 
 ```sh
+sudo apt update
 sudo apt install make git iverilog yosys python3 python3-venv
 python3 -m venv ~/z3env
 ~/z3env/bin/pip install z3-solver==5.5.0.0
@@ -125,7 +127,7 @@ Without `REPORT=` it places and routes again, which needs the pinned yosys and n
 
 **Some targets take long.** Times from the CI runs of 26 and 27 December 2026: `make mutation` 12 minutes, `make formal` 3, `make formal-top` 4 to 5. In `riscv/`: `make trap-bugs` 13, `make mutants` 25, `make timing` 29, and `make formal`, `formal-ram`, `formal-traps` and `formal-traps-ram` 12 to 23 each. Those last four also need `sby` and `bitwuzla` ([riscv/README.md](riscv/README.md#run-it)).
 
-**On a Mac** (`brew install icarus-verilog yosys z3 verilator python`): CI runs `make sva`, `make sva-bugs` and the saved `sta` report above on macOS. `make synth`, `make fifo-sim` and `make -C memsel demo` were also tried on one Mac (27 December, Icarus Verilog 13.0). The other targets at the top and in `regforge/` were not tried there. In `riscv/`, `make setup` fetches a compiler for x86-64 Linux, so `tests`, `random`, `traps`, `mutants` and the other targets that need it want Linux.
+**On a Mac** (`brew install icarus-verilog yosys z3 verilator python`): CI runs `make sva`, `make sva-bugs`, the saved `sta` report above, and the `regforge/` build, tests, planted bugs, proofs and coverage on macOS. `make synth`, `make fifo-sim` and `make -C memsel demo` were also tried on one Mac (27 December, Icarus Verilog 13.0). The other targets at the top were not tried there. In `riscv/`, `make setup` fetches a compiler for x86-64 Linux, so `tests`, `random`, `traps`, `mutants` and the other targets that need it want Linux.
 
 ## UART results (one run on 22 Dec 2026, Icarus Verilog and yosys on Ubuntu under WSL2)
 
