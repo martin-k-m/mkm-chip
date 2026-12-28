@@ -1,7 +1,9 @@
 # iCEBreaker, first hour. TOP is blink, uart or soc.
 #   make sim            simulate all three (iverilog)
 #   make synth          synthesize all three and print the cell counts (yosys)
-#   make pnr time pack  place and route, timing, bitstream (nextpnr, icetime, icepack)
+#   make pnr            place and route (nextpnr)
+#   make time           icetime's timing check. Fails on the soc, every time: see README.md
+#   make pack           bitstreams (icepack). Does not run the icetime check
 #   make flash TOP=blink   write one to the board (iceprog). Needs the board.
 TOP  ?= blink
 TOPS := blink uart soc
@@ -39,6 +41,9 @@ $(eval $(call SYNTH,blink,))
 $(eval $(call SYNTH,uart,))
 $(eval $(call SYNTH,soc,$(HEX)))
 
+# Without this a failed nextpnr leaves its .asc behind, and the next run packs it.
+.DELETE_ON_ERROR:
+
 # nextpnr stops with an error if 12 MHz is not met. Do not add --timing-allow-fail
 # to get a bitstream: try another seed (rm build/soc.asc; make pnr SEED=2) and read the
 # report. icetime (make time) is stricter and fails on the soc: see README.md.
@@ -46,7 +51,8 @@ $(B)/%.asc: $(B)/%.json icebreaker.pcf
 	nextpnr-ice40 -q --up5k --package sg48 --pcf icebreaker.pcf --freq 12 --seed $(SEED) \
 	    --json $< --asc $@ --report $(B)/$*.report.json --log $(B)/$*.pnr.log
 $(B)/%.rpt: $(B)/%.asc
-	icetime -d up5k -P sg48 -c 12 -mtr $@ $<
+	icetime -d up5k -P sg48 -c 12 -mtr $@.part $<
+	mv $@.part $@
 $(B)/%.bin: $(B)/%.asc
 	icepack $< $@
 
@@ -55,7 +61,7 @@ synth: $(TOPS:%=$(B)/%.json)
 pnr: $(TOPS:%=$(B)/%.asc)
 	@for t in $(TOPS); do echo "== $$t"; grep -E 'ICESTORM_(LC|RAM):' $(B)/$$t.pnr.log; grep 'Max frequency' $(B)/$$t.pnr.log | tail -1; done
 time: $(TOPS:%=$(B)/%.rpt)
-	@for t in $(TOPS); do echo "== $$t"; grep -E 'Total path delay|Checking' $(B)/$$t.rpt; done
+	@for t in $(TOPS); do echo "== $$t"; grep 'Total path delay' $(B)/$$t.rpt; done
 pack: $(TOPS:%=$(B)/%.bin)
 
 flash: $(B)/$(TOP).bin

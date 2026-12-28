@@ -30,8 +30,9 @@ module tb_blink;
         btn_n = 0; repeat (5) @(negedge clk);
         if (led !== 0 || ledr_n !== 1'b0) errors = errors + 1;
         if (flips < 40) errors = errors + 1;
-        if (errors) $display("FAIL blink: %0d errors", errors);
-        else $display("PASS blink: 40 steps in order, probe[0] changes every 6 clocks, button clears");
-        $finish(errors != 0);
+        // $fatal, not $finish(1): only $fatal gives vvp an exit status that stops make
+        if (errors) $fatal(1, "FAIL blink: %0d errors", errors);
+        $display("PASS blink: 40 steps in order, probe[0] changes every 6 clocks, button clears");
+        $finish(0);
     end
 endmodule

@@ -27,11 +27,9 @@ module tb_uart_echo;
             line_in = 1; #(BIT);
         end
         #(BIT * 30);
-        if (got != 256 || errors != 0 || ledr_n !== 1'b1) begin
-            $display("FAIL uart echo: %0d bytes, %0d errors, ledr_n=%b", got, errors, ledr_n);
-            $finish(1);
-        end
+        if (got != 256 || errors != 0 || ledr_n !== 1'b1)
+            $fatal(1, "FAIL uart echo: %0d bytes, %0d errors, ledr_n=%b", got, errors, ledr_n);
         $display("PASS uart echo: 256 of 256 bytes back, in order");
-        $finish;
+        $finish(0);
     end
 endmodule

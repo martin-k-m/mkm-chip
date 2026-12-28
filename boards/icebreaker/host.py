@@ -37,7 +37,10 @@ def echo(port):
 def soc(port):
     port.reset_input_buffer()
     input("Press Enter here, then press the board's user button once. ")
+    print("Waiting up to 30 seconds for the greeting.")
+    port.timeout = 30
     got = port.read_until(b"\n> ")
+    port.timeout = 3
     print(got.decode("ascii", "replace"))
     greeted = got.endswith(GREETING)
     print("PASS: greeting" if greeted else "FAIL: the greeting is wrong or missing")

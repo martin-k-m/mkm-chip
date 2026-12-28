@@ -26,7 +26,7 @@ Why this one:
 - Two LEDs and a button on the board, five more LEDs on the break-off part, and Pmod sockets to probe signals.
 - yosys, nextpnr-ice40 and icestorm are Ubuntu packages.
 
-Cheaper: the [UPduino v3.1](https://www.tindie.com/products/tinyvision_ai/upduino-v31-low-cost-lattice-ice40-fpga-board/) has the same FPGA for USD 36 (seller away until 1 Jan 2027). Its pins differ, so these files would need a new pin file and a new check of how its serial port is wired.
+Cheaper: the [UPduino v3.1](https://www.tindie.com/products/tinyvision_ai/upduino-v31-low-cost-lattice-ice40-fpga-board/) has the same FPGA for USD 36 on 27 Dec 2026 (seller away then, until 1 Jan 2027). Its pins differ, so these files would need a new pin file and a new check of how its serial port is wired.
 
 ## What to buy besides it
 
@@ -40,30 +40,31 @@ No scope is needed. A school lab scope does the same job if you have one.
 
 ## Pins
 
-[icebreaker.pcf](icebreaker.pcf) copies the numbers from the vendor's [icebreaker.pcf at commit 92f9dae (the vendor moved to Codeberg)](https://codeberg.org/icebreaker-fpga/icebreaker-verilog-examples/src/commit/92f9dae53460b6c98c28e0537ba1584f0051b6a8/icebreaker/icebreaker.pcf). The on-board LEDs light at 0. The break-off LEDs light at 1, going by the vendor's `blink_count_shift` example.
+[icebreaker.pcf](icebreaker.pcf) copies the numbers from the vendor's [icebreaker.pcf at commit 92f9dae (the vendor moved to Codeberg)](https://codeberg.org/icebreaker-fpga/icebreaker-verilog-examples/src/commit/92f9dae53460b6c98c28e0537ba1584f0051b6a8/icebreaker/icebreaker.pcf). The on-board LEDs light at 0 and the break-off LEDs at 1, as the vendor's [hardware README](https://codeberg.org/icebreaker-fpga/icebreaker) says they are wired.
 
 ## Set up and build
 
 ```sh
-sudo apt install make iverilog yosys nextpnr-ice40 fpga-icestorm python3-serial
-cd boards/icebreaker
+sudo apt install git make iverilog yosys nextpnr-ice40 fpga-icestorm python3-serial usbutils
+git clone https://github.com/martin-k-m/mkm-chip
+cd mkm-chip/boards/icebreaker
 make sim      # the three testbenches, each must print PASS
 make synth    # cell counts
 make pnr      # place and route, nextpnr timing
-make time     # icetime, a second timing estimate (stops on the soc, see below)
+make time     # icetime, a second timing estimate (fails on the soc, see below)
 make pack     # build/blink.bin, build/uart.bin, build/soc.bin
 ```
 
-`make soc` place and route took many minutes on a busy laptop. The others take seconds.
+`make pnr` took about two minutes on a busy laptop, nearly all of it for the computer.
 
 ## Flash
 
-`make flash TOP=blink` runs `iceprog build/blink.bin`, which writes the board's SPI flash, so the design stays after power off. Then `TOP=uart`, then `TOP=soc`.
+`make flash TOP=blink` runs `iceprog build/blink.bin`, which writes the board's SPI flash, so the design stays after power off. Then `TOP=uart`, then `TOP=soc`. `make flash` does not run the icetime check, which the computer fails.
 
 The board's USB chip has two ports. The first programs, the second is the serial port: `/dev/ttyUSB1` on Linux if nothing else is plugged in.
 
-- **Linux:** if `iceprog` says it cannot find the device, run it with `sudo`.
-- **WSL2:** WSL does not see USB by itself. Install [usbipd-win](https://github.com/dorssel/usbipd-win), then in an administrator PowerShell: `usbipd list`, `usbipd bind --busid X-Y`, `usbipd attach --wsl --busid X-Y`. This was not tried with this board.
+- **Linux:** if `iceprog` says it cannot find the device, run it with `sudo`. If `host.py` says permission denied on the serial port, run `sudo usermod -aG dialout $USER`, then log out and in.
+- **WSL2:** WSL does not see USB by itself. Install [usbipd-win](https://github.com/dorssel/usbipd-win), then in an administrator PowerShell: `usbipd list`, `usbipd bind --busid X-Y`, `usbipd attach --wsl --busid X-Y`. If no `/dev/ttyUSB1` appears, try `sudo modprobe ftdi_sio`. None of this was tried with this board.
 
 ## Check each step
 
@@ -105,7 +106,7 @@ The analyser's own clock is the reference and a cheap one is not calibrated. Do 
 | `probe[1]` bit time | about 8.68 us | what the PC's side really sends. A difference of a few percent from `probe[0]` would break the link |
 | start of `probe[1]` to start of `probe[0]`, one byte after a pause | about **82.7 us** (simulation: 82.71) | the receiver answers in the middle of the stop bit, as in the Verilog. Much longer: something else is buffering |
 
-The 9-bit span is 78 us, so one sample is about 0.05 % of it. On this board the FPGA clock comes from the same 12 MHz crystal as the USB chip ([vendor README](https://github.com/icebreaker-fpga/icebreaker)), so a working echo says little about clock accuracy.
+The 9-bit span is 78 us, so one sample is about 0.05 % of it. On this board the FPGA clock comes from the same 12 MHz crystal as the USB chip ([vendor README](https://codeberg.org/icebreaker-fpga/icebreaker)), so a working echo says little about clock accuracy.
 
 In simulation the receiver takes back-to-back bytes from a sender that is 4 % slow to 5 % fast or so (see the [main README](../../README.md#uart-results-one-run-on-22-dec-2026-icarus-verilog-and-yosys-on-ubuntu-under-wsl2)). A board does not test those limits unless you change the baud rate on the PC.
 
@@ -118,7 +119,7 @@ The clock is 12 MHz: **83.33 ns** per cycle. Results from this folder's build:
 | nextpnr, after routing | 12.43 MHz (80.47 ns path) | 12.59 MHz | passes, by about 3 to 5 % |
 | icetime (`make time`) | 11.91 MHz (83.96 ns) | 11.82 MHz (84.61 ns) | **fails, by about 1 to 2 %** |
 
-**Timing is not settled.** The two tools disagree about whether the computer meets 12 MHz. icetime says in its report that its estimate is conservative. Blink and UART pass both with a wide margin. The repository's [riscv README](../../riscv/README.md) also records that this depends on the tool version. `make pack` still writes `soc.bin`; treat it as a build with no margin. To try another placement: `rm build/soc.asc && make pnr SEED=3`.
+**Timing is not settled.** The two tools disagree about whether the computer meets 12 MHz. icetime says in its report that its estimate is conservative. Blink and UART pass both with a wide margin. The repository's [riscv README](../../riscv/README.md) also records that this depends on the tool version. `make time` fails every time on the computer and keeps the report in `build/soc.rpt.part`. `make pack` still writes `soc.bin`; treat it as a build with no margin. To try another placement: `rm build/soc.asc && make pnr SEED=3`.
 
 What a board run can show:
 
@@ -143,7 +144,7 @@ Ubuntu 26.04 under WSL2, yosys 0.52, nextpnr-ice40 0.9, Icarus Verilog 12.0, 27 
 | Top | Simulation | SB_LUT4 | Flip-flops | Logic cells of 5280 | Block RAM of 30 | nextpnr Fmax | icetime Fmax |
 |---|---|---|---|---|---|---|---|
 | `top_blink` | pass | 35 | 33 | 41 | 0 | 71.79 MHz | 72.84 MHz |
-| `top_uart` | pass | 96 | 71 | 146 | 0 | 39.64 MHz | 39.21 MHz |
+| `top_uart` | pass | 96 | 71 | 146 | 0 | 39.64 MHz | 40.06 MHz |
 | `top_soc` (seed 1) | pass | 3224 | 1040 | 3921 | 26 | 12.43 MHz | 11.91 MHz |
 
 The simulations check the source Verilog, not the placed netlist. `rv32_core` and the UART are the files in [riscv/rtl](../../riscv/rtl/) and [rtl](../../rtl/).
