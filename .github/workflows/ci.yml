@@ -46,5 +46,9 @@ jobs:
       - run: make formal-top
       - run: make formal-top-covers
       - run: make formal-top-bugs
+      - run: make formal-rx
+      - run: make formal-rx-limits
+      - run: make formal-rx-covers
+      - run: make formal-rx-bugs
       - name: The figure matches the saved counterexample
         run: make formal-plot && git diff --exit-code docs/img

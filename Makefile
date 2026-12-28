@@ -120,6 +120,24 @@ formal-top-covers:
 formal-top-bugs:
 	python3 tools/uart_fifo_formal.py bugs
 
+# ---- formal check of the receiver against a sender with another baud rate -----
+#   make formal-rx         induction: every byte arrives once, with no framing error
+#   make formal-rx-limits  a sender one clock outside the range must fail
+#   make formal-rx-covers  shortest and longest bits, and two frames with no pause
+#   make formal-rx-bugs    7 planted bugs, each one must be noticed
+.PHONY: formal-rx formal-rx-limits formal-rx-covers formal-rx-bugs
+formal-rx:
+	python3 tools/uart_rx_formal.py proof
+
+formal-rx-limits:
+	python3 tools/uart_rx_formal.py limits
+
+formal-rx-covers:
+	python3 tools/uart_rx_formal.py covers
+
+formal-rx-bugs:
+	python3 tools/uart_rx_formal.py bugs
+
 # ---- formal check of the FIFO (yosys, yosys-smtbmc, z3) ----------------------
 #   make formal         properties of the FIFO: bounded search, covers, induction
 #   make formal-bugs    planted bugs: which ones give a counterexample

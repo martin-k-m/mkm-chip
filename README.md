@@ -34,6 +34,7 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 - The FIFO's safety properties hold for any number of steps at depth 4 and 16, by induction, under the assumptions below: `make formal`
 - 80,000 words crossed the two clocks in order, at 100 pairs of clock periods: `make fifo-sim`
 - The FIFO with the transmitter behind it: a byte that goes in comes out on the pin once, in order and unchanged, for any number of steps. By induction, for four sizes: `make formal-top`. Pages with interview questions: [proof](docs/checks/fifo-top-proof.md), [covers](docs/checks/fifo-covers.md), [coverage](docs/checks/fifo-coverage.md)
+- The UART receiver gets every byte from a sender with another baud rate, once and with no framing error, for any number of bytes. By induction. At 100 clocks per bit each sender bit may last 96 to 105 clocks, and 95 or 106 fail: `make formal-rx formal-rx-limits` ([what it proves](docs/checks/uart-rx-proof.md))
 - [SystemVerilog assertions](tb/sv/) bound into the FIFO, run with Verilator. Each of the 14 fails for at least one planted bug: `make sva sva-bugs` (in this folder)
 
 **3. [regforge](regforge/): a register generator.** One register map in; a register block (simple bus or AMBA APB), a C header and a testbench out. 74 of 74 planted bugs are caught: `make mutants`. Pages on its checks, with interview questions: [proof](regforge/docs/checks/formal.md), [reachability](regforge/docs/checks/reachability.md), [coverage](regforge/docs/checks/coverage.md). [uvm](uvm/) tests its APB block with a UVM-style testbench in Python.
@@ -66,6 +67,7 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 | `formal/uart_tx_fifo_props.vh`, `tools/uart_fifo_formal.py` | the same kind of check for `uart_tx_fifo`, from the input port to the pin, and 11 planted bugs |
 | `tb/tb_uart_tx_fifo_random.v` | second testbench of the top module: random clocks, pauses, resets in the middle of traffic |
 | `tb/fifo_cover.v`, `tools/fifo_coverage.py` | which cases each FIFO testbench reaches, and which none reaches |
+| `formal/uart_rx_props.vh`, `tools/uart_rx_formal.py` | the receiver against a model of a sender with another baud rate, and 7 planted bugs |
 | `tools/plot_formal.py` | draws the counterexample figure from `formal/binary-pointers-trace.json` |
 | `tb/sv/` | SystemVerilog assertions and covers on the FIFO, their testbench and planted bugs ([README](tb/sv/README.md)) |
 | `Makefile` | `make sim`, `make synth`, `make mutation`, `make wave`, `make fifo`, `make plot`, `make formal`, `make sva` |
