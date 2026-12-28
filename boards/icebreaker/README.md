@@ -55,7 +55,7 @@ make time     # icetime, a second timing estimate (fails on the soc, see below)
 make pack     # build/blink.bin, build/uart.bin, build/soc.bin
 ```
 
-`make pnr` took about two minutes on a busy laptop, nearly all of it for the computer.
+`make pnr` is the slow step, nearly all of it for the computer. On a busy laptop it took two minutes in one run and many minutes in another.
 
 ## Flash
 
