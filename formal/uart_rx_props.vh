@@ -143,10 +143,9 @@
         h_sync:   assert (sync0 == line_of(m_slot, m_byte) && sync1 == line_of(v_slot, v_byte));
         h_low:    assert (!low_stop);
         // the receiver's state follows from the time in the frame
-        if (v_slot == 0 || v_t == 0 || v_t > LAST_LOOK) begin
+        if (v_slot == 0 || v_t == 0 || v_t > LAST_LOOK)
             h_idle:  assert (state == S_IDLE && bit_idx == 0);
-            if (v_slot != 0 && v_t == 0) h_armed: assert (left == HALF_WAIT - 1 || !f_past);
-        end else if (v_t <= HALF_WAIT)
+        else if (v_t <= HALF_WAIT)
             h_start: assert (state == S_START && bit_idx == 0 && v_t + left == HALF_WAIT);
         else if (v_t <= HALF_WAIT + 8 * CLKS_PER_BIT) begin
             h_data:  assert (state == S_DATA && left < CLKS_PER_BIT

@@ -23,7 +23,7 @@ K = 4                                        # length of the induction step
 BASE_STEPS = 12                              # base case of the induction
 SIZES = [int(a) for a in os.environ.get("RX_SIZES", "8,16,32,100,868").split(",")]                # CLKS_PER_BIT; 868 is 115200 baud at 100 MHz
 LIMIT_SIZES = [8, 16, 32, 100]
-COVER_SIZE = 20
+COVER_SIZE = 100                             # one of SIZES, with a short and a long bit that differ
 BUG_SIZE = 8
 
 # name, text to find once, new text. Two that are not here, because this proof cannot see
