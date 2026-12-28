@@ -1,0 +1,18 @@
+# iCEBreaker v1.0 / v1.1 (iCE40 UP5K, SG48).
+# Every pin number is copied from the board vendor's own file, commit 0047b20:
+# https://github.com/icebreaker-fpga/icebreaker-verilog-examples/blob/0047b20cdfda11de77df6ac457f944837e57891f/icebreaker/icebreaker.pcf
+# Only the signal names are changed. The vendor name is in the comment.
+# One file for the three tops: -nowarn skips a line whose signal a top does not have.
+set_io -nowarn clk     35   # CLK, 12 MHz
+set_io -nowarn uart_rx  6   # RX, from the USB chip
+set_io -nowarn uart_tx  9   # TX, to the USB chip
+set_io -nowarn btn_n   10   # BTN_N, the user button, 0 = pressed
+set_io -nowarn ledr_n  11   # LEDR_N, on-board red LED, lit at 0
+set_io -nowarn ledg_n  37   # LEDG_N, on-board green LED, lit at 0
+set_io -nowarn led[0]  26   # LED1, break-off Pmod, lit at 1
+set_io -nowarn led[1]  27   # LED2
+set_io -nowarn led[2]  25   # LED3
+set_io -nowarn led[3]  23   # LED4
+set_io -nowarn led[4]  21   # LED5
+set_io -nowarn probe[0]  4  # P1A1, Pmod 1A, for a logic analyser
+set_io -nowarn probe[1]  2  # P1A2, Pmod 1A
