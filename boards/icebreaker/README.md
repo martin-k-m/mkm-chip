@@ -40,7 +40,7 @@ No scope is needed. A school lab scope does the same job if you have one.
 
 ## Pins
 
-[icebreaker.pcf](icebreaker.pcf) copies the numbers from the vendor's [icebreaker.pcf at commit 0047b20](https://github.com/icebreaker-fpga/icebreaker-verilog-examples/blob/0047b20cdfda11de77df6ac457f944837e57891f/icebreaker/icebreaker.pcf). The on-board LEDs light at 0. The break-off LEDs light at 1, going by the vendor's `blink_count_shift` example.
+[icebreaker.pcf](icebreaker.pcf) copies the numbers from the vendor's [icebreaker.pcf at commit 92f9dae (the vendor moved to Codeberg)](https://codeberg.org/icebreaker-fpga/icebreaker-verilog-examples/src/commit/92f9dae53460b6c98c28e0537ba1584f0051b6a8/icebreaker/icebreaker.pcf). The on-board LEDs light at 0. The break-off LEDs light at 1, going by the vendor's `blink_count_shift` example.
 
 ## Set up and build
 
