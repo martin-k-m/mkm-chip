@@ -20,6 +20,14 @@ jobs:
       - run: make fifo-coverage
       - run: make fifo-coverage-bugs
       - run: make -C memsel test
+      - run: make -C boards/icebreaker sim
+      - name: try.py sends a line to the simulated computer and gets it back
+        run: |
+          set -o pipefail
+          python3 boards/icebreaker/try.py "ci check" | grep -x "It sends back: CI CHECK"
+          # a sender 4 % fast must lose one byte: shows --speed still does something
+          python3 boards/icebreaker/try.py "the quick brown fox jumps over the lazy dog 0123456789" --speed 4 |
+            grep -x "It sends back: THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 01234567!9"
       - name: The figure matches the simulation
         run: make plot && git diff --exit-code docs/img
       - name: Every latch check refuses a latch (Ubuntu's yosys)
