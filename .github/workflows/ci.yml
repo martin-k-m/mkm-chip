@@ -20,6 +20,9 @@ jobs:
       - run: make fifo-coverage
       - run: make fifo-coverage-bugs
       - run: make -C memsel test
+      - run: make -C boards/icebreaker sim
+      - name: try.py sends a line to the simulated computer and gets it back
+        run: python3 boards/icebreaker/try.py "ci check" | grep -x "It sends back: CI CHECK"
       - name: The figure matches the simulation
         run: make plot && git diff --exit-code docs/img
       - name: Every latch check refuses a latch (Ubuntu's yosys)

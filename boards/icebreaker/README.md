@@ -6,6 +6,38 @@ Three small designs for one cheap FPGA board, a host script, and what to measure
 
 Built with Claude Code.
 
+## Try it without a board (ten minutes)
+
+This runs the same Verilog that would go on the board, in simulation: a RISC-V core, its memory and the serial port. You need Python 3 and Icarus Verilog (`sudo apt install iverilog`, or `brew install icarus-verilog` on a Mac). Each run takes a few seconds.
+
+```sh
+git clone https://github.com/martin-k-m/mkm-chip
+cd mkm-chip/boards/icebreaker
+python3 try.py "hello there"
+```
+
+The computer prints its greeting and a list of primes, then sends your text back in capitals. The program it runs is [hello.c](../../riscv/sw/soc/hello.c).
+
+Now break the serial link. `--speed` makes your side send faster (or slower, with a minus) than 115200 baud. Run each line and guess the result first.
+
+```sh
+T="the quick brown fox jumps over the lazy dog 0123456789"
+python3 try.py "$T" --speed -4
+python3 try.py "$T" --speed 4
+python3 try.py "$T" --speed 6
+```
+
+<details>
+<summary>What happens, and why</summary>
+
+- **-4 %:** every byte comes back. There is no clock wire, so the receiver restarts its count at each start bit. The error only adds up over ten bits.
+- **+4 %:** each byte is read correctly, but near the end one is lost and `!` appears. You send faster than the computer can send the echo, so it falls further behind with every byte until a byte arrives before the last one was read. The UART holds only one. A short text does not show this.
+- **+6 %:** mostly `?`. The receiver takes its last sample 9.5 of its own bit times after the start edge. By then your stop bit is over and the next start bit has begun.
+
+The receiver on its own is proved for a range of sender speeds in [uart-rx-proof.md](../../docs/checks/uart-rx-proof.md), at five sizes. This design uses 104 clocks per bit, which is not one of them.
+
+</details>
+
 ## The board
 
 **[1BitSquared iCEBreaker](https://1bitsquared.com/products/icebreaker)** (Lattice iCE40 UP5K, SG48, 12 MHz clock). Prices checked on 27 Dec 2026, before shipping and tax:
