@@ -27,6 +27,8 @@ python3 try.py "$T" --speed 4
 python3 try.py "$T" --speed 6
 ```
 
+In the reply, `!` means the computer lost a byte and `?` means it saw a bad stop bit. A `.` can also be `try.py` standing in for a byte that cannot be printed.
+
 <details>
 <summary>What happens, and why</summary>
 
@@ -34,7 +36,7 @@ python3 try.py "$T" --speed 6
 - **+4 %:** each byte is read correctly, but near the end one is lost and `!` appears. You send faster than the computer can send the echo, so it falls further behind with every byte until a byte arrives before the last one was read. The UART holds only one. A short text does not show this.
 - **+6 %:** mostly `?`. The receiver takes its last sample 9.5 of its own bit times after the start edge. By then your stop bit is over and the next start bit has begun.
 
-The receiver on its own is proved for a range of sender speeds in [uart-rx-proof.md](../../docs/checks/uart-rx-proof.md), at five sizes. This design uses 104 clocks per bit, which is not one of them.
+The receiver on its own is proved in [uart-rx-proof.md](../../docs/checks/uart-rx-proof.md): for senders a few percent off at 32, 100 and 868 clocks per bit, and at 8 and 16 only for an exact sender. This design uses 104, which was not proved.
 
 </details>
 
