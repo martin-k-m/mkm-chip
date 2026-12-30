@@ -17,6 +17,11 @@
 // TRAP_WHEN compares the decision to trap in the checked clock. The other rules take
 // the core's own decision for the clocks before, which TRAP_WHEN checked there. That
 // spares the solver a second adder and comparison for every clock of the history.
+//
+// With IRQ there is also the machine external interrupt. rvfi_intr marks the first instruction of its
+// handler. The CSRs as that instruction sees them are the old ones with the interrupt applied: mepc
+// must be the pc at which the program would have gone on, which is what rvfi_pc_wdata of the
+// instruction before it said. The instruction that gave way has no record at all.
 // So the rules belong together: one of them alone says less. After reset every CSR is 0, except MPP, which always reads 3.
 module rvfi_traps_check (
     input clock, reset, check,
@@ -77,9 +82,16 @@ module rvfi_traps_check (
     end
 
     // ---- the CSRs
-    reg        mie, mpie;
-    reg [31:0] mtvec, mscratch, mepc, mcause, mtval;
-    reg [63:0] minstret;
+    // after_*: as the last instruction left them. Without it: as the instruction in this record sees them.
+    reg         after_mie, after_mpie, meie;
+    reg  [31:0] after_mepc, after_mcause, after_mtval, after_pc;
+    wire        mie    = rvfi_intr ? 1'b0         : after_mie;
+    wire        mpie   = rvfi_intr ? after_mie    : after_mpie;
+    wire [31:0] mepc   = rvfi_intr ? after_pc     : after_mepc;
+    wire [31:0] mcause = rvfi_intr ? 32'h8000000B : after_mcause;
+    wire [31:0] mtval  = rvfi_intr ? 32'd0        : after_mtval;
+    reg  [31:0] mtvec, mscratch;
+    reg  [63:0] minstret;
 
     wire        is_csr     = op == 7'b1110011 && f3[1:0] != 2'b00;
     wire        csr_writes = f3[1:0] == 2'b01 || insn[19:15] != 5'd0;
@@ -105,9 +117,14 @@ module rvfi_traps_check (
             // the byte order, which is fixed here, and those of extensions
             12'h300: csr_old = 32'h1800 | (mpie << 7) | (mie << 3);
             12'h310: csr_fixed = 1'b1;
-            // "must always be implemented": mtvec, mip, mie. No interrupts, so mip and mie are 0
+            // "must always be implemented": mtvec, mip, mie. Without interrupts mip and mie are 0
             12'h305: csr_old = mtvec;
+`ifdef IRQ
+            12'h304: csr_old = meie << 11;
+            12'h344: ;                                     // the rule MIP looks at the value
+`else
             12'h344, 12'h304: csr_fixed = 1'b1;
+`endif
             // "must be implemented": mscratch, mepc, mcause. mtval: "read-write", no option to leave it out
             12'h340: csr_old = mscratch;
             12'h341: csr_old = mepc;
@@ -187,10 +204,12 @@ module rvfi_traps_check (
 
     always @(posedge clock)
         if (reset) begin
-            {mie, mpie} <= 2'b00;
-            {mtvec, mscratch, mepc, mcause, mtval} <= 160'd0;
+            {after_mie, after_mpie, meie} <= 3'b000;
+            {mtvec, mscratch, after_mepc, after_mcause, after_mtval} <= 160'd0;
             minstret <= 64'd0;
         end else if (rvfi_valid) begin
+            after_pc     <= rvfi_pc_wdata;
+            {after_mie, after_mpie, after_mepc, after_mcause, after_mtval} <= {mie, mpie, mepc, mcause, mtval};
             // Counts what retires. A written half replaces the count (Zicsr)
             if (!traps)
                 case ({is_csr && csr_writes, insn[31:20]})
@@ -199,22 +218,23 @@ module rvfi_traps_check (
                     default:         minstret <= minstret + 64'd1;
                 endcase
             if (traps) begin
-                mepc   <= pc;
-                mcause <= cause;
-                mtval  <= value;
-                mpie   <= mie;
-                mie    <= 1'b0;
+                after_mepc   <= pc;
+                after_mcause <= cause;
+                after_mtval  <= value;
+                after_mpie   <= mie;
+                after_mie    <= 1'b0;
             end else if (is_mret) begin
-                mie  <= mpie;
-                mpie <= 1'b1;
+                after_mie  <= mpie;
+                after_mpie <= 1'b1;
             end else if (is_csr && csr_writes)
                 case (insn[31:20])
-                    12'h300: begin mie <= csr_new[3]; mpie <= csr_new[7]; end
+                    12'h300: begin after_mie <= csr_new[3]; after_mpie <= csr_new[7]; end
+                    12'h304: meie     <= csr_new[11];
                     12'h305: mtvec    <= csr_new & ~32'd3;
                     12'h340: mscratch <= csr_new;
-                    12'h341: mepc     <= csr_new & ~32'd3;
-                    12'h342: mcause   <= csr_new;
-                    12'h343: mtval    <= csr_new;
+                    12'h341: after_mepc   <= csr_new & ~32'd3;
+                    12'h342: after_mcause <= csr_new;
+                    12'h343: after_mtval  <= csr_new;
                     default: ;
                 endcase
         end
@@ -264,6 +284,14 @@ module rvfi_traps_check (
         end
 `endif
 
+`ifdef IRQ
+    // The interrupt line two clocks ago, when with block RAM timing the instruction of this record was in EX.
+    // The first instruction of a handler finishes three clocks later than the one that gave way would have.
+    wire       line = rvfi_csr_mip_rdata[11];
+    reg  [2:0] line_before;
+    always @(posedge clock) line_before <= {line_before[1:0], line};
+`endif
+
     // ---- the rules, for the instruction that finishes in the checked clock
     wire quiet = op == 7'b0001111 || (op == 7'b1110011 && !is_csr);
     always @* if (!reset && check) begin
@@ -279,6 +307,21 @@ module rvfi_traps_check (
 `ifdef TRAP_QUIET     // a trap writes no register and no memory. Nor do ECALL to WFI and FENCE
         if (traps || quiet)           assert (rvfi_rd_addr == 5'd0);
         if (traps || quiet || is_csr) assert (rvfi_mem_wmask == 4'd0 && rvfi_mem_rmask == 4'd0);
+`endif
+`ifdef IRQ_WHEN       // an interrupt comes only when it is allowed, and goes to mtvec
+        if (rvfi_intr) assert (after_mie && meie && pc == mtvec);
+`ifdef BLOCK_RAM_TIMING                            // and exactly when the line is up: never late, never lost
+        if (rvfi_intr) assert (line_before[2]);
+        else           assert (!(after_mie && meie && line));
+`endif
+`endif
+`ifdef MIP            // mip shows the line in bit 11 and nothing else
+        assume (!traps && is_csr && insn[31:20] == 12'h344 && insn[11:7] != 5'd0);
+`ifdef BLOCK_RAM_TIMING
+        assert (rvfi_rd_wdata == line << 11);
+`else
+        assert ((rvfi_rd_wdata & ~32'h800) == 32'd0);
+`endif
 `endif
 `ifdef MCYCLE         // a read of mcycle or mcycleh gives the number of clocks
         assume (!traps && is_csr && insn[11:7] != 5'd0 && sure);

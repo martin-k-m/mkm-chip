@@ -17,6 +17,15 @@ module rvfi_wrapper (
     (* keep *) `rvformal_rand_reg        imem_accept, imem_answer, dmem_accept, dmem_answer;
     (* keep *) `rvformal_rand_reg [31:0] imem_free, dmem_free;
 
+    (* keep *) `rvformal_rand_reg        irq_free;
+`ifdef IRQ                            // the interrupt line does what the solver likes
+    wire irq = irq_free;
+    localparam IRQ = 1;
+`else
+    wire irq = 1'b0;
+    localparam IRQ = 0;
+`endif
+
     // A read was taken and not answered yet, and the value that it will get.
     (* keep *) reg        imem_owed, dmem_owed;
     (* keep *) reg [31:0] imem_value, dmem_value;
@@ -43,11 +52,11 @@ module rvfi_wrapper (
     end
 
 `ifdef LOAD_USE_2                     // the setting of the computer with CAN
-    rv32_core #(.LOAD_USE(2)) dut (
+    rv32_core #(.LOAD_USE(2), .IRQ(IRQ)) dut (
 `else
-    rv32_core dut (                   // default parameters: the predictor is on
+    rv32_core #(.IRQ(IRQ)) dut (      // default parameters: the predictor is on
 `endif
-        .clk(clock), .rst(reset),
+        .clk(clock), .rst(reset), .irq(irq),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),
         .dmem_req(dmem_req), .dmem_addr(dmem_addr), .dmem_wstrb(dmem_wstrb),
@@ -72,6 +81,27 @@ module rvfi_wrapper (
             trap_writes_no_memory:   assert (rvfi_mem_wmask == 4'd0);
             trap_writes_no_register: assert (rvfi_rd_addr == 5'd0);
         end
+    end
+
+    // The data memory sees each load and store of the reported instructions once, and no other. An
+    // access that is taken belongs to the instruction that is in WB from the next clock on.
+    // Without this rule an interrupted store that goes out anyway would only be noticed if its
+    // address does not exist.
+    reg         open;
+    reg  [69:0] access;
+    wire [69:0] taken    = {dmem_addr[31:2], {4{dmem_read}}, dmem_wstrb, dmem_read ? 32'd0 : dmem_wdata};
+    wire        touches  = (rvfi_mem_rmask | rvfi_mem_wmask) != 4'd0;
+    wire [69:0] reported = {rvfi_mem_addr[31:2], rvfi_mem_rmask, rvfi_mem_wmask,
+                            rvfi_mem_rmask != 4'd0 ? 32'd0 : rvfi_mem_wdata};
+    always @(posedge clock) begin
+        if (reset) open <= 1'b0;
+        else       open <= dmem_taken || (open && !rvfi_valid);
+        if (dmem_taken) access <= taken;
+    end
+    always @* if (!reset) begin
+        if (rvfi_valid) access_once_and_reported: assert (open == touches);
+        if (rvfi_valid && touches) access_as_reported: assert (access == reported);
+        if (dmem_taken) one_access_at_a_time: assert (!open || rvfi_valid);
     end
 
     // What the two memories did. Port 1 is data, port 0 instructions. A request

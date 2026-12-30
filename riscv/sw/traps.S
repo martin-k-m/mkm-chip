@@ -3,6 +3,9 @@
 # or 2 * (case number) + 1 at the first thing that is wrong.
 #
 #include "directed.h"
+#ifndef MIE_BITS
+#define MIE_BITS 0                  // IRQ = 0: mie keeps nothing. tools/irq.py says 0x800
+#endif
 
     .section .text.init
     .globl _start
@@ -25,7 +28,8 @@ _start:
     csrw misa, x5
     reads misa, 0x40000100          # RV32I
     csrw mie, x5
-    reads mie, 0
+    reads mie, MIE_BITS
+    csrw mie, x0
     csrw mip, x5
     reads mip, 0
     reads mhartid, 0

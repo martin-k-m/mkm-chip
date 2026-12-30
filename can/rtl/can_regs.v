@@ -1,4 +1,4 @@
-// can_regs: the CAN node behind eight words of memory, for a processor that polls.
+// can_regs: the CAN node behind eight words of memory, for a processor. It can poll STATUS, or use `irq`.
 //
 // Words only. Reading never changes anything.
 //
@@ -34,6 +34,7 @@
 //
 // Receiving. 2**FIFO_BITS frames wait in one block RAM of four words per frame. If it is full, the new
 // frame is lost and the old ones stay. There are no filters: software sees every frame.
+// `irq` is RX_FRAME, one clock later. It stays 1 until RX_NEXT has taken the last frame out.
 //
 // ENABLE = 0 holds the node in reset, empties both sides and keeps the pin recessive. That is so
 // from power-up on, before the first clock. The timing only changes while the node is off. One
@@ -50,6 +51,7 @@ module can_regs #(
     input  wire [2:0]  addr,                    // the word: bits 4 to 2 of the address
     input  wire [31:0] wdata,
     output wire [31:0] rdata,                   // in the clock after `read`
+    output reg         irq,
     input  wire        can_rx,
     output wire        can_tx
 );
@@ -159,6 +161,8 @@ module can_regs #(
             end
             if (rx_err | tx_err) last_error <= code + 3'd1;
         end
+
+    always @(posedge clk) irq <= any & ~off;
 
     // ---- the answer to a read -----------------------------------------------
     reg [31:0] state_word;

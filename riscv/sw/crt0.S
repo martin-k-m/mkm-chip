@@ -20,6 +20,7 @@ _start:
     sw   t1, 0(t0)
 1:  j    1b
 
+    .globl fault
     .align 2                        # mtvec has no room for the low two bits
 fault:
     la   t0, _fault_port

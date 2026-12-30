@@ -26,7 +26,7 @@ module core_pins #(
     end
 
     rv32_core #(.PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD)) core (
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(rst), .irq(1'b0),
         .imem_req(seen[0]), .imem_addr(seen[32:1]), .imem_ready(feed[0]),
         .imem_rvalid(feed[1]), .imem_rdata(feed[33:2]),
         .dmem_req(seen[33]), .dmem_addr(seen[65:34]), .dmem_wstrb(seen[69:66]),

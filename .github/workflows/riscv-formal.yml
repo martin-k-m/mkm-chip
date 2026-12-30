@@ -20,7 +20,9 @@ jobs:
       fail-fast: false
       matrix:
         target: [formal, formal-ram, formal-bugs, formal-traps, formal-traps-ram, formal-trap-bugs,
-                 formal-lu2, formal-ram-lu2, formal-bugs-lu2, formal-traps-lu2, formal-traps-ram-lu2, formal-trap-bugs-lu2]
+                 formal-lu2, formal-ram-lu2, formal-bugs-lu2, formal-traps-lu2, formal-traps-ram-lu2, formal-trap-bugs-lu2,
+                 formal-irq, formal-ram-irq, formal-traps-irq, formal-traps-ram-irq, formal-irq-bugs,
+                 formal-irq-lu2, formal-ram-irq-lu2, formal-traps-irq-lu2, formal-traps-ram-irq-lu2, formal-irq-bugs-lu2]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:

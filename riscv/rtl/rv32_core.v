@@ -44,6 +44,12 @@
 //     core, or hold the reset until the slowest read is answered. The core cannot
 //     check this: such an answer looks like the one it waits for.
 // When the data port makes the core wait, `freeze` holds ID, EX, MEM and WB.
+//
+// With IRQ = 1 there is one interrupt, the machine external one. `irq` is a level in step
+// with clk: the device holds it at 1 until the program has dealt with the cause. It
+// is taken in EX, like a trap. The instruction in EX has done nothing yet, so it is
+// thrown away with the two younger ones, mepc points to it, and it runs after MRET.
+// Those in MEM and WB complete. If EX is empty or frozen, the interrupt waits.
 module rv32_core #(
     parameter [31:0] RESET_PC = 32'h8000_0000,
     parameter        PREDICT  = 1,
@@ -58,12 +64,15 @@ module rv32_core #(
     // 0: no forwarding. An instruction waits in ID until every value it reads is
     // in the register file. Only there to measure what forwarding costs and saves.
     parameter        FORWARD = 1,
+    // 0: no interrupts. mie and mip read 0 and `irq` is ignored.
+    parameter        IRQ = 0,
     parameter        RAM_BITS = 12,           // 4 KiB
     parameter [31:0] IO_BASE  = 32'h1000_0000,
     parameter        IO_BITS  = 4             // 16 bytes. 0: no devices
 ) (
     input  wire        clk,
     input  wire        rst,
+    input  wire        irq,
 
     output wire        imem_req,
     output wire [31:0] imem_addr,
@@ -285,14 +294,16 @@ module rv32_core #(
     // CSR access. CSRRS/CSRRC with rs1 = 0 (or immediate 0) must not write.
     wire [31:0] csr_rdata, mtvec, mepc;
     wire        csr_illegal, trap;
+    wire        irq_on;               // an interrupt waits, and mstatus and mie allow it
     reg  [3:0]  trap_cause;
     reg  [31:0] trap_val;
 
-    rv32_csr csr (
-        .clk(clk), .rst(rst),
+    wire csr_access = ex_go && ex_csr && !ex_illegal && !ex_bad_pc;
+    rv32_csr #(.IRQ(IRQ)) csr (
+        .clk(clk), .rst(rst), .irq(irq), .irq_on(irq_on),
         .addr(ex_insn[31:20]), .op(ex_f3[1:0]),
         .operand(ex_f3[2] ? {27'd0, ex_rs1} : rs1),
-        .access(ex_go && ex_csr && !ex_illegal && !ex_bad_pc),
+        .access(IRQ != 0 ? csr_access && !irq_on : csr_access),
         .write_req(ex_f3[1:0] == 2'd1 || ex_rs1 != 5'd0),
         .rdata(csr_rdata), .illegal(csr_illegal),
         .trap(trap), .trap_cause(trap_cause), .trap_pc(ex_pc), .trap_val(trap_val),
@@ -313,7 +324,10 @@ module rv32_core #(
     wire in_ram       = target_sum[31:RAM_BITS] == RESET_PC[31:RAM_BITS];
     wire in_io        = IO_BITS != 0 && target_sum[31:IO_BITS] == IO_BASE[31:IO_BITS];
     wire bad_access   = (ex_load || ex_store) && !in_ram && !in_io;
-    assign trap = ex_go && (illegal || bad_target || bad_data || bad_access || ex_bad_pc || ex_ecall || ex_ebreak);
+    wire exception    = illegal || bad_target || bad_data || bad_access || ex_bad_pc || ex_ecall || ex_ebreak;
+    // An interrupt is a trap that beats all of these. The instruction in EX gets its turn, and
+    // its own trap, after the handler. rv32_csr.v puts in the cause.
+    assign trap = IRQ != 0 ? ex_go && (irq_on || exception) : ex_go && exception;
 
     always @* begin
         if (ex_bad_pc)       begin trap_cause = 4'd1;  trap_val = ex_pc;   end
@@ -438,7 +452,7 @@ module rv32_core #(
     always @(posedge clk)
         if (rst) {mem_valid, wb_valid} <= 2'b00;
         else if (!freeze) begin
-            mem_valid <= ex_valid;          wb_valid <= mem_valid;
+            mem_valid <= ex_valid && !irq_on;   wb_valid <= mem_valid;
             mem_trap  <= trap;              t_trap  <= mem_trap;
             mem_pc    <= ex_pc;             t_pc    <= mem_pc;
             mem_insn  <= ex_insn;           t_insn  <= mem_insn;
@@ -457,20 +471,21 @@ module rv32_core #(
     // drives nothing in it.
     reg          ex_use_rs1, ex_use_rs2;
     reg          f_mem_valid, f_wb_valid;
-    reg  [170:0] f_mem;
-    reg  [242:0] f_wb;
+    reg          f_entered;           // the next instruction in EX is the first of an interrupt handler
+    reg  [171:0] f_mem;
+    reg  [243:0] f_wb;
     reg  [31:0]  f_rdata;             // the last answer of the data memory
     reg  [63:0]  f_order;
 
     // The next pc is what the core really does: the correction, or else the guess.
-    wire [170:0] f_ex = {trap, ex_insn, ex_pc, redirect ? redirect_pc : ex_pred_next,
+    wire [171:0] f_ex = {f_entered, trap, ex_insn, ex_pc, redirect ? redirect_pc : ex_pred_next,
                          ex_use_rs1 ? {ex_rs1, rs1} : 37'd0,
                          ex_use_rs2 ? {ex_rs2, rs2} : 37'd0};
 
     always @(posedge clk) begin
         if (rst) {f_mem_valid, f_wb_valid} <= 2'b00;
         else if (!freeze) begin
-            f_mem_valid <= ex_valid;
+            f_mem_valid <= ex_valid && !irq_on;   // an instruction that gave way is not reported
             f_wb_valid  <= f_mem_valid;
         end
         if (!freeze) begin
@@ -479,22 +494,31 @@ module rv32_core #(
             f_mem      <= f_ex;
             f_wb       <= {f_mem, dmem_addr[31:2], 2'b00, {4{mem_load}}, dmem_wstrb, dmem_wdata};
         end
+        if (rst)        f_entered <= 1'b0;
+        else if (ex_go) f_entered <= irq_on;
         if (dmem_rvalid) f_rdata <= dmem_rdata;
         f_order <= rst ? 64'd0 : f_order + rvfi_valid;
     end
 
     assign rvfi_valid = f_wb_valid && !freeze;
     assign rvfi_order = f_order;
-    assign {rvfi_trap, rvfi_insn, rvfi_pc_rdata, rvfi_pc_wdata, rvfi_rs1_addr, rvfi_rs1_rdata,
+    assign {rvfi_intr, rvfi_trap, rvfi_insn, rvfi_pc_rdata, rvfi_pc_wdata, rvfi_rs1_addr, rvfi_rs1_rdata,
             rvfi_rs2_addr, rvfi_rs2_rdata, rvfi_mem_addr, rvfi_mem_rmask, rvfi_mem_wmask,
             rvfi_mem_wdata} = f_wb;
     assign rvfi_mem_rdata = dmem_rvalid ? dmem_rdata : f_rdata;
     assign rvfi_rd_addr  = wb_rd_we ? wb_rd : 5'd0;
     assign rvfi_rd_wdata = rvfi_rd_addr != 5'd0 ? wb_data : 32'd0;
     assign rvfi_halt = 1'b0;          // the core never stops
-    assign rvfi_intr = 1'b0;          // no interrupts; a trap's next pc is the handler
     assign rvfi_mode = 2'd3;          // machine mode
     assign rvfi_ixl  = 2'd1;          // 32 bits
+`ifdef RISCV_FORMAL_CSR_MIP
+    // Not from the pipeline: just the input `irq` of two clocks ago. With block RAM timing the
+    // instruction that is reported now was in EX then.
+    reg [1:0] f_irq;
+    always @(posedge clk) f_irq <= {f_irq[0], irq};
+    assign rvfi_csr_mip_rdata = {20'd0, f_irq[1], 11'd0};
+    assign {rvfi_csr_mip_rmask, rvfi_csr_mip_wmask, rvfi_csr_mip_wdata} = 96'd0;
+`endif
 
 `ifdef TRAP_COVER
     // Can the solver reach the two hard moments for a trap? Part of the cover check.
@@ -503,6 +527,13 @@ module rv32_core #(
         f_held <= !rst && ex_valid && freeze;
         if (!rst) begin
             trap_during_load_use_stall: cover (trap && stall_ex);
+`ifdef IRQ
+            irq_instead_of_store:       cover (ex_go && irq_on && ex_store);
+            irq_during_load_use_stall:  cover (ex_go && irq_on && stall_ex);
+`ifndef BLOCK_RAM_TIMING
+            irq_after_memory_wait:      cover (ex_go && irq_on && f_held);
+`endif
+`endif
 `ifndef BLOCK_RAM_TIMING
             trap_after_memory_wait:     cover (trap && f_held);
 `endif

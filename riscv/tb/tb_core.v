@@ -10,6 +10,10 @@
 //   +reset=<n>      optional: a second reset after n clocks, then the program starts
 //                   again from a fresh memory image and the trace says RESET
 //   +resetlen=<n>   how many clocks it lasts, default 1
+//   +irq=<n>        optional, with IRQ = 1: the interrupt line goes up in clock n and stays up
+//   +ack=<hex>      until the program stores to this address. The trace says IRQ and the clock
+//   +irqgap=<n>     optional: it goes up again 1 to n clocks after that, again and again
+//   +regs           at the end, print all registers and the memory from +from=<hex> to +to=<hex>
 //   +keepmem        the memory is not part of that reset: it still answers old reads
 // A load, a store or a finished instruction outside the 128 KiB of RAM ends the run
 // with OUTSIDE. A fetch from there is no error, because the core fetches ahead of
@@ -90,10 +94,30 @@ module tb_core;
         end
     end
 
-    parameter LOAD_USE = 1, ALIGN_ADDER = 1, FORWARD = 1;
-    rv32_core #(.RESET_PC(BASE), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD),
+    // The device behind the interrupt line.
+    reg        irq = 0;
+    reg [31:0] ack;
+    integer    irq_at, irqgap, irqseed;
+    initial begin
+        if (!$value$plusargs("irq=%d", irq_at)) irq_at = -1;
+        if (!$value$plusargs("ack=%h", ack)) ack = 0;
+        if (!$value$plusargs("irqgap=%d", irqgap)) irqgap = 0;
+        if (!$value$plusargs("seed=%d", irqseed)) irqseed = 1;
+    end
+    always @(posedge clk) if (!rst) begin
+        if (irq && dmem_req && dmem_ready && dmem_wstrb != 0 && dmem_addr === ack) begin
+            irq <= 0;
+            if (irqgap > 0) irq_at = cycles + 1 + $unsigned($random(irqseed)) % irqgap;
+        end else if (cycles == irq_at) begin
+            irq <= 1;
+            if (fd != 0) $fwrite(fd, "IRQ %0d\n", cycles);
+        end
+    end
+
+    parameter LOAD_USE = 1, ALIGN_ADDER = 1, FORWARD = 1, IRQ = 0;
+    rv32_core #(.RESET_PC(BASE), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE), .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD), .IRQ(IRQ),
                 .RAM_BITS(17), .IO_BITS(0)) dut (
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(rst), .irq(irq),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),
         .dmem_req(dmem_req), .dmem_addr(dmem_addr), .dmem_wstrb(dmem_wstrb),
@@ -137,6 +161,20 @@ module tb_core;
         end
     end
 
+    reg [31:0] from, to;
+    task print_regs;
+        begin
+            for (i = 1; i < 32; i = i + 1) $display("REG x%0d %h", i, dut.regfile.regs[i]);
+            $display("REG mstatus.MIE %b", dut.csr.mie);
+            $display("REG mstatus.MPIE %b", dut.csr.mpie);
+            $display("REG mie.MEIE %b", dut.csr.meie);
+            $display("REG mtvec %h", dut.csr.mtvec);
+            $display("REG mscratch %h", dut.csr.mscratch);
+            if ($value$plusargs("from=%h", from) && $value$plusargs("to=%h", to))
+                for (i = from; i < to; i = i + 4) $display("REG %h %h", i, mem[i[16:2]]);
+        end
+    endtask
+
     // +pipe prints what is in every stage in every clock, for tools/plot.py.
     reg pipe = 0;
     initial pipe = $test$plusargs("pipe");
@@ -159,6 +197,7 @@ module tb_core;
                         t_trap, t_rd_we, t_rd, t_rd_data, t_load, t_wstrb, t_addr, t_wdata);
             if (t_wstrb != 0 && t_addr === tohost) begin
                 $display("DONE tohost=%h cycles=%0d instructions=%0d", t_wdata, cycles, finished + 1);
+                if ($test$plusargs("regs")) print_regs;
                 $finish;
             end
         end

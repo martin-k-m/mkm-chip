@@ -387,6 +387,56 @@ class Program:
         self.rng.choices([k for k, _ in kinds], [w for _, w in kinds])[0]()
 
 
+class Interrupted(Program):
+    """The same kind of program, made to be interrupted (tools/irq.py). Its handler also takes the
+    external interrupt. It never reads what an interrupt must change: mepc, mcause, mtval, minstret.
+    Now and then it switches interrupts off or on, in mstatus or in mie."""
+
+    def csr(self):
+        r, pick = self.rng, self.rng.random()
+        if pick < 0.5:
+            a = self.rs()
+            self.emit(f"{r.choice(('csrrw', 'csrrs', 'csrrc'))} {self.rd()}, mscratch, {a}")
+        elif pick < 0.8:
+            self.emit(f"{r.choice(('csrrsi', 'csrrsi', 'csrrci'))} {self.rd()}, mstatus, 8")
+        else:
+            a = r.choice(POOL)
+            self.emit(f"li x{a}, 0x800")
+            self.emit(f"{r.choice(('csrrs', 'csrrs', 'csrrc'))} {self.rd()}, mie, x{a}")
+        self.emit(f"{r.choice(R_OPS)} {self.rd()}, {self.rs()}, {self.rs()}")
+
+    def render(self, lines):
+        text = super().render(lines)
+        for old, new in (
+                # MPIE starts at 1. It is 1 again after every MRET, so mstatus reads the same.
+                ("    la   x31, data\n", "    la   x31, data\n    li   x29, 0x800\n    csrw mie, x29\n"
+                                          "    li   x29, 0x88\n    csrw mstatus, x29\n"),
+                ("finish:\n", "finish:\n    csrci mstatus, 8\n"),
+                ("handler:\n    csrr x29, mcause\n", "handler:\n    csrr x29, mcause\n    bltz x29, interrupt\n"),
+                ("    .section .tohost,", INTERRUPT + "    .section .tohost,")):
+            assert text.count(old) == 1
+            text = text.replace(old, new)
+        return text
+
+
+# x29 and x30 belong to the handler. A trap handler cannot be interrupted, so it is not disturbed.
+INTERRUPT = """interrupt:
+    csrr x29, mepc
+    csrr x29, mtval
+    csrr x29, mstatus
+    csrr x29, mip
+    la   x30, irq_ack
+    lw   x29, 0(x30)
+    addi x29, x29, 1
+    sw   x29, 0(x30)
+    mret
+    .data
+    .align 2
+    .globl irq_ack
+irq_ack: .word 0
+"""
+
+
 if __name__ == "__main__":
     import sys
     print(Program(int(sys.argv[1]) if len(sys.argv) > 1 else 0).text)

@@ -14,6 +14,9 @@ usage: formal.py design    every check on the real core, which must pass. The me
        formal.py bugs      planted bugs: at which clock does the named check
                            find the first counterexample?
        formal.py trap-bugs the same for the trap and CSR rules
+       formal.py irq-bugs  the same for the interrupt, needs IRQ=1
+IRQ=1 in the environment runs any of these on the core with an interrupt line that does what
+the solver likes, and adds the rules for it.
 LOAD_USE=2 in the environment runs any of these on the core as the computer with CAN
 uses it: a loaded value goes to the register file first.
 Needs sby, yosys and a solver on the PATH (.github/workflows/riscv-formal.yml).
@@ -40,8 +43,10 @@ SHORTER = {("reg_ch0", "design"): 14, ("reg_ch0", "ram"): 18, ("cover", "ram"): 
 LIMIT = 900              # seconds for one solver run
 CORE = mutants.CORE
 LOAD_USE = int(os.environ.get("LOAD_USE", "1"))
-if LOAD_USE not in (1, 2):
-    sys.exit("formal: LOAD_USE is 1 or 2")
+IRQ = int(os.environ.get("IRQ", "0"))
+if LOAD_USE not in (1, 2) or IRQ not in (0, 1):
+    sys.exit("formal: LOAD_USE is 1 or 2, IRQ is 0 or 1")
+LIVE = 6 if IRQ else 3   # clocks from one finished instruction to the next, at most
 # Every check that has to run. genchecks.py leaves one out silently if checks.cfg does.
 EXPECTED = {f"insn_{i}_ch0" for i in """add addi and andi auipc beq bge bgeu blt bltu bne jal jalr
     lb lbu lh lhu lui lw or ori sb sh sll slli slt slti sltiu sltu sra srai srl srli sub sw xor xori""".split()} | {
@@ -58,6 +63,8 @@ TRAPS = {
     "csr_mstatus": csr("300"), "csr_mtvec": csr("305"), "csr_mscratch": csr("340"), "csr_mepc": csr("341"),
     "csr_mcause": csr("342"), "csr_mtval": csr("343"),
     "csr_minstret": csr("B02", "B82"), "csr_mcycle": "MCYCLE", "csr_fixed": "CSR_READ csr_fixed"}
+if IRQ:
+    TRAPS |= {"irq_when": "IRQ_WHEN", "csr_mie": csr("304"), "csr_mip": "MIP"}
 
 # Bugs that the simulation list in mutants.py does not have.
 EXTRA = [
@@ -71,7 +78,8 @@ EXTRA = [
      "7'b0000000: ;\n            default: illegal = 1;\n        endcase\n    end"),
     ("no wait while the load is in MEM", CORE, "wire stall_mem  = (LOAD_USE == 2) &&", "wire stall_mem  = 1'b0 &&"),
 ]
-EDITS = {name: edit for name, *edit in mutants.MUTANTS + EXTRA + mutants.TRAP_MUTANTS}
+EDITS = {name: [edit] for name, *edit in mutants.MUTANTS + EXTRA + mutants.TRAP_MUTANTS}
+EDITS |= {name: edits for name, *edits in mutants.IRQ_MUTANTS}
 
 # (planted bug, the check that looks at it, is a counterexample expected)
 BUGS = [
@@ -174,6 +182,31 @@ TRAP_BUGS = [(name, check, True) for name, check in (
 )] + [("load or store outside memory does not trap", "bus_dmem", True)]
 
 
+IRQ_BUGS = [(name, check, True) for name, check in (
+    ("mepc is the pc behind the interrupted one", "csr_mepc"),
+    ("the interrupted store still goes out", "bus_dmem"),
+    ("the interrupted load still goes out", "bus_dmem"),
+    ("the interrupted instruction still writes rd", "reg"),
+    ("the interrupted CSR write still happens", "csr_mscratch"),
+    ("the interrupted write to minstret or mie happens", "csr_minstret"),
+    ("a jump wins over the interrupt", "irq_when"),
+    ("an MRET wins over the interrupt: the pc", "irq_when"),
+    ("an MRET wins over the interrupt: the CSRs", "csr_mstatus"),
+    ("the instruction behind the interrupted one runs", "irq_when"),
+    ("mstatus.MIE is ignored", "irq_when"),
+    ("mie.MEIE is ignored", "irq_when"),
+    ("switching interrupts off works one clock late", "irq_when"),
+    ("an interrupt acts in every clock of a wait", "csr_mstatus"),
+    ("mcause has no interrupt bit", "csr_mcause"),
+    ("mcause comes from the interrupted instruction", "csr_mcause"),
+    ("mtval comes from the interrupted instruction", "csr_mtval"),
+    ("the interrupted instruction counts as retired", "csr_minstret"),
+    ("an interrupt leaves interrupts on", "csr_mstatus"),
+)]
+# These two need to know when the line was up, so they are looked for with block RAM timing.
+IRQ_BUGS_RAM = [("an interrupt has to wait for a load-use stall", "irq_when", True), ("mip does not show the interrupt", "csr_mip", True)]
+
+
 def fetch():
     if not (HOME / ".git").exists():
         rv.run(["git", "init", "-q", HOME])
@@ -182,26 +215,30 @@ def fetch():
     rv.run(["git", "-C", HOME, "checkout", "-q", COMMIT])
 
 
-def generate(name, clock, mode, edit=None):
-    """Put the core (with one bug, if asked) in riscv-formal and write the checks for one clock."""
+def generate(name, clock, mode, edits=()):
+    """Put the core (with one bug, given as its edits, if asked) in riscv-formal and write the checks for one clock."""
     folder = HOME / "cores" / f"{name}_{mode}_clock{clock}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
     for src in rv.RTL:
         text = src.read_text()
-        if edit and src.name == edit[0]:
-            assert text.count(edit[1]) == 1, f"{name}: the text to change must appear once"
-            text = text.replace(edit[1], edit[2])
+        for file, old, new in edits:
+            if src.name == file:
+                assert text.count(old) == 1, f"{name}: the text to change must appear once"
+                text = text.replace(old, new)
         (folder / src.name).write_text(text)
     shutil.copy(rv.ROOT / "formal/wrapper.sv", folder)
     shutil.copy(rv.ROOT / "formal/map.sv", folder)
     config = (rv.ROOT / "formal/checks.cfg").read_text()
+    config = re.sub(r"\bL N$", f"{clock - LIVE} N", config, flags=re.M)
     config = re.sub(r"\bN$", str(clock), re.sub(r"\bT N$", f"{clock - 3} N", config, flags=re.M), flags=re.M)
     if mode == "ram":
         config = config.replace("[defines]\n", "[defines]\n`define BLOCK_RAM_TIMING\n")
     if LOAD_USE == 2:
         assert "[defines]\n" in config
         config = config.replace("[defines]\n", "[defines]\n`define LOAD_USE_2\n")
+    if IRQ:
+        config = config.replace("[defines]\n", "[defines]\n`define IRQ\n`define RISCV_FORMAL_CSR_MIP\n")
     (folder / "checks.cfg").write_text(config)
     rv.run([sys.executable, "../../checks/genchecks.py"], cwd=folder)
     # genchecks.py knows only its own checks. `causal` has the frame that ours need.
@@ -231,9 +268,9 @@ def solve(folder, check, clock):
 
 
 def clocks(check, mode):
-    """The clocks to look at. liveness and unique need an instruction three clocks before."""
+    """The clocks to look at. liveness and unique need an instruction some clocks before."""
     last = SHORTER.get((check, mode), LAST[mode])
-    first = last if check == "cover" else FIRST + 3 * check.startswith(("liveness", "unique"))
+    first = last if check == "cover" else FIRST + (LIVE if check.startswith("liveness") else 3 * check.startswith("unique"))
     return range(first, last + 1)
 
 
@@ -259,18 +296,18 @@ def design(mode, traps=False):
                 print(next(iter(wrong.values()))[2][-3000:], flush=True)
     insns = sum(c.startswith("insn_") for c in checks)
     what = "traps and CSRs" if traps else f"{insns} instructions, {len(checks) - insns} others"
-    print(f"formal, LOAD_USE = {LOAD_USE}, {'block RAM timing' if mode == 'ram' else 'memories that wait'}: "
+    print(f"formal, LOAD_USE = {LOAD_USE}, IRQ = {IRQ}, {'block RAM timing' if mode == 'ram' else 'memories that wait'}: "
           f"{len(checks) - bad} of {len(checks)} checks pass ({what}), {runs} solver runs. Bounded: nothing is said about later clocks")
     return not bad
 
 
-def bugs(planted):
+def bugs(planted, mode="design"):
     def job(item):
         """Tries one clock after the other until there is a counterexample."""
         number, (name, short, _) = item
         check, seconds = short if short in TRAPS else f"{short}_ch0", 0
-        for clock in clocks(check, "design"):
-            word, took, log = solve(generate(f"bug{number}", clock, "design", EDITS[name]), check, clock)
+        for clock in clocks(check, mode):
+            word, took, log = solve(generate(f"bug{number}", clock, mode, EDITS[name]), check, clock)
             seconds += took
             if word != "PASS":
                 break
@@ -296,9 +333,12 @@ def bugs(planted):
 
 if __name__ == "__main__":
     jobs = {"design": lambda: design("design"), "ram": lambda: design("ram"), "bugs": lambda: bugs(BUGS),
-            "traps": lambda: design("design", True), "traps-ram": lambda: design("ram", True), "trap-bugs": lambda: bugs(TRAP_BUGS)}
+            "traps": lambda: design("design", True), "traps-ram": lambda: design("ram", True), "trap-bugs": lambda: bugs(TRAP_BUGS),
+            "irq-bugs": lambda: all([bugs(IRQ_BUGS), bugs(IRQ_BUGS_RAM, "ram")])}
     if len(sys.argv) != 2 or sys.argv[1] not in jobs:
         sys.exit(__doc__)
+    if sys.argv[1] == "irq-bugs" and not IRQ:
+        sys.exit("formal: irq-bugs needs IRQ=1")
     missing = [tool for tool in ("sby", "yosys", "bitwuzla") if not shutil.which(tool)]
     if missing:
         sys.exit(f"formal: not on PATH: {', '.join(missing)}. See riscv/README.md, Run it")
