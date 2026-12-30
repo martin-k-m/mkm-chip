@@ -292,12 +292,12 @@ Everything in this section is simulation and bounded search, no proof. The rule 
 
 | What | Result | Command |
 |---|---|---|
-| Sweep: `sw/irq.S`, once for every clock of its run, with the interrupt in that clock. `LOAD_USE` 1 and 2, block RAM timing and two kinds of random waits | all 5,425 runs end as the undisturbed one, and every instruction in between is the same. The interrupt was taken in 5,358 of them. In the other 67 it came at the end, when the program had switched interrupts off | `make irq` |
+| Sweep: `sw/irq.S`, once for every clock of its run, with the interrupt in that clock. `LOAD_USE` 1 and 2, block RAM timing and two kinds of random waits | all 5,501 runs end as the undisturbed one, and every instruction in between is the same. The interrupt was taken in 5,444 of them. In the other 57 it came at the end, when the program had switched interrupts off | `make irq` |
 | Random programs with interrupts at random times, against Spike, which gets none. `LOAD_USE` 1 and 2, with and without waits | 500 of 500 programs match in each of the four settings, with 118,638 to 205,805 interrupts in each | `make irq N=500` |
-| Planted interrupt bugs in simulation | 19 of 19 caught: 19 by the sweep, 18 by the random programs | `make irq-bugs` |
+| Planted interrupt bugs in simulation | 21 of 21 caught: 21 by the sweep, 18 by the random programs | `make irq-bugs` |
 | The older tests on the core with `IRQ = 1` and a quiet line | 43 of 43 `rv32ui`, 13 of 13 `rv32mi`, and the 74 directed cases in 25 of 25 runs, for `LOAD_USE` 1 and 2 | `make irq-old` |
 | Bounded formal check with an interrupt line that does what the solver likes | no counterexample. 47 checks and 15 rules for traps and CSRs, for `LOAD_USE` 1 and 2: up to clock 15 with memories that wait, up to 25 with block RAM timing. The slow ones stop earlier, at the same clocks as without the interrupt | `make formal-irq formal-ram-irq formal-traps-irq formal-traps-ram-irq`, and with `-lu2` |
-| Planted interrupt bugs in the formal check | 19 of 19 caught, with `LOAD_USE` 1 and with 2 | `make formal-irq-bugs formal-irq-bugs-lu2` |
+| Planted interrupt bugs in the formal check | 21 of 21 caught, with `LOAD_USE` 1 and with 2 | `make formal-irq-bugs formal-irq-bugs-lu2` |
 
 **How the simulation compares.** `tools/irq.py` takes the instructions of the interrupt handler out of the list of finished instructions. What is left must be the undisturbed run: the same instructions in the same order, with the same results, addresses and data. The sweep also compares all registers, `mstatus`, `mie`, `mtvec`, `mscratch` and the data memory at the end. The memory must have seen each load and store once. The tool also checks that an interrupt comes only when `mstatus` and `mie` allow it, that it comes at the first instruction where it can, and what the handler reads in `mepc`, `mcause`, `mtval`, `mstatus` and `mip`.
 
@@ -312,6 +312,8 @@ Each planted bug was tried with `LOAD_USE = 2` in simulation, and with 1 and 2 i
 | the interrupted CSR write still happens | clock 88 | 16 of 20 | `csr_mscratch` | clock 11 |
 | the interrupted write to minstret or mie happens | clock 360 | 1 of 20 | `csr_minstret` | clock 11 |
 | a jump wins over the interrupt | clock 35 | 19 of 20 | `irq_when` | clock 10 |
+| an MRET wins over the interrupt: the pc | clock 380 | missed | `irq_when` | clock 11 |
+| an MRET wins over the interrupt: the CSRs | clock 380 | missed | `csr_mstatus` | clock 11 |
 | the instruction behind the interrupted one runs | clock 0 | 20 of 20 | `irq_when` | clock 8 |
 | mstatus.MIE is ignored | clock 0 | 20 of 20 | `irq_when` | clock 9 |
 | mie.MEIE is ignored | clock 361 | 8 of 20 | `irq_when` | clock 9 |
@@ -325,7 +327,7 @@ Each planted bug was tried with `LOAD_USE = 2` in simulation, and with 1 and 2 i
 | the interrupted instruction counts as retired | clock 0 | missed | `csr_minstret` | clock 11 |
 | an interrupt leaves interrupts on | clock 0 | 20 of 20 | `csr_mstatus` | clock 11 |
 
-Many of these are caught by the checks on the list, not by a wrong result at the end. `an interrupt has to wait for a load-use stall` breaks nothing, it only makes the interrupt late. The random programs miss one bug because they do not read `minstret`.
+Many of these are caught by the checks on the list, not by a wrong result at the end. `an interrupt has to wait for a load-use stall` breaks nothing, it only makes the interrupt late. The random programs miss three bugs. They do not read `minstret`, and they use `mret` only in the trap handler, where interrupts are off. The sweep has an `mret` with interrupts on, and exactly one of its clocks shows each `mret` bug. That case has one catch: an interrupt writes over `mepc`, so the handler sends the program back to the lines that set it. The tool takes the lines that ran twice out, after checking that they are the ones just before the interrupt.
 
 **What the formal rules say.** `rvfi_intr` marks the first instruction of the handler. The instruction that gave way is not reported.
 
@@ -454,7 +456,7 @@ make formal-bugs      # 41 planted bug runs for the formal check
 make formal-traps     # the trap and CSR rules. formal-traps-ram: block RAM timing
 make formal-trap-bugs # 42 planted trap bugs for them
 make irq N=500        # an interrupt at every clock of a program, then random programs
-make irq-bugs         # 19 planted interrupt bugs
+make irq-bugs         # 21 planted interrupt bugs
 make irq-old          # the older tests on the core with IRQ = 1
 make formal-irq       # the formal checks with a free interrupt line. Also formal-ram-irq, formal-traps-irq,
                       # formal-traps-ram-irq and formal-irq-bugs, and each with -lu2 behind it for LOAD_USE = 2
