@@ -122,6 +122,11 @@ BUGS = [
 # Changes nothing at LOAD_USE = 1. A counterexample shows that the checks really run the other core.
 if LOAD_USE == 2:
     BUGS.append(("no wait while the load is in MEM", "reg", True))
+    # pc_fwd cannot see this one here: EX takes no value straight from memory, so it decides the
+    # same in every clock of a wait and the order of finished instructions does not change.
+    # It still writes CSRs again and again, and csr_mscratch in trap-bugs finds that.
+    BUGS[BUGS.index(("EX acts again in every clock of a wait", "pc_fwd", True))] = (
+        "EX acts again in every clock of a wait", "pc_fwd", False)
 
 TRAP_BUGS = [(name, check, True) for name, check in (
     ("mepc is the pc after the trap", "csr_mepc"),

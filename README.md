@@ -43,7 +43,7 @@ The demo took 75 seconds on a laptop under WSL2 (25 Dec 2026, `main`, install no
 
 **5. [memsel](memsel/): memory selection.** Picks the smallest SRAM macro arrangement that meets a speed limit and writes the Verilog wrapper. The macros are made up: `make -C memsel test`
 
-**Not done:** no hardware, no cache, no interrupts. The formal checks of the processor are bounded and do not cover the setting that the computer with CAN uses (`LOAD_USE = 2`), and it does not have every machine-mode register. Metastability is not modelled, so a missing synchronizer is not caught. The planted bugs were chosen by the project. CI runs every check above. The numbers in this summary were compared with the CI logs of `main` at `08a239d` on 25 Dec 2026.
+**Not done:** no hardware, no cache, no interrupts. The formal checks of the processor are bounded, not proofs, and it does not have every machine-mode register. Metastability is not modelled, so a missing synchronizer is not caught. The planted bugs were chosen by the project. CI runs every check above. The numbers in this summary were compared with the CI logs of `main` at `08a239d` on 25 Dec 2026.
 
 **AI help:** built with Claude Code (Sonnet 5.5, Sonnet 5.6 and Opus 5.6) as a coding assistant, the checks included. To follow the designs, read [EXPLAIN.md](EXPLAIN.md) and [riscv/EXPLAIN.md](riscv/EXPLAIN.md).
 
