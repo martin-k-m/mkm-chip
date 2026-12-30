@@ -42,7 +42,11 @@ module rvfi_wrapper (
         if (dmem_read)  dmem_value <= dmem_free;
     end
 
+`ifdef LOAD_USE_2                     // the setting of the computer with CAN
+    rv32_core #(.LOAD_USE(2)) dut (
+`else
     rv32_core dut (                   // default parameters: the predictor is on
+`endif
         .clk(clock), .rst(reset),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),

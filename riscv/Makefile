@@ -19,7 +19,7 @@ PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all demo setup tests random shrink shrink-bugs shrink-pairs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing sta sta-check bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can
+.PHONY: all demo setup tests random shrink shrink-bugs shrink-pairs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing sta sta-check bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can formal-lu2 formal-ram-lu2 formal-bugs-lu2 formal-traps-lu2 formal-traps-ram-lu2 formal-trap-bugs-lu2
 all: tests traps random reset programs mutants trap-bugs synth soc
 
 demo:
@@ -63,6 +63,9 @@ formal-traps-ram:
 	$(PY)/formal.py traps-ram
 formal-trap-bugs:
 	$(PY)/formal.py trap-bugs
+# The same checks on the setting of the computer with CAN.
+formal-lu2 formal-ram-lu2 formal-bugs-lu2 formal-traps-lu2 formal-traps-ram-lu2 formal-trap-bugs-lu2:
+	LOAD_USE=2 $(MAKE) $(@:-lu2=)
 soc:
 	$(PY)/soc.py sim
 	$(PY)/soc.py faults

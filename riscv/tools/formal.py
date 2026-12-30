@@ -14,8 +14,11 @@ usage: formal.py design    every check on the real core, which must pass. The me
        formal.py bugs      planted bugs: at which clock does the named check
                            find the first counterexample?
        formal.py trap-bugs the same for the trap and CSR rules
+LOAD_USE=2 in the environment runs any of these on the core as the computer with CAN
+uses it: a loaded value goes to the register file first.
 Needs sby, yosys and a solver on the PATH (.github/workflows/riscv-formal.yml).
 """
+import os
 import re
 import shutil
 import subprocess
@@ -36,6 +39,9 @@ SHORTER = {("reg_ch0", "design"): 14, ("reg_ch0", "ram"): 18, ("cover", "ram"): 
            ("csr_mcycle", "design"): 10, ("csr_mcycle", "ram"): 17}        # slow ones
 LIMIT = 900              # seconds for one solver run
 CORE = mutants.CORE
+LOAD_USE = int(os.environ.get("LOAD_USE", "1"))
+if LOAD_USE not in (1, 2):
+    sys.exit("formal: LOAD_USE is 1 or 2")
 # Every check that has to run. genchecks.py leaves one out silently if checks.cfg does.
 EXPECTED = {f"insn_{i}_ch0" for i in """add addi and andi auipc beq bge bgeu blt bltu bne jal jalr
     lb lbu lh lhu lui lw or ori sb sh sll slli slt slti sltiu sltu sra srai srl srli sub sw xor xori""".split()} | {
@@ -63,6 +69,7 @@ EXTRA = [
     ("every trap writes memory", CORE, "ex_valid && !trap && ex_store", "ex_valid && (trap || ex_store)"),
     ("opcode 0 is not illegal", mutants.DEC, "default: illegal = 1;\n        endcase\n    end",
      "7'b0000000: ;\n            default: illegal = 1;\n        endcase\n    end"),
+    ("no wait while the load is in MEM", CORE, "wire stall_mem  = (LOAD_USE == 2) &&", "wire stall_mem  = 1'b0 &&"),
 ]
 EDITS = {name: edit for name, *edit in mutants.MUTANTS + EXTRA + mutants.TRAP_MUTANTS}
 
@@ -112,6 +119,14 @@ BUGS = [
     ("stall after every load", "liveness", False),
     ("jump does not flush IF", "pc_bwd", False),
 ]
+# Changes nothing at LOAD_USE = 1. A counterexample shows that the checks really run the other core.
+if LOAD_USE == 2:
+    BUGS.append(("no wait while the load is in MEM", "reg", True))
+    # pc_fwd cannot see this one here: EX takes no value straight from memory, so it decides the
+    # same in every clock of a wait and the order of finished instructions does not change.
+    # It still writes CSRs again and again, and csr_mscratch in trap-bugs finds that.
+    BUGS[BUGS.index(("EX acts again in every clock of a wait", "pc_fwd", True))] = (
+        "EX acts again in every clock of a wait", "pc_fwd", False)
 
 TRAP_BUGS = [(name, check, True) for name, check in (
     ("mepc is the pc after the trap", "csr_mepc"),
@@ -184,6 +199,9 @@ def generate(name, clock, mode, edit=None):
     config = re.sub(r"\bN$", str(clock), re.sub(r"\bT N$", f"{clock - 3} N", config, flags=re.M), flags=re.M)
     if mode == "ram":
         config = config.replace("[defines]\n", "[defines]\n`define BLOCK_RAM_TIMING\n")
+    if LOAD_USE == 2:
+        assert "[defines]\n" in config
+        config = config.replace("[defines]\n", "[defines]\n`define LOAD_USE_2\n")
     (folder / "checks.cfg").write_text(config)
     rv.run([sys.executable, "../../checks/genchecks.py"], cwd=folder)
     # genchecks.py knows only its own checks. `causal` has the frame that ours need.
@@ -241,7 +259,7 @@ def design(mode, traps=False):
                 print(next(iter(wrong.values()))[2][-3000:], flush=True)
     insns = sum(c.startswith("insn_") for c in checks)
     what = "traps and CSRs" if traps else f"{insns} instructions, {len(checks) - insns} others"
-    print(f"formal, {'block RAM timing' if mode == 'ram' else 'memories that wait'}: "
+    print(f"formal, LOAD_USE = {LOAD_USE}, {'block RAM timing' if mode == 'ram' else 'memories that wait'}: "
           f"{len(checks) - bad} of {len(checks)} checks pass ({what}), {runs} solver runs. Bounded: nothing is said about later clocks")
     return not bad
 

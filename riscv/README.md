@@ -446,6 +446,6 @@ The formal targets need `sby` and `bitwuzla`, which the `apt` line above does no
 - The core traps on misaligned loads and stores. The official test `ma_data` passes with the software handler above, which is linked in for that test only.
 - Spike is compared after the run, from two logs. It is the same check as lockstep, but it does not stop the simulation at the first difference.
 - The formal checks are bounded: 15 clocks after reset with waits, 25 with block RAM timing. The register check stops at 14 and 18. They are no proof either.
-- The formal checks run only with `LOAD_USE = 1`, the default of the core. The computer with CAN ([CAN.md](CAN.md)) uses `LOAD_USE = 2`. That variant was only simulated: the official tests, the trap tests, and 200 random programs against Spike.
+- The formal checks run with `LOAD_USE = 1`, the default of the core, and with `LOAD_USE = 2`, which the computer with CAN ([CAN.md](CAN.md)) uses (`make formal-lu2` and the other `-lu2` targets). Both are bounded searches to the same depths, not proofs. One planted bug, "EX acts again in every clock of a wait", is found by `pc_fwd` at 1 but not at 2, where it does not change the order of finished instructions. The CSR checks find it at both.
 - Random tests and coverage are not proof, and the coverage list was written by the author of the core.
 - Cell counts are a mapping estimate from yosys. The clock speed is an estimate from nextpnr. See the limits in [SOC.md](SOC.md).

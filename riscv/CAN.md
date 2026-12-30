@@ -109,7 +109,7 @@ yosys 0.72 stops with a failed assertion when it takes the error code of `can_bs
 - The receive buffer was filled to the last place only in the test of the registers, with 4 places, not 16. In the two computers one place was enough.
 - Metastability is not modelled, so a missing synchronizer on the CAN pin would not show.
 - The program polls. There are no interrupts, and no filters: software sees every frame.
-- The core runs with `LOAD_USE = 2`. The formal checks of [README.md](README.md) run only with 1. The variant with 2 was only simulated: the official tests, the trap tests, 200 random programs against Spike, and everything on this page.
+- The core runs with `LOAD_USE = 2`. The formal checks of [README.md](README.md) run with 1 and with 2, and are bounded, not proofs. The variant with 2 was also simulated: the official tests, the trap tests, 200 random programs against Spike, and everything on this page.
 - **Only one computer may ask at a time.** One that asks does not answer, so if both ask, both can fail. `two.c` does not notice that, and it was not tested.
 - ISO-TP repeats nothing. `two.c` does: 8 tries in all, then it prints `FAIL` and lights the red LED. A try ends when no frame moved for 20 ms, or after 50 ms and a quarter of a millisecond per byte. The hardware repeats a frame for ever if nobody acknowledges it, so `two.c` then resets the node to get rid of it. That also clears the error counters. A node that is bus-off is not reset, because that would cut its wait short.
 - A sender's "done" means that the last frame was given to the hardware. Only the answer proves that it arrived.
