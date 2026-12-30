@@ -77,7 +77,7 @@ Every number is from a CI run on 24 Dec 2026 (UTC), with Icarus Verilog, GCC 15.
 | Planted bugs | 50 of 50 caught, 9 of them in the predictor and 12 in the memory handshake | `make mutants` |
 | Bounded formal check with riscv-formal | no counterexample for the 37 RV32I instructions up to clock 15 after reset with memories that wait as they like, and up to clock 25 with block RAM timing. Of the 50 bugs above, 34 were tried here and 32 caught; 16 were not tried. 6 new ones were all caught. [Details](#bounded-formal-check) | `make formal`, `make formal-bugs` |
 | CPI on six C programs | 1.00 to 1.27 with the predictor, 1.26 to 1.61 without | `make programs` |
-| Size of the core, yosys estimate | 11,709 generic cells, 2,695 of them flip-flops. iCE40 mapping: 2,821 LUT4, 838 flip-flops, 10 block RAMs | `make timing` (`make synth` uses another yosys and counts slightly differently) |
+| Size of the core, yosys estimate | 11,709 generic cells, 2,695 of them flip-flops. iCE40 mapping: 2,837 LUT4, 838 flip-flops, 10 block RAMs | `make timing` (`make synth` uses another yosys and counts slightly differently) |
 | Core alone on an iCE40 UP5K | 13.3 MHz (median of 10 seeds, 12.5 to 13.6), an estimate by nextpnr. [The slowest path](TIMING.md), arc by arc | `make timing`, `make sta` |
 | Small computer on an iCE40 UP5K | 12.4 MHz (median of 10 seeds, 12.03 to 13.0), an estimate by nextpnr. The board's clock is 12 MHz, so the slowest seed has less than 1 % to spare | `make timing` |
 | The iCE40 netlist in simulation | prints its text and echoes over the serial line | `make soc-gates` |
@@ -107,12 +107,12 @@ Each can be switched off with a parameter of `rtl/rv32_core.v`. `FORWARD = 0` ma
 
 | | LUT4, core | Flip-flops | Block RAMs | Fmax, core alone | Fmax, small computer | CPI |
 |---|---|---|---|---|---|---|
-| the core as it is | 2,821 | 838 | 10 | 13.3 MHz | 12.4 MHz | 1.00 to 1.27 |
-| without the predictor | 2,595 | 717 | 4 | 15.0 MHz | 14.1 MHz | 1.26 to 1.61 |
-| without forwarding | 2,683 | 838 | 10 | 15.4 MHz | 16.6 MHz | 1.30 to 1.87 |
+| the core as it is | 2,837 | 838 | 10 | 13.3 MHz | 12.4 MHz | 1.00 to 1.27 |
+| without the predictor | 2,535 | 717 | 4 | 15.0 MHz | 14.1 MHz | 1.26 to 1.61 |
+| without forwarding | 2,677 | 838 | 10 | 15.4 MHz | 16.6 MHz | 1.30 to 1.87 |
 
-- **Predictor:** 226 LUT4, 121 flip-flops and 6 block RAMs. In the small computer the clock could be 13 % faster without it. It saves 18 to 32 % of the clocks, so it wins.
-- **Forwarding:** 138 LUT4. In the small computer the clock could be 33 % faster without it. The six programs then need 19 to 80 % more clocks. If each version ran at its own Fmax, `sieve` would need 11 % less time without forwarding and `list` 1 % less, and the other four 7 to 35 % more. On the board, at 12 MHz, only the clock count matters, and forwarding wins on all six.
+- **Predictor:** 302 LUT4, 121 flip-flops and 6 block RAMs. In the small computer the clock could be 13 % faster without it. It saves 18 to 32 % of the clocks, so it wins.
+- **Forwarding:** 160 LUT4. In the small computer the clock could be 33 % faster without it. The six programs then need 19 to 80 % more clocks. If each version ran at its own Fmax, `sieve` would need 11 % less time without forwarding and `list` 1 % less, and the other four 7 to 35 % more. On the board, at 12 MHz, only the clock count matters, and forwarding wins on all six.
 - **The critical path** of the small computer starts at the block RAM: a loaded byte is moved into place and forwarded into EX, an address is added up from it, and the check whether that address exists decides about a trap, which holds back the training of the predictor. Without forwarding it starts at the register file instead. [SOC.md](SOC.md#clock-speed) has the details.
 - Do not read much into small differences. Another version of the source, or another yosys, can move these numbers by 10 %.
 
@@ -284,7 +284,7 @@ The planted bugs show that the checks can fail. A run is one directed test with 
 
 ### Interrupts
 
-With `IRQ = 1` the core has one interrupt, the machine external one. The computer with CAN uses it ([CAN.md](CAN.md)). `IRQ` is 0 by default. Then the netlist is the same as before, so every size and speed on this page and in [SOC.md](SOC.md) still holds.
+With `IRQ = 1` the core has one interrupt, the machine external one. The computer with CAN uses it ([CAN.md](CAN.md)). `IRQ` is 0 by default. Then the small computer of [SOC.md](SOC.md) has the same size and the same clock speed as before, to the last digit. Only the LUT4 count of the bare core moved, by 2 to 60 in either direction. It has one more pin now, unused, and yosys maps it a little differently. So do not read much into differences of that size.
 
 It works like a trap and is taken in EX. The instruction there has done nothing yet. It is thrown away with the two younger ones, `mepc` points to it, and it runs after `mret`. The two older ones, in MEM and WB, complete. So a store that already went out is never repeated.
 

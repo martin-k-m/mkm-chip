@@ -108,11 +108,11 @@ The core alone, between registers instead of memories (`fpga/core_pins.v`). The 
 
 | Variant | Fmax, median | lowest to highest | LUT4 | Flip-flops | Block RAMs |
 |---|---|---|---|---|---|
-| before | 12.0 MHz | 11.6 to 12.2 | 2,864 | 838 | 10 |
-| **kept** | **13.3 MHz** | 12.5 to 13.6 | 2,821 | 838 | 10 |
-| kept, and `LOAD_USE = 2` | 13.9 MHz | 13.3 to 14.4 | 2,825 | 838 | 10 |
-| kept, without the predictor | 15.0 MHz | 14.1 to 15.4 | 2,595 | 717 | 4 |
-| kept, without forwarding | 15.4 MHz | 15.2 to 15.8 | 2,683 | 838 | 10 |
+| before | 12.0 MHz | 11.6 to 12.2 | 2,862 | 838 | 10 |
+| **kept** | **13.3 MHz** | 12.5 to 13.6 | 2,837 | 838 | 10 |
+| kept, and `LOAD_USE = 2` | 13.9 MHz | 13.3 to 14.4 | 2,815 | 838 | 10 |
+| kept, without the predictor | 15.0 MHz | 14.1 to 15.4 | 2,535 | 717 | 4 |
+| kept, without forwarding | 15.4 MHz | 15.2 to 15.8 | 2,677 | 838 | 10 |
 
 `make timing` prints both, and for one seed of each the registers that come in along the slowest path. All runs are in `fpga/timing.json`. These are tool estimates, not measurements.
 
