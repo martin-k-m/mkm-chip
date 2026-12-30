@@ -268,7 +268,7 @@ make formal     # four proofs and their planted bugs; needs z3
 - mkm-can's simulator has no pause between frames. The test expects 3 recessive bits there, or 2 as seen by a slower node that reads a faster node's start bit in its third pause bit (43 times).
 - mkm-can's simulator lets all nodes start at the same bit. Which node was early enough to take part comes from the times in the testbench. At the limit, where it depends on the phase of a clock, both answers are accepted. That was so in a few rounds only, and `make bus` prints how many.
 - On an iCE40 all flip-flops start at 0, so the tx pin would be dominant from power-up to the first clock with reset. `can_regs.v` keeps the pin recessive until the node is switched on. `can_node` alone does not.
-- No filters and no interrupts. Registers and a receive buffer are in `rtl/can_regs.v`, for the [RISC-V computer](../riscv/CAN.md). In `can_node` itself a received frame stays on the outputs until the next start bit.
+- No filters. Registers, an interrupt line and a receive buffer are in `rtl/can_regs.v`, for the [RISC-V computer](../riscv/CAN.md). In `can_node` itself a received frame stays on the outputs until the next start bit.
 - The delay in the tests is one number for each node and direction. No model of a real cable, of transceivers or of metastability.
 - No CAN FD.
 - The Verilog, `noderef.py` and mkm-can are separate code, but they have the same author and the same kind of AI assistant. `make interop` is the check against a wrong idea that they share. `build()`, which makes the unusual frames, uses mkm-can's CRC. Nothing was compared with a real controller chip.

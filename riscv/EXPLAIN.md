@@ -68,6 +68,24 @@ Two moments are easy to get wrong. The first: an instruction traps while the one
 
 `mcycle` counts clocks and `minstret` counts instructions that finish. Both are read and written in EX like the other CSRs. An instruction in EX that does not trap will finish, so `minstret` can count it there, and the next instruction reads the right number.
 
+## The interrupt
+
+With `IRQ = 1` a device can interrupt the program. The line `irq` goes up and stays up until the program has dealt with the cause. The core takes the interrupt if three bits are 1: the line, `mstatus.MIE` and `mie.MEIE`.
+
+It uses the way of the traps. The question is only which instruction it stops at. The answer is the one in EX, because EX is the point of no return. That instruction has not written a register, a CSR or the memory yet. So it can be thrown away and run again later. `mepc` gets its address, and the two younger instructions are flushed as after a jump. The ones in MEM and WB are older and complete. They may have a store on its way, and a store must not happen twice.
+
+Three moments are easy to get wrong:
+
+- **The pipeline waits for memory.** `ex_go` holds the interrupt back, as it does for traps. Else the state would be saved twice.
+- **The instruction in EX would trap too.** The interrupt wins. The instruction runs again after the handler and traps then.
+- **The instruction before it switches interrupts off.** It must work at once. `csrci mstatus, 8` protects the next instruction already. So the core looks at the three bits in the clock in which it decides, and not at a copy that is one clock old.
+
+The core does those with two extra terms: one in `trap`, and one that holds back a write to a counter or to `mie`. Everything else, like dropping a store, is what a trap did before.
+
+How is it checked? The program must not notice. `make irq` runs a program once for every clock, with the interrupt in that clock, takes the handler out of the list of finished instructions, and compares the rest with the run without an interrupt. See the [README](README.md#interrupts).
+
+## Misaligned loads
+
 The core does not do misaligned loads in hardware. `sw/misaligned.S` is a trap handler that does them one byte at a time. The official test `ma_data` passes because of it.
 
 ## How it is checked
@@ -97,7 +115,7 @@ The solver looks at a fixed number of clocks after the reset. The pipeline is fi
 ## Weak points
 
 - One request at a time on each memory port. That is enough for block RAM, but it wastes time on memory with a long delay.
-- No interrupts, no multiply (M), no compressed instructions (C), no user mode, no memory protection.
+- One interrupt line, no timer. No multiply (M), no compressed instructions (C), no user mode, no memory protection.
 - The memory map is fixed when the core is built. A device cannot report an error.
 - The memory must be reset together with the core.
 - `WFI` does nothing, which the spec allows. It is not compared with Spike, because Spike waits there for an interrupt.

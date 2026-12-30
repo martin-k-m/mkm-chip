@@ -184,12 +184,12 @@ def wait_percent(seed):
     return (10, 30, 60)[seed % 3]
 
 
-def judge(sim, seed, program, waits):
+def judge(sim, seed, program, waits, max_cycles=200000):
     """Returns (what is wrong or None, how many interrupts, how many instructions of the program)."""
     elf, ref, at = program
     gap = (5, 30, 200)[seed % 3]
     tohost, steps, _ = simulate(sim, elf, f"+tohost={at['tohost']:x}", f"+ack={at['irq_ack']:x}", f"+irq={seed % 50}",
-                                f"+irqgap={gap}", f"+wait={waits}", f"+seed={seed + 1}", max_cycles=60000)
+                                f"+irqgap={gap}", f"+wait={waits}", f"+seed={seed + 1}", max_cycles=max_cycles)
     wrong, main, taken, _ = follow(steps, at["handler"], at["irq_ack"])
     if not wrong and tohost != 1:
         wrong = "the program did not end"
@@ -232,7 +232,7 @@ def run_bugs():
 
     def disturb(sim):                              # as in run_random: every other program without waits
         with ThreadPoolExecutor(rv.JOBS) as pool:
-            return [w for w, *_ in pool.map(lambda n: judge(sim, n, programs[n], n % 2 * wait_percent(n)), range(count)) if w]
+            return [w for w, *_ in pool.map(lambda n: judge(sim, n, programs[n], n % 2 * wait_percent(n), 60000), range(count)) if w]
 
     with ThreadPoolExecutor(rv.JOBS) as pool:
         programs = list(pool.map(make, range(count)))

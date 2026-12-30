@@ -282,6 +282,60 @@ The planted bugs show that the checks can fail. A run is one directed test with 
 - `rv32mi` misses 29. It has no test of access faults and only one of `minstret`. It accepts a 0 in `mtval`, its start-up code treats every kind of `ecall` the same, and it never looks at `MIE` after a trap.
 - The bugs around a stall or a wait fail only some of the 25 runs, because the waits must fall in the right clock. The solver picks the waits itself.
 
+### Interrupts
+
+With `IRQ = 1` the core has one interrupt, the machine external one. The computer with CAN uses it ([CAN.md](CAN.md)). `IRQ` is 0 by default. Then the netlist is the same as before, so every size and speed on this page and in [SOC.md](SOC.md) still holds.
+
+It works like a trap and is taken in EX. The instruction there has done nothing yet. It is thrown away with the two younger ones, `mepc` points to it, and it runs after `mret`. The two older ones, in MEM and WB, complete. So a store that already went out is never repeated.
+
+Everything in this section is simulation and bounded search, no proof. The rule to check is simple: **the program must not notice the interrupt.**
+
+| What | Result | Command |
+|---|---|---|
+| Sweep: `sw/irq.S`, once for every clock of its run, with the interrupt in that clock. `LOAD_USE` 1 and 2, block RAM timing and two kinds of random waits | all 5,425 runs end as the undisturbed one, and every instruction in between is the same. The interrupt was taken in 5,358 of them. In the other 67 it came at the end, when the program had switched interrupts off | `make irq` |
+| Random programs with interrupts at random times, against Spike, which gets none. `LOAD_USE` 1 and 2, with and without waits | 500 of 500 programs match in each of the four settings, with 118,638 to 205,805 interrupts in each | `make irq N=500` |
+| Planted interrupt bugs in simulation | 19 of 19 caught: 19 by the sweep, 18 by the random programs | `make irq-bugs` |
+| The older tests on the core with `IRQ = 1` and a quiet line | 43 of 43 `rv32ui`, 13 of 13 `rv32mi`, and the 74 directed cases in 25 of 25 runs, for `LOAD_USE` 1 and 2 | `make irq-old` |
+| Bounded formal check with an interrupt line that does what the solver likes | no counterexample. 47 checks and 15 rules for traps and CSRs, for `LOAD_USE` 1 and 2: up to clock 15 with memories that wait, up to 25 with block RAM timing. The slow ones stop earlier, at the same clocks as without the interrupt | `make formal-irq formal-ram-irq formal-traps-irq formal-traps-ram-irq`, and with `-lu2` |
+| Planted interrupt bugs in the formal check | 19 of 19 caught, with `LOAD_USE` 1 and with 2 | `make formal-irq-bugs formal-irq-bugs-lu2` |
+
+**How the simulation compares.** `tools/irq.py` takes the instructions of the interrupt handler out of the list of finished instructions. What is left must be the undisturbed run: the same instructions in the same order, with the same results, addresses and data. The sweep also compares all registers, `mstatus`, `mie`, `mtvec`, `mscratch` and the data memory at the end. The memory must have seen each load and store once. The tool also checks that an interrupt comes only when `mstatus` and `mie` allow it, that it comes at the first instruction where it can, and what the handler reads in `mepc`, `mcause`, `mtval`, `mstatus` and `mip`.
+
+Each planted bug was tried with `LOAD_USE = 2` in simulation, and with 1 and 2 in the formal check, where the clocks were the same.
+
+| Planted bug | Sweep, first clock that shows it | Random programs | Formal check | Counterexample |
+|---|---|---|---|---|
+| mepc is the pc behind the interrupted one | clock 0 | 20 of 20 | `csr_mepc` | clock 11 |
+| the interrupted store still goes out | clock 19 | 17 of 20 | `bus_dmem` | clock 10 |
+| the interrupted load still goes out | clock 15 | 20 of 20 | `bus_dmem` | clock 10 |
+| the interrupted instruction still writes rd | clock 13 | 19 of 20 | `reg` | clock 10 |
+| the interrupted CSR write still happens | clock 88 | 16 of 20 | `csr_mscratch` | clock 11 |
+| the interrupted write to minstret or mie happens | clock 360 | 1 of 20 | `csr_minstret` | clock 11 |
+| a jump wins over the interrupt | clock 35 | 19 of 20 | `irq_when` | clock 10 |
+| the instruction behind the interrupted one runs | clock 0 | 20 of 20 | `irq_when` | clock 8 |
+| mstatus.MIE is ignored | clock 0 | 20 of 20 | `irq_when` | clock 9 |
+| mie.MEIE is ignored | clock 361 | 8 of 20 | `irq_when` | clock 9 |
+| switching interrupts off works one clock late | clock 0 | 17 of 20 | `irq_when` | clock 11 |
+| an interrupt acts in every clock of a wait | clock 119, with waits | 6 of 20 | `csr_mstatus` | clock 9 |
+| an interrupt has to wait for a load-use stall | clock 15 | 14 of 20 | `irq_when`, block RAM timing | clock 7 |
+| mcause has no interrupt bit | clock 0 | 20 of 20 | `csr_mcause` | clock 11 |
+| mcause comes from the interrupted instruction | clock 0 | 20 of 20 | `csr_mcause` | clock 11 |
+| mtval comes from the interrupted instruction | clock 12 | 20 of 20 | `csr_mtval` | clock 11 |
+| mip does not show the interrupt | clock 0 | 20 of 20 | `csr_mip`, block RAM timing | clock 5 |
+| the interrupted instruction counts as retired | clock 0 | missed | `csr_minstret` | clock 11 |
+| an interrupt leaves interrupts on | clock 0 | 20 of 20 | `csr_mstatus` | clock 11 |
+
+Many of these are caught by the checks on the list, not by a wrong result at the end. `an interrupt has to wait for a load-use stall` breaks nothing, it only makes the interrupt late. The random programs miss one bug because they do not read `minstret`.
+
+**What the formal rules say.** `rvfi_intr` marks the first instruction of the handler. The instruction that gave way is not reported.
+
+- `csr_mepc`: `mepc` is the pc where the program would have gone on. `trap_next`: `mret` goes there. Together: nothing is skipped and nothing runs twice.
+- `irq_when`: an interrupt comes only when it is allowed, and goes to `mtvec`. With block RAM timing also: exactly when the line is up, never late and never lost.
+- `reg`, `bus_dmem` and the CSR rules: the instruction that gave way wrote no register, no memory and no CSR. For the memory there is a new rule: every access that the memory takes belongs to a reported instruction, once.
+- `liveness`: the next instruction finishes at most 6 clocks later, not 3, because it may have to give way.
+
+**What they do not say.** The depths are those of the tables above and below, so nothing about later clocks. With waits they do not say that an interrupt comes in time, only that it is correct when it comes. `mip` is checked against the line only with block RAM timing. `pc_fwd` does not compare the first pc of an interrupt handler; `irq_when` does. The rules have the same author as the core. No outside reference took an interrupt here: Spike runs the same programs without one.
+
 ### Bounded formal check
 
 [riscv-formal](https://github.com/YosysHQ/riscv-formal) (commit `c992aa61`) has its own model of every RV32I instruction. A simulation tries some programs. Here a solver looks for any program, any memory answers and any register contents that make the core break a rule. The core reports each finished instruction through an RVFI port that only this check compiles.
@@ -298,7 +352,7 @@ It runs twice. `make formal` lets the memories refuse a request and answer late 
 | `liveness` | the next instruction finishes at most 3 clocks later | 8 to 25 | no counterexample |
 | `ill` | the all-zero instruction traps and writes nothing | 5 to 25 | no counterexample |
 | `bus_imem` | the instruction is the word that the memory holds at its pc | 5 to 25 | no counterexample |
-| `bus_dmem` | a load sees the older stores, and nothing else writes. Our own additions: a trapped instruction writes no memory and no register, and the data memory never sees an address that does not exist | 5 to 25 | no counterexample |
+| `bus_dmem` | a load sees the older stores, and nothing else writes. Our own additions: a trapped instruction writes no memory and no register, the memory sees each access of a finished instruction once and no other, and the data memory never sees an address that does not exist | 5 to 25 | no counterexample |
 | `pc_bwd`, `causal`, `unique` | instructions finish once and in order | 5 or 8 to 25 | no counterexample, but see below |
 | `cover` | ten finished instructions, a right guess of the predictor and a trap with its handler all fit in 15 clocks | 15 | all reached |
 
@@ -399,6 +453,11 @@ make formal           # bounded formal check. Needs sby, yosys and bitwuzla, not
 make formal-bugs      # 41 planted bug runs for the formal check
 make formal-traps     # the trap and CSR rules. formal-traps-ram: block RAM timing
 make formal-trap-bugs # 42 planted trap bugs for them
+make irq N=500        # an interrupt at every clock of a program, then random programs
+make irq-bugs         # 19 planted interrupt bugs
+make irq-old          # the older tests on the core with IRQ = 1
+make formal-irq       # the formal checks with a free interrupt line. Also formal-ram-irq, formal-traps-irq,
+                      # formal-traps-ram-irq and formal-irq-bugs, and each with -lu2 behind it for LOAD_USE = 2
 make soc              # the small computer in simulation, bad addresses, and 7 planted bugs
 make plot             # draws the figures again (after make programs)
 ```
@@ -429,6 +488,7 @@ The formal targets need `sby` and `bitwuzla`, which the `apt` line above does no
 | `formal/map.sv` | the addresses that exist, for the formal checks |
 | `sw/traps.S`, `sw/counters.S`, `sw/access.S` | the directed tests of traps, counters and access faults |
 | `tools/traps.py` | runs them and `rv32mi`, and compares all CSR addresses with Spike |
+| `sw/irq.S`, `tools/irq.py` | the program that is interrupted at every clock, and the comparison |
 | `tools/reset.py` | a second reset in the middle of a run |
 | `sw/soc/early.c`, `sw/soc/faults.c`, `tb/tb_faults.v` | a trap without a handler, and bad addresses, on the small computer |
 | `fpga/core_pins.v` | registers around the core, only for the timing tool |
@@ -439,8 +499,10 @@ The formal targets need `sby` and `bitwuzla`, which the `apt` line above does no
 - One unanswered request per memory port. No caches, no standard bus.
 - The predictor has 16 entries, direct mapped, with no return address stack and no global history. A return from a function called in two places is often guessed wrong. Only one size was measured.
 - The timing model and the predictor have the same author. It is a second implementation, not an outside reference.
-- RV32I with `Zicsr` and `Zifencei`, machine mode only. No interrupts, no M or C extension.
-- The machine-mode registers that the specification requires are there. The 29 event counters read 0, which it allows. Not there, and optional: `mcountinhibit`, memory protection, debug triggers, and `cycle` and `instret` (the Zicntr extension). The specification also wants a memory-mapped timer, `mtime`, from the platform. The small computer has none. Nobody certified anything here. `mtvec` has one mode only: every trap goes to one address.
+- RV32I with `Zicsr` and `Zifencei`, machine mode only. No M or C extension.
+- One interrupt line, and only with `IRQ = 1`. No timer or software interrupt, no priorities, no nesting unless the handler builds it itself. The line must be in step with the clock: the core has no synchronizer for it. It must stay up until the program has dealt with the cause.
+- An interrupt waits while the data memory makes the core wait. A store to a busy serial port can hold it up for 1,040 clocks.
+- The machine-mode registers that the specification requires are there. The 29 event counters read 0, which it allows. `mie` and `mip` read 0 with `IRQ = 0`. Not there, and optional: `mcountinhibit`, memory protection, debug triggers, and `cycle` and `instret` (the Zicntr extension). The specification also wants a memory-mapped timer, `mtime`, from the platform. The small computer has none. Nobody certified anything here. `mtvec` has one mode only: every trap goes to one address.
 - `mtval` holds the whole 32-bit word of an illegal instruction, also when its low two bits mark a 16-bit instruction. Spike keeps only the 16 bits there. The random programs use such words only with zeros above.
 - The memory must be reset with the core, or the reset must last until the slowest read is answered. The core cannot notice when this rule is broken. `make reset` shows what happens then.
 - The core traps on misaligned loads and stores. The official test `ma_data` passes with the software handler above, which is linked in for that test only.
