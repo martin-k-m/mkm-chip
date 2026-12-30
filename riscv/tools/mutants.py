@@ -140,12 +140,12 @@ TRAP_MUTANTS += [m for m in MUTANTS if m[0] in (
 # Bugs in the interrupt, for tools/irq.py and tools/formal.py. Only with IRQ = 1. Each is a name and one or more edits.
 IRQ_MUTANTS = [
     ("mepc is the pc behind the interrupted one", (CORE, ".trap_pc(ex_pc)", ".trap_pc(irq_on ? ex_pc + 32'd4 : ex_pc)")),
-    ("the interrupted store still goes out", (CORE, "ex_valid && !trap && ex_store", "ex_valid && (!trap || irq_on) && ex_store")),
-    ("the interrupted load still goes out", (CORE, "ex_valid && !trap && ex_load", "ex_valid && (!trap || irq_on) && ex_load")),
+    ("the interrupted store still goes out", (CORE, "ex_valid && !trap && ex_store", "ex_valid && (!trap || (irq_on && !exception)) && ex_store")),
+    ("the interrupted load still goes out", (CORE, "ex_valid && !trap && ex_load", "ex_valid && (!trap || (irq_on && !exception)) && ex_load")),
     ("the interrupted instruction still writes rd", (CORE, "ex_valid && !trap && ex_rd_we", "ex_valid && (!trap || irq_on) && ex_rd_we")),
     ("the interrupted CSR write still happens", (CORE, "IRQ != 0 ? csr_access && !irq_on : csr_access", "csr_access"),
      (CSR, "        end else if (do_write) begin\n", "        end\n        if (!rst && !mret && (!trap || irq_on) && do_write) begin\n")),
-    ("the interrupted write to minstret still happens", (CORE, "IRQ != 0 ? csr_access && !irq_on : csr_access", "csr_access")),
+    ("the interrupted write to minstret or mie happens", (CORE, "IRQ != 0 ? csr_access && !irq_on : csr_access", "csr_access")),
     ("a jump wins over the interrupt", (CORE, "assign redirect_pc = trap ? mtvec", "assign redirect_pc = trap && !(irq_on && jump) ? mtvec")),
     ("the instruction behind the interrupted one runs", (CORE, "id_valid && !stall && !redirect;", "id_valid && !stall && !(redirect && !irq_on);")),
     ("mstatus.MIE is ignored", (CSR, "irq_on = irq && mie && meie", "irq_on = irq && meie")),

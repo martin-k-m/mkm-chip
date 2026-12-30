@@ -253,9 +253,10 @@ def errors():
     failed = partner()
     two = build("two", *program("two"))
     # Average distance of the wrong bits, when they end, seeds. A transmitter counts 8 up for a broken frame and 1
-    # down for a good one. So with more than one broken frame in nine it must end in bus-off. One wrong bit in 250
-    # does that, and nothing gets through until it is calm again.
-    groups = [(2000, 1000, range(1, 5)), (700, 1000, range(1, 7)), (250, 60, range(1, 5))]
+    # down for a good one. So with more than one broken frame in nine it ends in bus-off, if it goes on for long enough.
+    # One wrong bit in 250 does that. But A does not send while it waits 20 ms for an answer that is lost. In 60 ms
+    # the counter sometimes got only to 225 of 256, so it is 90.
+    groups = [(2000, 1000, range(1, 5)), (700, 1000, range(1, 7)), (250, 90, range(1, 5))]
     with ThreadPoolExecutor(rv.JOBS) as pool:
         runs = [[pool.submit(play, two, "c", tries=8, limit=600, flip=every, calm=calm, seed=s) for s in seeds]
                 for every, calm, seeds in groups]

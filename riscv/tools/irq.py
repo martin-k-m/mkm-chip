@@ -131,7 +131,7 @@ def sweep(sim, program, waits, seed, stop=False):
     clocks = steps[-1].cycle
 
     def one(clock):
-        tohost, steps, after = simulate(sim, elf, *options, f"+irq={clock}")
+        tohost, steps, after = simulate(sim, elf, *options, f"+irq={clock}", max_cycles=2 * clocks + 1000)
         wrong, got, taken, slowest = follow(steps, at["handler"], at["irq_ack"])
         if not wrong and tohost != 1:
             wrong = "the program did not end"
@@ -180,12 +180,16 @@ def make(seed):
     return elf, rv.run_spike(elf), {n: rv.symbol(elf, n) for n in ("tohost", "handler", "irq_ack")}
 
 
+def wait_percent(seed):
+    return (10, 30, 60)[seed % 3]
+
+
 def judge(sim, seed, program, waits):
     """Returns (what is wrong or None, how many interrupts, how many instructions of the program)."""
     elf, ref, at = program
     gap = (5, 30, 200)[seed % 3]
     tohost, steps, _ = simulate(sim, elf, f"+tohost={at['tohost']:x}", f"+ack={at['irq_ack']:x}", f"+irq={seed % 50}",
-                                f"+irqgap={gap}", f"+wait={waits}", f"+seed={seed + 1}", max_cycles=200000)
+                                f"+irqgap={gap}", f"+wait={waits}", f"+seed={seed + 1}", max_cycles=60000)
     wrong, main, taken, _ = follow(steps, at["handler"], at["irq_ack"])
     if not wrong and tohost != 1:
         wrong = "the program did not end"
@@ -199,7 +203,7 @@ def run_random(count):
 
     def one(seed):
         program = make(seed)
-        found = {(n, w): judge(sims[n], seed, program, w and (10, 30, 60)[seed % 3]) for n, w in totals}
+        found = {(n, w): judge(sims[n], seed, program, w * wait_percent(seed)) for n, w in totals}
         if not any(f[0] for f in found.values()):
             for f in (program[0], program[0].with_suffix(".hex"), program[0].with_suffix(".S")):
                 f.unlink()
@@ -225,8 +229,15 @@ def run_random(count):
 def run_bugs():
     program, missed, by = directed(), 0, [0, 0]
     count = 20
+
+    def disturb(sim):                              # as in run_random: every other program without waits
+        with ThreadPoolExecutor(rv.JOBS) as pool:
+            return [w for w, *_ in pool.map(lambda n: judge(sim, n, programs[n], n % 2 * wait_percent(n)), range(count)) if w]
+
     with ThreadPoolExecutor(rv.JOBS) as pool:
         programs = list(pool.map(make, range(count)))
+    clean = disturb(rv.build_sim(load_use=2, irq=1))
+    assert not clean, f"the core without a bug must pass first: {clean}"
     print(f"{'planted bug':50}{'sweep: first clock':22}{'random programs':18}what the sweep says")
     for i, (name, *edits) in enumerate(mutants.IRQ_MUTANTS):
         folder = rv.BUILD / f"irq-mutants/{i}"
@@ -237,8 +248,7 @@ def run_bugs():
             if found:
                 when = f"{found[0][0]}{', waits' if waits else ''}"
                 break
-        with ThreadPoolExecutor(rv.JOBS) as pool:
-            wrong = [w for w, *_ in pool.map(lambda n: judge(sim, n, programs[n], 30 * (n % 2)), range(count)) if w]
+        wrong = disturb(sim)
         by[0] += bool(found)
         by[1] += bool(wrong)
         missed += not (found or wrong)

@@ -82,7 +82,7 @@ _start:
     csrsi mstatus, 8
     addi gp, gp, 1
     li   t1, 0x800                  # the same with the other switch
-    csrc mie, t1
+    csrrc t5, mie, t1               # done twice, it would read 0
     lw   t0, 0(a0)
     addi t0, t0, 1
     sw   t0, 0(a0)

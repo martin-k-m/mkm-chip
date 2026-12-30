@@ -85,7 +85,8 @@ module rvfi_wrapper (
 
     // The data memory sees each load and store of the reported instructions once, and no other. An
     // access that is taken belongs to the instruction that is in WB from the next clock on.
-    // Without this rule an interrupted store that goes out anyway would not be noticed.
+    // Without this rule an interrupted store that goes out anyway would only be noticed if its
+    // address does not exist.
     reg         open;
     reg  [69:0] access;
     wire [69:0] taken    = {dmem_addr[31:2], {4{dmem_read}}, dmem_wstrb, dmem_read ? 32'd0 : dmem_wdata};

@@ -188,7 +188,7 @@ IRQ_BUGS = [(name, check, True) for name, check in (
     ("the interrupted load still goes out", "bus_dmem"),
     ("the interrupted instruction still writes rd", "reg"),
     ("the interrupted CSR write still happens", "csr_mscratch"),
-    ("the interrupted write to minstret still happens", "csr_minstret"),
+    ("the interrupted write to minstret or mie happens", "csr_minstret"),
     ("a jump wins over the interrupt", "irq_when"),
     ("the instruction behind the interrupted one runs", "irq_when"),
     ("mstatus.MIE is ignored", "irq_when"),
