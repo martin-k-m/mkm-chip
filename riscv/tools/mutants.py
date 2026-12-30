@@ -147,6 +147,8 @@ IRQ_MUTANTS = [
      (CSR, "        end else if (do_write) begin\n", "        end\n        if (!rst && !mret && (!trap || irq_on) && do_write) begin\n")),
     ("the interrupted write to minstret or mie happens", (CORE, "IRQ != 0 ? csr_access && !irq_on : csr_access", "csr_access")),
     ("a jump wins over the interrupt", (CORE, "assign redirect_pc = trap ? mtvec", "assign redirect_pc = trap && !(irq_on && jump) ? mtvec")),
+    ("an MRET wins over the interrupt: the pc", (CORE, "assign redirect_pc = trap ? mtvec", "assign redirect_pc = trap && !(irq_on && ex_mret) ? mtvec")),
+    ("an MRET wins over the interrupt: the CSRs", (CSR, "        end else if (trap) begin\n", "        end else if (trap && !mret) begin\n")),
     ("the instruction behind the interrupted one runs", (CORE, "id_valid && !stall && !redirect;", "id_valid && !stall && !(redirect && !irq_on);")),
     ("mstatus.MIE is ignored", (CSR, "irq_on = irq && mie && meie", "irq_on = irq && meie")),
     ("mie.MEIE is ignored", (CSR, "irq_on = irq && mie && meie", "irq_on = irq && mie")),

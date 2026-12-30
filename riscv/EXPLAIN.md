@@ -74,11 +74,13 @@ With `IRQ = 1` a device can interrupt the program. The line `irq` goes up and st
 
 It uses the way of the traps. The question is only which instruction it stops at. The answer is the one in EX, because EX is the point of no return. That instruction has not written a register, a CSR or the memory yet. So it can be thrown away and run again later. `mepc` gets its address, and the two younger instructions are flushed as after a jump. The ones in MEM and WB are older and complete. They may have a store on its way, and a store must not happen twice.
 
-Three moments are easy to get wrong:
+Four moments are easy to get wrong:
 
 - **The pipeline waits for memory.** `ex_go` holds the interrupt back, as it does for traps. Else the state would be saved twice.
 - **The instruction in EX would trap too.** The interrupt wins. The instruction runs again after the handler and traps then.
 - **The instruction before it switches interrupts off.** It must work at once. `csrci mstatus, 8` protects the next instruction already. So the core looks at the three bits in the clock in which it decides, and not at a copy that is one clock old.
+
+- **The instruction in EX is an `mret`.** The interrupt wins here too. But the program had put its own address into `mepc`, and the interrupt writes over it. So a program must not use `mret` as a jump while interrupts are on, unless the handler helps. In a normal handler they are off. `sw/irq.S` does it with help from its handler, to test the moment.
 
 The core does those with two extra terms: one in `trap`, and one that holds back a write to a counter or to `mie`. Everything else, like dropping a store, is what a trap did before.
 

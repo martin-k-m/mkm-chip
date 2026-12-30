@@ -98,6 +98,16 @@ _start:
     addi gp, gp, 100
 3:  addi gp, gp, 1
 
+    # ---- the same with interrupts on. An interrupt before the MRET is done writes its own mepc over ours.
+    # So the handler goes back to the first of these lines, and the program starts them again
+mret_first:
+    la   t0, 7f
+    csrw mepc, t0
+mret_last:
+    mret
+    addi gp, gp, 100
+7:  addi gp, gp, 1
+
     # ---- code that changes itself
     la   t0, 4f
     lw   t1, 20(a0)
@@ -153,6 +163,13 @@ handler:
     j    leave
 interrupt:                          # the tool looks at what these read
     csrr t0, mepc
+    la   t1, mret_first
+    bltu t0, t1, 8f
+    la   t1, mret_last
+    bltu t1, t0, 8f
+    la   t0, mret_first
+    csrw mepc, t0
+8:
     csrr t0, mtval
     csrr t0, mstatus
     csrr t0, mip

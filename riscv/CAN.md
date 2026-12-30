@@ -36,7 +36,7 @@ The exact bits are at the top of [`can_regs.v`](../can/rtl/can_regs.v).
 
 **Receiving.** A received frame raises the interrupt line of the core. The handler in `chipcan.c` copies it into a ring of 64 frames in RAM and tells the hardware to show the next one. `chipcan_recv` takes frames out of the ring. The handler alone writes `head`, the program alone writes `tail`, so they need no lock.
 
-16 more frames wait in block RAM. If the ring is full, the handler switches its interrupt off and leaves the frames there, until `chipcan_recv` has made room. If those 16 places are full too, the next frame is lost, the others stay, and a status bit says so. So a program can be away for 80 frames, about 20 ms of a full bus. Before, it was 16 frames, about 4 ms.
+16 more frames wait in block RAM. If the ring is full, the handler switches its interrupt off and leaves the frames there, until `chipcan_recv` has made room. If those 16 places are full too, the next frame is lost, the others stay, and a status bit says so. So a program can be away for 80 frames. How long that is depends on the frames. With 8 bytes each, a full bus needs about 20 ms for them. Empty frames are 47 bits long, and 80 of them take only about 7.5 ms. Before, it was 16 frames: about 4 ms, or 1.5 ms with empty ones.
 
 The ISO-TP block size is 16 too: the sender stops after 16 frames and waits for permission. With only these two computers on the wire no frame of a message is lost. On a bus with more nodes there is still no guarantee: there are no filters, so frames of others take places too, and a program that is away for too long can lose one.
 
@@ -81,7 +81,9 @@ From CI runs of 30 Dec 2026 (UTC), after the interrupt was added. Simulated with
 | B comes 60 ms late | the third try is good | `make two-errors` |
 | A goes away during the answer, comes back and asks again | B says that it gave up, and answers the next question at the first try | `make two-errors` |
 | 75 frames in a row to a program that prints for 22 ms before it looks | with interrupts all 75 arrive, in order. The same program with the driver that polls gets 17 of them, and the hardware says that frames were lost | `make two-late` |
-| Planted bugs in `soc_can.v` and in the driver | 19 of 19 caught | `make two-bugs` |
+| A program with interrupts on breaks its stack pointer and uses it | the red LED lights up. The trap entry looks at `mcause` before it touches the stack | `make two-late` |
+| The ring is full, and two more frames come while the program takes the first two out: once for each of 600 clocks. A stand-in replaces the CAN node here | all 66 frames in order in all 600 runs | `make two-late` |
+| Planted bugs in `soc_can.v` and in the driver | 22 of 22 caught | `make two-bugs` |
 | The iCE40 netlist of both computers, 100 bytes there and back | as expected, all 32 frames decoded from the wire | `make two-gates` |
 | The registers alone, against a bare `can_node` | 782 checks, and 24 of 24 planted bugs caught | `make regs` in `../can` |
 
@@ -117,9 +119,9 @@ yosys 0.72 stops with a failed assertion when it takes the error code of `can_bs
 - The receive buffer was filled to the last place only in the test of the registers, with 4 places, not 16. In the two computers one place was enough.
 - Metastability is not modelled, so a missing synchronizer on the CAN pin would not show.
 - There are no filters: software sees every frame. A program that is away for more than 80 frames still loses some.
-- The ring and the program that shares it were tested with one burst of 75 frames, with the messages above and with planted bugs. The interrupt was not moved over every clock of the C program, only over the test program of the core ([README.md](README.md#interrupts)).
+- The interrupt was moved over every clock of two calls of `chipcan_recv`, with a full ring. It was not moved over the rest of the C program. The compiler decides the order of the instructions, so this holds for GCC 15.2 and the options used here.
 - Only a received frame interrupts. The program still polls for room to send, for bus-off and for the serial port.
-- A store to the serial port while it is busy holds the interrupt up, by at most 1,040 clocks. That is about a third of a frame with 8 bytes.
+- A store to the serial port while it is busy holds the interrupt up, by at most 1,040 clocks. That is about a third of a frame with 8 bytes, and a little less than an empty frame.
 - The core runs with `LOAD_USE = 2`. The formal checks of [README.md](README.md) run with 1 and with 2, with and without an interrupt line, and are bounded, not proofs. They check the core, not the CAN registers behind the line, the wiring in `soc_can.v` or the C driver. Those are only simulated. The variant with 2 was also simulated: the official tests, the trap tests, 200 random programs against Spike, and everything on this page.
 - **Only one computer may ask at a time.** One that asks does not answer, so if both ask, both can fail. `two.c` does not notice that, and it was not tested.
 - ISO-TP repeats nothing. `two.c` does: 8 tries in all, then it prints `FAIL` and lights the red LED. A try ends when no frame moved for 20 ms, or after 50 ms and a quarter of a millisecond per byte. The hardware repeats a frame for ever if nobody acknowledges it, so `two.c` then resets the node to get rid of it. That also clears the error counters. A node that is bus-off is not reset, because that would cut its wait short.
@@ -141,6 +143,8 @@ The shortest gap between two frames is three bits, 6 us or 72 clocks. A program 
 
 **4. How can the interrupt handler and the program share the ring without a lock?**
 Each index has one writer. The handler writes the frame first and `head` after it, the program copies the frame first and then writes `tail`. On one processor, with whole words, the other side sees the old index or the new one, never half of it.
+
+Is that order tested? Yes: with `tail` written first, a frame that comes at the wrong moment lands on the one that is being read. `make two-bugs` plants that, and 66 of 600 runs show it. It needs a full ring, so a normal test does not.
 
 **5. What if the ring is full when a frame comes?**
 The handler must not wait, because the program that makes room does not run meanwhile. It cannot just return either: the line is still up, so it would be called again at once, for ever. So it switches `mie.MEIE` off, and `chipcan_recv` switches it on again.

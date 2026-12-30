@@ -3,7 +3,8 @@
  * It speaks the frame type and the status codes of mkm-can, so mkm-can's ISO-TP code runs on it
  * as it is. A received frame interrupts the program, and the handler puts it in a ring buffer in RAM.
  * So the program may be busy for a while: 64 frames fit there, and 16 more in the hardware.
- * chipcan_init sets mtvec and switches interrupts on. Every other trap still ends in crt0.S.
+ * chipcan_init sets mtvec and switches interrupts on. Every other trap still ends in crt0.S,
+ * also if the stack pointer is broken. The driver uses mscratch, so the program must not.
  * With -DCHIPCAN_POLL there is no interrupt, only the 16 places, and the program must call often enough.
  * That is what the driver did before. tools/soc_can.py late compares the two. */
 #ifndef CHIPCAN_H

@@ -46,7 +46,7 @@ def follow(steps, vector, ack):
     """Takes the interrupts out of a run. Returns (what is wrong or None, the steps of the program, how many interrupts,
     the longest wait in clocks between a line that goes up while interrupts are on and the first step of the handler)."""
     main, taken, slowest = rv.Steps(), 0, 0
-    regs = [0] * 32
+    regs, stopped = [0] * 32, None                                       # stopped: the pc that the handler read in mepc
     csr = {"mstatus": 0, "mie": 0, "mepc": 0, "mcause": 0, "mtval": 0}   # what they must hold now
     known = {"mepc", "mcause", "mtval"}                                  # and those of them that this model knows
     pending = None                                                       # clock in which the line went up
@@ -83,14 +83,20 @@ def follow(steps, vector, ack):
             name, f3, field = CSRS.get(s.insn >> 20), s.insn >> 12 & 7, s.insn >> 15 & 31
             operand = field if f3 & 4 else regs[field]
             old = {"mstatus": MPP | csr["mstatus"], "mip": MEIE if pending is not None else 0, "minstret": retired}.get(name, csr.get(name))
-            if name == "mepc" and inside:
-                back = s.value                                           # compared with the next pc of the program
+            if name == "mepc" and inside and s.rd:
+                csr["mepc"] = stopped = s.value                          # compared with the next pc of the program
+                known |= {name}
             elif name and s.rd and (name not in csr or name in known or name in ("mstatus", "mie")) and s.value != old:
                 return f"{where}: {name} reads {rv.hexa(s.value)}, not {rv.hexa(old)}", main, taken, slowest
             if name in csr and (f3 & 3 == 1 or field):
                 new = operand if f3 & 3 == 1 else (old | operand) if f3 & 3 == 2 else (old & ~operand)
                 csr[name] = new & {"mstatus": MIE | MPIE, "mie": MEIE}.get(name, 0xffffffff)
                 known |= {name}
+                if name == "mepc" and inside and csr[name] != stopped:   # some lines of the program start again
+                    first = max((n for n, m in enumerate(main) if m.pc == csr[name]), default=len(main))
+                    if [m.pc for m in main[first:]] + [stopped] != list(range(csr[name], stopped + 4, 4)):
+                        return f"{where}: mepc was {rv.hexa(stopped)}, but that is not where the program was", main, taken, slowest
+                    del main[first:]
         if s.rd:
             regs[s.rd] = s.value
         retired += not s.trap
@@ -101,7 +107,7 @@ def follow(steps, vector, ack):
                 pending = None
             inside = s.insn != MRET
             if not inside:
-                since = s.cycle
+                since, back = s.cycle, csr["mepc"]
         else:
             if (csr["mstatus"] & MIE and csr["mie"] & MEIE) and not enabled:
                 since = s.cycle

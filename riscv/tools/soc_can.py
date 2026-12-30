@@ -6,7 +6,8 @@
   soc_can.py errors          the same with wrong bits, with a cut wire until bus-off, and with a frame that
                              arrives twice, and without a partner
   soc_can.py partner         only the part of `errors` where one computer is missing or goes away
-  soc_can.py late            75 frames in a row to a program that is busy: with interrupts, and polling
+  soc_can.py late            75 frames in a row to a program that is busy: with interrupts, and polling. Then an error
+                             in the program, and a frame at every clock of chipcan_recv while the ring is full
   soc_can.py bugs            planted bugs in the Verilog around the CAN node and in the C driver
   soc_can.py gates           two copies of the netlist that yosys made for the iCE40
   soc_can.py timing [seeds]  place and route for the UP5K with nextpnr
@@ -298,8 +299,37 @@ def burst(sim):
     return frames, good, bool(found[3])
 
 
+def fault(sim):
+    """sw/can/fault.c: the program breaks its stack pointer and uses it. The red LED must light up, on both."""
+    _, said, lit = listen_to(sim, "+limit=5")
+    return None if lit == "0101" and said == [["ready"]] * 2 else f"the LEDs are {lit}, not 0101, the computers said {said}"
+
+
+RING_CLOCKS = 600                                  # two calls of chipcan_recv take less
+
+
+def ring(name, driver=DRIVER):
+    """sw/can/ring.c with the CAN node replaced by tb/tb_ring.v, which lets frames appear in a chosen clock. The ring
+    is full and the interrupt still on when the program begins to take frames out. Then two more come, once for
+    every clock. Returns the clocks in which the program did not get all 66 frames in order."""
+    text, data = program(name, driver=driver, source="ring.c")
+    out = OUT / f"sim-{name}"
+    rv.run(["iverilog", "-g2012", "-Wno-timescale", "-s", "tb_ring", "-o", out, f'-Ptb_ring.TEXT="{text}"', f'-Ptb_ring.DATA="{data}"',
+            rv.ROOT / "tb/tb_ring.v", TOP, *soc.SERIAL, *rv.RTL])
+    with ThreadPoolExecutor(rv.JOBS) as pool:
+        logs = list(pool.map(lambda n: rv.run(["vvp", "-n", out, f"+at={n}"]), range(RING_CLOCKS)))
+    # The last ones must come after the second call, or the sweep is too short.
+    calls = [int(m[1]) if (m := re.search(r"^SECOND (\d+)", log, re.M)) else 0 for log in logs]
+    assert not all("RING good" in log for log in logs) or 0 < max(calls) < RING_CLOCKS, f"{max(calls)} clocks for two calls"
+    return [n for n, log in enumerate(logs) if "RING good" not in log]
+
+
 def late():
-    failed = False
+    failed = report("a program with a broken stack pointer, interrupts on", fault(build("fault", *program("fault", source="fault.c"))),
+                    ": red LED on both")
+    bad = ring("ring")
+    failed |= report("two frames at a full ring, at every clock", f"in {len(bad)} runs, clocks {bad[:5]}" if bad else None,
+                     f": {RING_CLOCKS} runs, all 66 frames in order in each")
     for name, flags in (("with interrupts", ()), ("polling, as before", ("-DCHIPCAN_POLL",))):
         got = burst(build(f"late{len(flags)}", *program(f"late{len(flags)}", source="late.c", flags=flags)))
         if isinstance(got, str):
@@ -334,6 +364,10 @@ BUGS = [
     ("driver: a full ring is written over", "late", "head - tail == CHIPCAN_RING", "false"),
     ("driver: stays off after the ring was full", "late", "    interrupts_on(); /*", "    /*"),
     ("driver: drops the frame that finds the ring full", "late", "            interrupts_off();\n            break;\n", "            CAN->status = COMMAND_RX_NEXT;\n            continue;\n"),
+    ("driver: an error in the program is not reported", "fault", "\"j fault\\n\"", "\"nop\\n\""),
+    ("driver: the trap entry uses the stack before it looks", "fault", "\"csrw mscratch, t0\\n\"", "\"csrw mscratch, t0\\n sw t1, -4(sp)\\n\""),
+    ("driver: gives a place free before it has read it", "ring", "    unpack(f, ring[tail % CHIPCAN_RING].word);\n    tail = tail + 1U;\n",
+     "    tail = tail + 1U;\n    unpack(f, ring[(tail - 1U) % CHIPCAN_RING].word);\n"),
     ("driver: does not leave bus-off", "c", "    CAN->status = COMMAND_RECOVER;\n", ""),
 ]
 
@@ -354,6 +388,11 @@ def try_bug(i, two, probe):
     if where == "top":
         wrong = play(build(f"bug{i}m", *probe, top=broken), "", map_test=True, limit=5)[0]
         return wrong or play(build(f"bug{i}", *two, top=broken), "be", limit=150, wire=OUT / f"wire{i}")[0]
+    if where == "fault":
+        return fault(build(f"bug{i}", *program(f"bug{i}", driver=broken, source="fault.c")))
+    if where == "ring":
+        bad = ring(f"bug{i}", broken)
+        return f"in {len(bad)} of {RING_CLOCKS} runs, clocks {bad[0]} to {bad[-1]}" if bad else None
     if where == "late":
         got = burst(build(f"bug{i}", *program(f"bug{i}", driver=broken, source="late.c")))
         return None if got == (75, 75, False) else f"frames, in order, lost: {got}"

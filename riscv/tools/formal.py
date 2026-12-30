@@ -190,6 +190,8 @@ IRQ_BUGS = [(name, check, True) for name, check in (
     ("the interrupted CSR write still happens", "csr_mscratch"),
     ("the interrupted write to minstret or mie happens", "csr_minstret"),
     ("a jump wins over the interrupt", "irq_when"),
+    ("an MRET wins over the interrupt: the pc", "irq_when"),
+    ("an MRET wins over the interrupt: the CSRs", "csr_mstatus"),
     ("the instruction behind the interrupted one runs", "irq_when"),
     ("mstatus.MIE is ignored", "irq_when"),
     ("mie.MEIE is ignored", "irq_when"),

@@ -30,7 +30,6 @@ typedef struct { uint32_t word[4]; } slot_t;
 static volatile slot_t ring[CHIPCAN_RING];
 static volatile uint32_t head, tail;
 
-#define CAUSE_EXTERNAL 0x8000000BU
 #define MIE_MEIE 0x800U
 #define MSTATUS_MIE 0x8U
 
@@ -44,12 +43,7 @@ static void interrupts_on(void) {
 
 /* The hardware keeps the line up as long as it has a frame. If the ring is full, the frames stay in the
  * hardware, which has room for 16 more, and the interrupt is off until chipcan_recv has made room. */
-__attribute__((interrupt("machine"), aligned(4))) static void on_trap(void) {
-    uint32_t cause;
-    __asm__ volatile("csrr %0, mcause" : "=r"(cause));
-    if (cause != CAUSE_EXTERNAL) {
-        __asm__ volatile("j fault"); /* no interrupt but an error in the program: crt0.S reports it */
-    }
+__attribute__((interrupt("machine"), used)) static void on_frame(void) {
     while ((CAN->status & STATUS_RX_FRAME) != 0U) {
         if (head - tail == CHIPCAN_RING) {
             interrupts_off();
@@ -63,6 +57,17 @@ __attribute__((interrupt("machine"), aligned(4))) static void on_trap(void) {
         head = head + 1U; /* only now is the frame there */
         CAN->status = COMMAND_RX_NEXT;
     }
+}
+
+/* Every trap comes here. Bit 31 of mcause is 0 for an error in the program, and crt0.S reports that. The
+ * stack pointer may be what is wrong, so nothing goes to the stack before this is clear. */
+__attribute__((naked, aligned(4))) static void on_trap(void) {
+    __asm__ volatile("csrw mscratch, t0\n"
+                     "csrr t0, mcause\n"
+                     "bltz t0, 1f\n"
+                     "j fault\n"
+                     "1: csrr t0, mscratch\n"
+                     "j on_frame\n");
 }
 
 void chipcan_init(uint32_t timing) {
