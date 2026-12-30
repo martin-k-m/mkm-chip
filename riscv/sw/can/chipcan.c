@@ -22,10 +22,64 @@ typedef struct {
 
 #define SETUP_ENABLE 0x80000000U
 
+#ifndef CHIPCAN_POLL
+/* Received frames, as the four words of the hardware. The interrupt handler is the only one that
+ * writes `head`, chipcan_recv the only one that writes `tail`. So neither needs a lock. Both only
+ * count up, and head - tail is the number of frames that wait. */
+typedef struct { uint32_t word[4]; } slot_t;
+static volatile slot_t ring[CHIPCAN_RING];
+static volatile uint32_t head, tail;
+
+#define CAUSE_EXTERNAL 0x8000000BU
+#define MIE_MEIE 0x800U
+#define MSTATUS_MIE 0x8U
+
+static void interrupts_off(void) {
+    __asm__ volatile("csrc mie, %0" ::"r"(MIE_MEIE) : "memory");
+}
+
+static void interrupts_on(void) {
+    __asm__ volatile("csrs mie, %0" ::"r"(MIE_MEIE) : "memory");
+}
+
+/* The hardware keeps the line up as long as it has a frame. If the ring is full, the frames stay in the
+ * hardware, which has room for 16 more, and the interrupt is off until chipcan_recv has made room. */
+__attribute__((interrupt("machine"), aligned(4))) static void on_trap(void) {
+    uint32_t cause;
+    __asm__ volatile("csrr %0, mcause" : "=r"(cause));
+    if (cause != CAUSE_EXTERNAL) {
+        __asm__ volatile("j fault"); /* no interrupt but an error in the program: crt0.S reports it */
+    }
+    while ((CAN->status & STATUS_RX_FRAME) != 0U) {
+        if (head - tail == CHIPCAN_RING) {
+            interrupts_off();
+            break;
+        }
+        volatile slot_t *s = &ring[head % CHIPCAN_RING];
+        s->word[0] = CAN->id;
+        s->word[1] = CAN->data[0];
+        s->word[2] = CAN->data[1];
+        s->word[3] = CAN->len;
+        head = head + 1U; /* only now is the frame there */
+        CAN->status = COMMAND_RX_NEXT;
+    }
+}
+
+void chipcan_init(uint32_t timing) {
+    interrupts_off();
+    CAN->setup = 0U;
+    tail = head;
+    __asm__ volatile("csrw mtvec, %0" ::"r"(on_trap));
+    CAN->setup = timing | SETUP_ENABLE;
+    interrupts_on();
+    __asm__ volatile("csrs mstatus, %0" ::"r"(MSTATUS_MIE));
+}
+#else
 void chipcan_init(uint32_t timing) {
     CAN->setup = 0U;
     CAN->setup = timing | SETUP_ENABLE;
 }
+#endif
 
 cl_status_t chipcan_send(const can_frame_t *f) {
     const cl_status_t st = can_frame_validate(f);
@@ -48,24 +102,40 @@ cl_status_t chipcan_send(const can_frame_t *f) {
     return CL_OK;
 }
 
-cl_status_t chipcan_recv(can_frame_t *f) {
-    if ((CAN->status & STATUS_RX_FRAME) == 0U) {
-        return CL_AGAIN;
-    }
-    const uint32_t id = CAN->id;
+static void unpack(can_frame_t *f, const volatile uint32_t word[4]) {
+    const uint32_t id = word[0];
     f->id = id & CAN_ID_EXT_MASK;
     f->flags = (uint8_t)(((id & ID_EXT) != 0U ? CAN_FLAG_EXT : 0U) | ((id & ID_RTR) != 0U ? CAN_FLAG_RTR : 0U));
-    const uint32_t len = CAN->len;
+    const uint32_t len = word[3];
     f->len = (uint8_t)(len > CAN_MAX_DATA_CLASSIC ? CAN_MAX_DATA_CLASSIC : len);
     for (unsigned w = 0; w < 2U; w++) {
-        uint32_t v = CAN->data[w];
+        uint32_t v = word[1U + w];
         for (unsigned i = 0; i < 4U; i++, v >>= 8U) {
             f->data[4U * w + i] = (uint8_t)v;
         }
     }
+}
+
+#ifndef CHIPCAN_POLL
+cl_status_t chipcan_recv(can_frame_t *f) {
+    if (head == tail) {
+        return CL_AGAIN;
+    }
+    unpack(f, ring[tail % CHIPCAN_RING].word);
+    tail = tail + 1U;
+    interrupts_on(); /* the handler switched itself off if the ring was full */
+    return CL_OK;
+}
+#else
+cl_status_t chipcan_recv(can_frame_t *f) {
+    if ((CAN->status & STATUS_RX_FRAME) == 0U) {
+        return CL_AGAIN;
+    }
+    unpack(f, (const volatile uint32_t *)CAN); /* the first four registers */
     CAN->status = COMMAND_RX_NEXT;
     return CL_OK;
 }
+#endif
 
 bool chipcan_idle(void) {
     return (CAN->status & STATUS_TX_IDLE) != 0U;

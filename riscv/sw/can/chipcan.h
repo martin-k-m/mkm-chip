@@ -1,14 +1,19 @@
 /* Driver for the CAN node of fpga/soc_can.v. The registers are described in can/rtl/can_regs.v.
  *
  * It speaks the frame type and the status codes of mkm-can, so mkm-can's ISO-TP code runs on it
- * as it is. No interrupts: call it often. The hardware keeps up to 16 received frames meanwhile. */
+ * as it is. A received frame interrupts the program, and the handler puts it in a ring buffer in RAM.
+ * So the program may be busy for a while: 64 frames fit there, and 16 more in the hardware.
+ * chipcan_init sets mtvec and switches interrupts on. Every other trap still ends in crt0.S.
+ * With -DCHIPCAN_POLL there is no interrupt, only the 16 places, and the program must call often enough.
+ * That is what the driver did before. tools/soc_can.py late compares the two. */
 #ifndef CHIPCAN_H
 #define CHIPCAN_H
 
 #include "canlite/can.h"
 #include "canlite/isotp.h"
 
-#define CHIPCAN_RX_FRAMES 16U
+#define CHIPCAN_RX_FRAMES 16U /* in the hardware */
+#define CHIPCAN_RING 64U      /* in RAM. A power of 2 */
 
 /* 500 kbit/s from 12 MHz: 24 quanta of one clock, 1 + 18 + 5, sample at 79 %, SJW 4. */
 #define CHIPCAN_500K 0x03041100U
@@ -22,7 +27,7 @@ cl_status_t chipcan_send(const can_frame_t *f);
 cl_status_t chipcan_recv(can_frame_t *f);
 /* Every frame is out and was acknowledged. */
 bool chipcan_idle(void);
-/* A frame was lost because 16 were waiting. Asking clears it. */
+/* A frame was lost because there was no room for it. Asking clears it. */
 bool chipcan_lost(void);
 /* True if the node is bus-off. Asks it to come back, which takes 128 x 11 idle bits. */
 bool chipcan_recover(void);

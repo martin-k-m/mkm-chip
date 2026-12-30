@@ -18,10 +18,11 @@
 `default_nettype none
 module soc_can #(
     parameter integer CLKS_PER_BIT = 104,     // 12 MHz / 115200 baud
-    parameter integer PREDICT      = 1,       // for these four see rtl/rv32_core.v
+    parameter integer PREDICT      = 1,       // for these five see rtl/rv32_core.v
     parameter integer LOAD_USE     = 2,       // 1 as in soc.v is too slow here, see CAN.md
     parameter integer ALIGN_ADDER  = 1,
     parameter integer FORWARD      = 1,
+    parameter integer IRQ          = 1,       // 1: a received CAN frame interrupts the program
     parameter         PROGRAM      = "two.text.hex",
     parameter         CONSTANTS    = "two.data.hex"
 ) (
@@ -49,11 +50,12 @@ module soc_can #(
     reg         imem_rvalid, dmem_rvalid;
     wire [31:0] imem_addr, dmem_addr, dmem_wdata, imem_rdata, dmem_rdata;
     wire [3:0]  dmem_wstrb;
+    wire        can_irq;                      // a received frame waits, see can_regs.v
 
     rv32_core #(.RESET_PC(32'h8000_0000), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE),
                 .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD),
-                .RAM_BITS(16), .IO_BASE(32'h1000_0000), .IO_BITS(6)) core (
-        .clk(clk), .rst(rst),
+                .RAM_BITS(16), .IO_BASE(32'h1000_0000), .IO_BITS(6), .IRQ(IRQ)) core (
+        .clk(clk), .rst(rst), .irq(can_irq),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),
         .dmem_req(dmem_req), .dmem_addr(dmem_addr), .dmem_wstrb(dmem_wstrb),
@@ -139,7 +141,7 @@ module soc_can #(
     wire [31:0] can_d;
     can_regs can (
         .clk(clk), .rst(rst), .write(dmem_req && at_can && (&dmem_wstrb)), .read(io_read && at_can),
-        .addr(dmem_addr[4:2]), .wdata(dmem_wdata), .rdata(can_d), .can_rx(can_rx), .can_tx(can_tx));
+        .addr(dmem_addr[4:2]), .wdata(dmem_wdata), .rdata(can_d), .irq(can_irq), .can_rx(can_rx), .can_tx(can_tx));
 
     // ---- the answer to a load -----------------------------------------------
     reg       from_ram, from_big, from_can;

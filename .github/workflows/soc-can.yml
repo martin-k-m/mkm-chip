@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [two, two-errors, two-bugs, two-gates, two-timing]
+        what: [two, two-late, two-errors, two-bugs, two-gates, two-timing]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:

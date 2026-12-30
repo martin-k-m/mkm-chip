@@ -6,6 +6,7 @@
   soc_can.py errors          the same with wrong bits, with a cut wire until bus-off, and with a frame that
                              arrives twice, and without a partner
   soc_can.py partner         only the part of `errors` where one computer is missing or goes away
+  soc_can.py late            75 frames in a row to a program that is busy: with interrupts, and polling
   soc_can.py bugs            planted bugs in the Verilog around the CAN node and in the C driver
   soc_can.py gates           two copies of the netlist that yosys made for the iCE40
   soc_can.py timing [seeds]  place and route for the UP5K with nextpnr
@@ -37,14 +38,13 @@ BIT_NS, BLOCK, TRIES = 2000, 16, 8
 ID_ASK, ID_ANSWER = 0x7E0, 0x7E8
 
 
-def program(name, driver=DRIVER):
+def program(name, driver=DRIVER, source="two.c", flags=()):
     """Compile, and write the contents of the two memories. mkm-can's files are used as they are."""
     if not (MKM_CAN / "src/isotp.c").exists():
         raise SystemExit("mkm-can is missing: make -C ../can deps")
-    main = SW / ("map.c" if name == "map" else "two.c")
-    sources = [rv.ROOT / "sw/crt0.S", main, driver, SW / "mem.c", MKM_CAN / "src/isotp.c", MKM_CAN / "src/can.c"]
+    sources = [rv.ROOT / "sw/crt0.S", SW / source, driver, SW / "mem.c", MKM_CAN / "src/isotp.c", MKM_CAN / "src/can.c"]
     elf = rv.build_elf(sources, OUT / f"{name}.elf", script=SW / "soc_can.ld",
-                       flags=["-std=c11", "-Os", "-Wall", "-Wextra", "-Werror", "-ffunction-sections", "-fdata-sections",
+                       flags=[*flags, "-std=c11", "-Os", "-Wall", "-Wextra", "-Werror", "-ffunction-sections", "-fdata-sections",
                               "-fno-tree-loop-distribute-patterns", "-Wl,--gc-sections", f"-I{MKM_CAN / 'include'}", f"-I{SW}"])
     words = elf.with_suffix(".hex").read_text().split()
     parts = []
@@ -204,7 +204,7 @@ def report(name, wrong, text=""):
 
 
 def sim():
-    two, probe = build("two", *program("two")), build("map", *program("map"))
+    two, probe = build("two", *program("two")), build("map", *program("map", source="map.c"))
     wire = OUT / "wire"
     failed = report("memory map, from the inside", play(probe, "", map_test=True, limit=20)[0])
     for name, letters, asker in (("A asks: 5, 100, 600 bytes, 100 with pauses", "abce", 0), ("B asks: 100 bytes", "b", 1),
@@ -284,6 +284,34 @@ def errors():
     return failed
 
 
+def burst(sim):
+    """sw/can/late.c: 75 frames in a row to B, which is busy. Returns (how many B counted, how many of them in order,
+    does the hardware say that one was lost), or a text if something else is wrong."""
+    log, said, lit = listen_to(sim, "+letters=s", "+limit=150")
+    found = re.fullmatch(r"frames ([0-9a-f]{8}) in order ([0-9a-f]{8})( lost)?", said[1][-1]) if said[1] else None
+    if "TIMEOUT" in log or not found or said[0][-1] != f"the other side got {found[2]}":
+        return f"the computers said {said}"
+    frames, good = int(found[1], 16), int(found[2], 16)
+    if lit != ("1000" if good == 75 else "0100"):
+        return f"the LEDs are {lit}"
+    return frames, good, bool(found[3])
+
+
+def late():
+    failed = False
+    for name, flags in (("with interrupts", ()), ("polling, as before", ("-DCHIPCAN_POLL",))):
+        got = burst(build(f"late{len(flags)}", *program(f"late{len(flags)}", source="late.c", flags=flags)))
+        if isinstance(got, str):
+            wrong = got
+        elif flags:                                # this one must lose frames, or the test shows nothing
+            wrong = None if got[0] < 75 and got[2] else f"{got}: polling lost nothing"
+        else:
+            wrong = None if got == (75, 75, False) else str(got)
+        failed |= report(f"75 frames while B prints for 22 ms, {name}", wrong,
+                         wrong or f": {got[0]} arrived, {got[1]} of them in order{', the rest is lost' * got[2]}")
+    return failed
+
+
 # (name, file, old text, new text)
 BUGS = [
     ("loads of CAN words get the serial port", "top", "from_can ? can_d : ", ""),
@@ -298,9 +326,13 @@ BUGS = [
      "d[3] | (uint32_t)d[2] << 8U | (uint32_t)d[1] << 16U | (uint32_t)d[0] << 24U"),
     ("driver: turned around in both directions", "c2", "", ""),
     ("driver: does not look whether there is room", "c", "if ((CAN->status & STATUS_TX_FREE) == 0U) {", "if (0) {"),
-    ("driver: does not take the frame out", "c", "    CAN->status = COMMAND_RX_NEXT;\n", ""),
+    ("driver: does not take the frame out", "c", "        CAN->status = COMMAND_RX_NEXT;\n", ""),
     ("driver: forgets a frame when there is no room", "c", "chipcan_send(&l->waiting) != CL_ERR_BUSY", "(chipcan_send(&l->waiting), true)"),
     ("driver: no pause between frames", "c", "tp->tx_stmin_ms == 0U ||", "true ||"),
+    ("the interrupt line is not connected", "top", ".irq(can_irq),\n        .imem_req", ".irq(1'b0),\n        .imem_req"),
+    ("driver: a full ring is written over", "late", "head - tail == CHIPCAN_RING", "false"),
+    ("driver: stays off after the ring was full", "late", "    interrupts_on(); /*", "    /*"),
+    ("driver: drops the frame that finds the ring full", "late", "            interrupts_off();\n            break;\n", "            CAN->status = COMMAND_RX_NEXT;\n            continue;\n"),
     ("driver: does not leave bus-off", "c", "    CAN->status = COMMAND_RECOVER;\n", ""),
 ]
 
@@ -321,13 +353,16 @@ def try_bug(i, two, probe):
     if where == "top":
         wrong = play(build(f"bug{i}m", *probe, top=broken), "", map_test=True, limit=5)[0]
         return wrong or play(build(f"bug{i}", *two, top=broken), "be", limit=150, wire=OUT / f"wire{i}")[0]
+    if where == "late":
+        got = burst(build(f"bug{i}", *program(f"bug{i}", driver=broken, source="late.c")))
+        return None if got == (75, 75, False) else f"frames, in order, lost: {got}"
     simulation = build(f"bug{i}", *program(f"bug{i}", driver=broken))
     wrong = play(simulation, "be", limit=150, wire=OUT / f"wire{i}")[0]
     return wrong or play(simulation, "b", limit=150, tries=2, cut=5)[0]
 
 
 def bugs():
-    two, probe = program("two"), program("map")
+    two, probe = program("two"), program("map", source="map.c")
     missed = 0
     with ThreadPoolExecutor(rv.JOBS) as pool:
         for bug, wrong in zip(BUGS, pool.map(lambda i: try_bug(i, two, probe), range(len(BUGS)))):
@@ -405,4 +440,4 @@ if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "sim"
     if what == "timing":
         sys.exit(timing(int(sys.argv[2]) if len(sys.argv) > 2 else 10))
-    sys.exit({"sim": sim, "errors": errors, "partner": partner, "bugs": bugs, "gates": gates}[what]())
+    sys.exit({"sim": sim, "errors": errors, "partner": partner, "late": late, "bugs": bugs, "gates": gates}[what]())
