@@ -12,15 +12,21 @@
 # The last three need: pip install -r fpga/requirements.txt
 #   make sta REPORT=fpga/sta_seed1.json    the same report from a saved run, without those tools
 #   make sta-check  tests of the report's arithmetic. Needs only Python
+#   make irq        interrupts: at every clock of a program, and at random times in random programs
+#   make irq-bugs   planted interrupt bugs.   make irq-old   the older tests on the core with IRQ = 1
 #   make two        two small computers with CAN nodes on one wire (CAN.md), without errors
+#   make two-late   a burst of frames to a busy program: interrupts against polling
 #   make two-errors, two-bugs, two-gates, two-timing    the rest of that page.
 #                   The last two need the same Python packages
 PY := python3 tools
 N ?= 200
 SEEDS ?= 10
 
-.PHONY: all demo setup tests random shrink shrink-bugs shrink-pairs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing sta sta-check bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can formal-lu2 formal-ram-lu2 formal-bugs-lu2 formal-traps-lu2 formal-traps-ram-lu2 formal-trap-bugs-lu2
-all: tests traps random reset programs mutants trap-bugs synth soc
+FORMAL_IRQ := formal-irq formal-ram-irq formal-traps-irq formal-traps-ram-irq formal-irq-bugs
+
+.PHONY: all demo setup tests random shrink shrink-bugs shrink-pairs reset mutants traps trap-bugs programs synth plot formal formal-ram formal-bugs formal-traps formal-traps-ram formal-trap-bugs soc soc-gates timing sta sta-check bitstream flash clean two two-errors two-bugs two-gates two-timing mkm-can formal-lu2 formal-ram-lu2 formal-bugs-lu2 formal-traps-lu2 formal-traps-ram-lu2 formal-trap-bugs-lu2 \
+	irq irq-bugs irq-old two-late $(FORMAL_IRQ) $(FORMAL_IRQ:=-lu2)
+all: tests traps random reset programs mutants trap-bugs irq irq-bugs irq-old synth soc
 
 demo:
 	@$(PY)/demo.py
@@ -66,6 +72,20 @@ formal-trap-bugs:
 # The same checks on the setting of the computer with CAN.
 formal-lu2 formal-ram-lu2 formal-bugs-lu2 formal-traps-lu2 formal-traps-ram-lu2 formal-trap-bugs-lu2:
 	LOAD_USE=2 $(MAKE) $(@:-lu2=)
+# And with an interrupt line that does what the solver likes. -lu2 comes last: formal-ram-irq-lu2.
+formal-irq formal-ram-irq formal-traps-irq formal-traps-ram-irq:
+	IRQ=1 $(MAKE) $(@:-irq=)
+formal-irq-bugs:
+	IRQ=1 $(PY)/formal.py irq-bugs
+$(FORMAL_IRQ:=-lu2):
+	LOAD_USE=2 $(MAKE) $(@:-lu2=)
+irq:
+	$(PY)/irq.py sweep
+	$(PY)/irq.py random $(N)
+irq-bugs:
+	$(PY)/irq.py bugs
+irq-old:
+	$(PY)/irq.py old
 soc:
 	$(PY)/soc.py sim
 	$(PY)/soc.py faults
@@ -78,9 +98,11 @@ sta:
 	$(PY)/sta.py --seed $(or $(SEED),1) $(if $(REPORT),--report $(REPORT)) $(if $(PERIOD),--period $(PERIOD)) $(if $(FREQ),--freq $(FREQ))
 sta-check:
 	cd tools && python3 -m unittest test_sta
-two two-errors two-bugs two-gates two-timing: mkm-can
+two two-late two-errors two-bugs two-gates two-timing: mkm-can
 two:
 	$(PY)/soc_can.py sim
+two-late:
+	$(PY)/soc_can.py late
 two-errors:
 	$(PY)/soc_can.py errors
 two-bugs:

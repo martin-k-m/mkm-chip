@@ -48,7 +48,7 @@ module soc #(
     rv32_core #(.RESET_PC(32'h8000_0000), .PREDICT(PREDICT), .LOAD_USE(LOAD_USE),
                 .ALIGN_ADDER(ALIGN_ADDER), .FORWARD(FORWARD),
                 .RAM_BITS(12), .IO_BASE(32'h1000_0000), .IO_BITS(4)) core (
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(rst), .irq(1'b0),
         .imem_req(imem_req), .imem_addr(imem_addr), .imem_ready(imem_ready),
         .imem_rvalid(imem_rvalid), .imem_rdata(imem_rdata),
         .dmem_req(dmem_req), .dmem_addr(dmem_addr), .dmem_wstrb(dmem_wstrb),

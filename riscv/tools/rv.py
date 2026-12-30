@@ -38,13 +38,13 @@ def run(cmd, **kw):
 LOAD_USE = 1                                      # the default in rtl/rv32_core.v
 
 
-def build_sim(rtl=None, out=None, predict=True, load_use=LOAD_USE, align_adder=1, forward=1):
+def build_sim(rtl=None, out=None, predict=True, load_use=LOAD_USE, align_adder=1, forward=1, irq=0):
     """Compile the core and the testbench with Icarus Verilog."""
     BUILD.mkdir(exist_ok=True)
-    out = out or BUILD / f"sim{int(predict)}{load_use}{align_adder}{forward}"
+    out = out or BUILD / f"sim{int(predict)}{load_use}{align_adder}{forward}{irq}"
     run(["iverilog", "-g2012", "-Wall", "-Wno-timescale", "-DTRACE", f"-Ptb_core.PREDICT={int(predict)}",
          f"-Ptb_core.LOAD_USE={load_use}", f"-Ptb_core.ALIGN_ADDER={align_adder}",
-         f"-Ptb_core.FORWARD={forward}", "-o", out,
+         f"-Ptb_core.FORWARD={forward}", f"-Ptb_core.IRQ={irq}", "-o", out,
          *(rtl or RTL), *TB])
     return out
 
@@ -98,7 +98,8 @@ def run_core(sim, elf, tag="", trace=True, max_cycles=200000, waits=0, seed=1, e
     cov = {m[2]: (m[1], int(m[3])) for m in re.finditer(r"^(COV|NEVER) (\S+) (\d+)", out, re.M)}
     steps = None
     if trace:
-        steps = read_trace(trace_file)
+        with open(trace_file) as lines:
+            steps = read_trace(lines)
         trace_file.unlink()
     if not done:
         return OUTSIDE if "OUTSIDE" in out else None, None, cov, steps
@@ -107,10 +108,11 @@ def run_core(sim, elf, tag="", trace=True, max_cycles=200000, waits=0, seed=1, e
 
 
 class Steps(list):
-    """The finished instructions, and in .bus every request the data memory took."""
+    """The finished instructions, in .bus every request the data memory took, and in .irqs the clocks
+    in which the interrupt line went up."""
     def __init__(self):
         super().__init__()
-        self.bus = []
+        self.bus, self.irqs = [], []
 
 
 def check_bus(steps):
@@ -128,18 +130,21 @@ def check_bus(steps):
     return None
 
 
-def read_trace(path):
+def read_trace(lines):
     """Lines the core wrote. An unknown (x) bit becomes None, which never matches."""
     def num(s):
         return int(s, 16) if re.fullmatch("[0-9a-f]+", s) else None
     steps = Steps()
-    for line in open(path):
+    for line in lines:
         f = line.split()
         if f[0] == "RESET":                       # what happened before does not count
             steps = Steps()
             continue
         if f[0] == "BUS":
             steps.bus.append((num(f[1]), num(f[2]), num(f[3])))
+            continue
+        if f[0] == "IRQ":
+            steps.irqs.append(int(f[1]))
             continue
         steps.append(Step(int(f[0]), num(f[1]), num(f[2]), f[3] == "1",
                           int(f[5]) if f[4] == "1" else 0, num(f[6]) if f[4] == "1" else 0,

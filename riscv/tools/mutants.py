@@ -107,7 +107,7 @@ TRAP_MUTANTS = [
     ("mtvec keeps its low two bits", CSR, "mtvec    <= {wdata[31:2], 2'b00}", "mtvec    <= wdata"),
     ("mstatus.MPP reads 0", CSR, "2'b11, 3'b0, mpie", "2'b00, 3'b0, mpie"),
     ("misa claims a multiplier", CSR, "32'h40000100", "32'h40001100"),
-    ("trap is lost during a load-use stall", CORE, "trap = ex_go && (illegal", "trap = ex_go && !stall && (illegal"),
+    ("trap is lost during a load-use stall", CORE, ": ex_go && exception;", ": ex_go && !stall && exception;"),
     ("trap saves its state in every clock of a wait", CORE, ".trap(trap), .trap_cause",
      ".trap(ex_valid && (illegal || bad_target || bad_data || bad_access || ex_bad_pc || ex_ecall || ex_ebreak)), .trap_cause"),
     # ---- access faults
@@ -136,6 +136,31 @@ TRAP_MUTANTS = [
 TRAP_MUTANTS += [m for m in MUTANTS if m[0] in (
     "trapped load still writes rd", "stall beats a trap", "CSRRS with x0 counts as a write",
     "EX acts again in every clock of a wait")]
+
+# Bugs in the interrupt, for tools/irq.py and tools/formal.py. Only with IRQ = 1. Each is a name and one or more edits.
+IRQ_MUTANTS = [
+    ("mepc is the pc behind the interrupted one", (CORE, ".trap_pc(ex_pc)", ".trap_pc(irq_on ? ex_pc + 32'd4 : ex_pc)")),
+    ("the interrupted store still goes out", (CORE, "ex_valid && !trap && ex_store", "ex_valid && (!trap || irq_on) && ex_store")),
+    ("the interrupted load still goes out", (CORE, "ex_valid && !trap && ex_load", "ex_valid && (!trap || irq_on) && ex_load")),
+    ("the interrupted instruction still writes rd", (CORE, "ex_valid && !trap && ex_rd_we", "ex_valid && (!trap || irq_on) && ex_rd_we")),
+    ("the interrupted CSR write still happens", (CORE, "IRQ != 0 ? csr_access && !irq_on : csr_access", "csr_access"),
+     (CSR, "        end else if (do_write) begin\n", "        end\n        if (!rst && !mret && (!trap || irq_on) && do_write) begin\n")),
+    ("the interrupted write to minstret still happens", (CORE, "IRQ != 0 ? csr_access && !irq_on : csr_access", "csr_access")),
+    ("a jump wins over the interrupt", (CORE, "assign redirect_pc = trap ? mtvec", "assign redirect_pc = trap && !(irq_on && jump) ? mtvec")),
+    ("the instruction behind the interrupted one runs", (CORE, "id_valid && !stall && !redirect;", "id_valid && !stall && !(redirect && !irq_on);")),
+    ("mstatus.MIE is ignored", (CSR, "irq_on = irq && mie && meie", "irq_on = irq && meie")),
+    ("mie.MEIE is ignored", (CSR, "irq_on = irq && mie && meie", "irq_on = irq && mie")),
+    ("switching interrupts off works one clock late", (CSR, "        assign irq_on = irq && mie && meie;\n",
+     "        reg late;\n        always @(posedge clk) late <= !rst && !trap && irq && mie && meie;\n        assign irq_on = late;\n")),
+    ("an interrupt acts in every clock of a wait", (CORE, "IRQ != 0 ? ex_go && (irq_on || exception)", "IRQ != 0 ? (ex_valid && irq_on) || (ex_go && exception)")),
+    ("an interrupt has to wait for a load-use stall", (CORE, ".irq(irq)", ".irq(irq && !stall)")),
+    ("mcause has no interrupt bit", (CSR, "{irq_on, 27'd0,", "{1'b0, 27'd0,")),
+    ("mcause comes from the interrupted instruction", (CSR, "irq_on ? 4'd11 : trap_cause", "trap_cause")),
+    ("mtval comes from the interrupted instruction", (CSR, "irq_on ? 32'd0 : trap_val", "trap_val")),
+    ("mip does not show the interrupt", (CSR, "addr[6] ? irq : meie", "addr[6] ? 1'b0 : meie")),
+    ("the interrupted instruction counts as retired", (CORE, ".retire(ex_go && !trap)", ".retire(ex_go && (!trap || irq_on))")),
+    ("an interrupt leaves interrupts on", (CSR, "            mie    <= 1'b0;\n", "            mie    <= irq_on;\n")),
+]
 
 
 def broken(folder, *bugs):

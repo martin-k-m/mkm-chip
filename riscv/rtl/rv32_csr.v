@@ -1,11 +1,17 @@
 // Machine-mode control registers: those that the privileged spec requires of a
-// core with machine mode only. It allows these to be constant: mie and mip read 0
-// because there are no interrupts, mstatush because memory is little-endian only,
+// core with machine mode only. It allows these to be constant: mstatush because memory is little-endian only,
 // and the 29 event counters with their selectors because they count nothing.
 // mcycle and minstret must be real 64-bit counters.
-module rv32_csr (
+// With IRQ = 1, mie and mip have one bit each, number 11, for the machine external
+// interrupt. mip shows the input as it is. With IRQ = 0 both read 0. The
+// choices are written as IRQ != 0 ? ... : ..., so that with 0 yosys builds the same netlist as before.
+module rv32_csr #(
+    parameter IRQ = 0
+) (
     input  wire        clk,
     input  wire        rst,
+    input  wire        irq,
+    output wire        irq_on,    // take it: it is there, mstatus.MIE and mie.MEIE are 1
     input  wire [11:0] addr,
     input  wire [1:0]  op,        // 1 = write, 2 = set bits, 3 = clear bits
     input  wire [31:0] operand,
@@ -13,7 +19,7 @@ module rv32_csr (
     input  wire        write_req, // and it asks for a write
     output reg  [31:0] rdata,
     output wire        illegal,   // unknown address, or a write to a read-only one
-    input  wire        trap,
+    input  wire        trap,      // also for an interrupt
     input  wire [3:0]  trap_cause,
     input  wire [31:0] trap_pc,
     input  wire [31:0] trap_val,
@@ -23,6 +29,7 @@ module rv32_csr (
     output reg  [31:0] mepc
 );
     reg        mie, mpie;         // mstatus.MIE and mstatus.MPIE
+    wire       meie;              // mie.MEIE
     reg [31:0] mscratch, mcause, mtval;
     reg [63:0] mcycle, minstret;
     reg        known;
@@ -37,7 +44,8 @@ module rv32_csr (
         case (addr)
             12'h300: rdata = {19'b0, 2'b11, 3'b0, mpie, 3'b0, mie, 3'b0}; // mstatus
             12'h301: rdata = 32'h40000100;                                // misa: RV32I
-            12'h304, 12'h344: rdata = 32'd0;                              // mie, mip
+            12'h304, 12'h344:                                             // mie, mip
+                rdata = IRQ != 0 ? {20'd0, addr[6] ? irq : meie, 11'd0} : 32'd0;
             12'h305: rdata = mtvec;
             12'h310: rdata = 32'd0;                                       // mstatush
             12'h340: rdata = mscratch;
@@ -70,8 +78,8 @@ module rv32_csr (
             mpie   <= mie;
             mie    <= 1'b0;
             mepc   <= trap_pc;
-            mcause <= {28'd0, trap_cause};
-            mtval  <= trap_val;
+            mcause <= IRQ != 0 ? {irq_on, 27'd0, irq_on ? 4'd11 : trap_cause} : {28'd0, trap_cause};
+            mtval  <= IRQ != 0 ? (irq_on ? 32'd0 : trap_val) : trap_val;
         end else if (mret) begin
             mie  <= mpie;
             mpie <= 1'b1;
@@ -87,6 +95,18 @@ module rv32_csr (
             endcase
         end
     end
+
+    generate if (IRQ != 0) begin : interrupts
+        reg on;
+        always @(posedge clk)
+            if (rst)                              on <= 1'b0;
+            else if (do_write && addr == 12'h304) on <= wdata[11];
+        assign meie   = on;
+        assign irq_on = irq && mie && meie;
+    end else begin : no_interrupts
+        assign meie   = 1'b0;
+        assign irq_on = 1'b0;
+    end endgenerate
 
     // The counters. A write to either half replaces the count of that clock or
     // instruction, so the next instruction reads what was written.

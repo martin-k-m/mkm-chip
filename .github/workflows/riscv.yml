@@ -98,6 +98,32 @@ jobs:
       - run: make trap-bugs
       - run: make mutants
 
+  # The external interrupt: at every clock of one program, at random times in random programs,
+  # and planted bugs that these must notice.
+  interrupts:
+    needs: verify                                        # it fills the cache with the compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: riscv
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y iverilog device-tree-compiler
+      - uses: actions/cache@v4
+        with:
+          path: |
+            riscv/deps/gcc
+            riscv/deps/riscv-tests
+            riscv/deps/spike
+          key: riscv-deps-${{ runner.os }}-${{ hashFiles('riscv/tools/setup.sh') }}
+      - run: make setup
+      - run: make irq N=500
+      - run: make irq-old
+        if: ${{ !cancelled() }}
+      - run: make irq-bugs
+        if: ${{ !cancelled() }}
+
   # The shrinker on every planted bug: how short, and that the short program
   # passes on the core without the bug.
   shrink:
